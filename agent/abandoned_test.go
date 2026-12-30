@@ -29,7 +29,7 @@ func (f *preStageFixture) begin(t *testing.T) int64 {
 	t.Helper()
 	code, body := call(t, f.srv, "/v1/sync/begin", syncproto.BeginRequest{
 		Volume: f.vol.Name, InitiatorNodeName: "peerA", InitiatorRunID: 100,
-		ProtocolVersion: syncproto.ProtocolVersionInlineTransfer,
+		ProtocolVersion: syncproto.ProtocolVersionFetch,
 	})
 	if code != http.StatusOK {
 		t.Fatalf("begin = %d (%s)", code, body)

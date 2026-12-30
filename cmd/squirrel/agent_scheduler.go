@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/mbertschler/squirrel/agent"
 	"github.com/mbertschler/squirrel/config"
@@ -31,13 +32,34 @@ func buildSchedulerSyncRunner(live *config.Live, s *store.Store) agent.SyncRunne
 		// Snapshot-on-sync fires on each node's scheduled syncs too (#75):
 		// this is the operating cadence the catalog churns on.
 		opts := sync.Options{Snapshot: sync.NewSnapshotter(s, snapshotConfig(cfg, s.Path()))}
-		rep, runErr := sync.RunPair(ctx, s, pair, opts)
+		rep, runErr := runPairAfterIndex(ctx, s, pair, opts)
 		return agent.SyncRunReport{
-			RunID:     rep.RunID,
-			Status:    rep.Status,
-			Err:       runErr,
-			Conflicts: len(rep.NodeConflicts),
-			Contested: len(rep.NodeContested),
+			RunID:      rep.RunID,
+			Status:     rep.Status,
+			Err:        runErr,
+			Conflicts:  len(rep.NodeConflicts),
+			Contested:  len(rep.NodeContested),
+			Fetched:    len(rep.Fetch.Taken),
+			Incomplete: rep.WhyPartial(),
+		}
+	}
+}
+
+// indexWait is how long a scheduled sync waits for a running index of its
+// folder. A sync that fetched lists its files that way while another sync of the
+// folder may be about to start.
+const indexWait = time.Minute
+
+func runPairAfterIndex(ctx context.Context, s *store.Store, pair sync.Pair, opts sync.Options) (sync.Report, error) {
+	for end := time.Now().Add(indexWait); ; {
+		rep, err := sync.RunPair(ctx, s, pair, opts)
+		if !errors.Is(err, sync.ErrIndexRunning) || time.Now().After(end) {
+			return rep, err
+		}
+		select {
+		case <-ctx.Done():
+			return rep, err
+		case <-time.After(time.Second):
 		}
 	}
 }

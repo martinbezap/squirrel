@@ -1,17 +1,19 @@
 ---
 title: Set up a hub and a laptop
-description: A hub that receives a laptop's photos, copies them to a second place, and lets the laptop free space.
+description: A hub that receives a laptop's photos, gives it those of your other machines, copies them to a second place, and lets the laptop free space.
 ---
 
-The `hub` is always on and receives. The `laptop` only sends, so it needs no open
-port. Files go only from the laptop to the hub, and what you change on the hub
-isn't sent back.
+The `hub` is always on. The `laptop` starts every sync, so it needs no open port.
+Each sync first brings the hub's new files to the laptop, then sends the laptop's. A
+file you edit or delete on the hub stays as it is on the laptop.
+[More on both halves](/squirrel/guides/peer-sync/#new-files-come-here-first).
 
 ## Before you start
 
 - An address the laptop reaches the hub at, here `https://hub.home:8443`.
 - A free port on the hub, here `8443`, open for the laptop.
-- Room on the hub for the photos and the old versions it keeps.
+- Room on the hub for the photos and the old versions it keeps, and on the laptop
+  for all photos the hub has.
 - A second place for the hub to copy to, such as another disk.
 - [Squirrel](/squirrel/start/install/) on both, with the same `squirrel version`.
 - The command blocks are for bash: run `bash` first and paste them there.
@@ -75,8 +77,8 @@ or through a link, [with exceptions](/squirrel/guides/offloading/#a-required-nod
 squirrel node pair laptop --local-endpoint https://hub.home:8443
 ```
 
-Copy only these parts of the two halves it prints, as the laptop only sends. To
-the end of the hub's config:
+Copy only these parts of the two halves it prints, as only the laptop starts syncs.
+To the end of the hub's config:
 
 ```toml
 [agent.auth.peers.laptop]
@@ -100,7 +102,8 @@ the hub gets a warning, which is right for now.
 ## 4. The first sync
 
 If `~/photos` on the hub already holds files, run `squirrel index photos` there
-first. Where a file differs, the laptop's takes its place. `squirrel conflicts`
+first, and the laptop gets them too. Where a file differs, the laptop's takes its
+place. `squirrel conflicts`
 lists the hub's, kept as a [conflict](/squirrel/guides/peer-sync/#conflicts-and-the-contested-freeze).
 
 On the hub, run `squirrel agent` in a terminal that stays open. It says
@@ -171,6 +174,9 @@ the config, or on Linux add `Environment=` under `[Service]`. On macOS, give
 read Documents, a Photos library, external disks or network volumes. After a
 restart, a Mac as the hub starts its agent only once somebody logs in.
 
+For another machine, repeat steps 2 to 5 on it with a name of its own in place of
+`laptop`. After a few hours each has the new files of the other.
+
 ## 6. Free space
 
 On the laptop, add `offload_requires = ["hub"]` under `[volumes.photos]`. Start
@@ -193,7 +199,8 @@ If the hub loses an offloaded file, the laptop's weekly check turns `status` red
 ## What a copy doesn't keep
 
 - Permissions: a private file on the laptop is readable for others on the hub. A
-  restored file is readable only by you, and a restored script isn't executable.
+  restored file, or one that a sync brought from the hub, is readable only by you,
+  and such a script isn't executable.
 - Empty folders and symbolic links.
 
 ## When a machine dies

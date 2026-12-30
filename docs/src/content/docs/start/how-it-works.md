@@ -283,10 +283,11 @@ This is the largest part of Squirrel, because it brings its own tasks:
 - `offload` asks the other machine right before it deletes, and `verify` asks it
   again later.
 
-**A volume goes in one direction only.** Once files have crossed from one machine to
-another, a sync of that volume the other way fails. So a hub collects the changes of
-several machines, but doesn't pass them back to the machines that sent files. A
-deleted file isn't deleted on the other machine either. To set one up, see
+**New files reach every machine.** A sync to a hub first brings the hub's new files,
+then sends this machine's. So all machines that sync a volume with one hub get each
+other's new files. Edits and deletions go no further than the hub: another machine
+keeps the version it has, and its old copy never replaces a newer edit. Only one of
+two machines starts the syncs. To set one up, see
 [Set up a hub and a laptop](/squirrel/start/hub-and-laptop/).
 
 ## Everything the agent does
@@ -340,7 +341,8 @@ password or key file, an SFTP login uses your running `ssh-agent`.
 
 No setting turns these off.
 
-- **A sync never deletes.** Only `offload` deletes your files, and only by hand.
+- **A sync never deletes**, neither here nor there. Only `offload` deletes your
+  files, and only by hand.
 - **Old versions stay.** A replaced file moves to `.squirrel-history/` on a
   mirror and stays in place in an encrypted destination. A restore moves what it
   replaces to `.squirrel-restore-history/`. Conflicts are in

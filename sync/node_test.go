@@ -21,6 +21,7 @@ import (
 	"github.com/mbertschler/squirrel/index"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/syncproto"
+	"github.com/mbertschler/squirrel/volmark"
 )
 
 // nodeFixture wires an in-process initiator + receiver pair. The
@@ -290,6 +291,7 @@ func TestNodeSyncResolvesConflictOnLocalWriteOnReceiver(t *testing.T) {
 	if err != nil {
 		t.Fatalf("seed receiver volume: %v", err)
 	}
+	markFolder(t, f.recvVol)
 	runID, err := f.recvStore.BeginIndexRun(ctx, v.ID, false)
 	if err != nil {
 		t.Fatalf("BeginRun on receiver: %v", err)
@@ -455,6 +457,7 @@ func TestNodeSyncContestedFreezeEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("seed receiver volume: %v", err)
 	}
+	markFolder(t, f.recvVol)
 	runID, err := f.recvStore.BeginIndexRun(ctx, v.ID, false)
 	if err != nil {
 		t.Fatalf("BeginIndexRun: %v", err)
@@ -580,6 +583,7 @@ func seedDivergedDoc(t *testing.T) *nodeFixture {
 	if err != nil {
 		t.Fatalf("seed receiver volume: %v", err)
 	}
+	markFolder(t, f.recvVol)
 	runID, err := f.recvStore.BeginIndexRun(ctx, v.ID, false)
 	if err != nil {
 		t.Fatalf("BeginIndexRun: %v", err)
@@ -706,6 +710,7 @@ func TestVerifyReportsMismatch(t *testing.T) {
 	initSelf, _ := f.initStore.GetSelfNode(ctx)
 	client := newNodeClient(f.node)
 	begin, err := client.begin(ctx, syncproto.BeginRequest{
+		ProtocolVersion:   syncproto.ProtocolVersionFetch,
 		Volume:            f.recvVol.Name,
 		InitiatorNodeName: initSelf.Name,
 		InitiatorRunID:    1,
@@ -760,6 +765,7 @@ func TestVolumeLockSerializesInFlightSyncs(t *testing.T) {
 	initSelf, _ := f.initStore.GetSelfNode(ctx)
 	client := newNodeClient(f.node)
 	begin, err := client.begin(ctx, syncproto.BeginRequest{
+		ProtocolVersion:   syncproto.ProtocolVersionFetch,
 		Volume:            f.recvVol.Name,
 		InitiatorNodeName: initSelf.Name,
 		InitiatorRunID:    1,
@@ -775,6 +781,7 @@ func TestVolumeLockSerializesInFlightSyncs(t *testing.T) {
 	}()
 
 	_, err = client.begin(ctx, syncproto.BeginRequest{
+		ProtocolVersion:   syncproto.ProtocolVersionFetch,
 		Volume:            f.recvVol.Name,
 		InitiatorNodeName: "another-sender",
 		InitiatorRunID:    2,
@@ -876,6 +883,7 @@ func TestPlanResponseContainsAllDispositions(t *testing.T) {
 	// Drive /begin + /plan directly via the client.
 	client := newNodeClient(f.node)
 	begin, err := client.begin(ctx, syncproto.BeginRequest{
+		ProtocolVersion:   syncproto.ProtocolVersionFetch,
 		Volume:            f.recvVol.Name,
 		InitiatorNodeName: initSelf.Name,
 		InitiatorRunID:    100,
@@ -1128,13 +1136,13 @@ func TestNodeSyncConflictWhenPriorRowFromDifferentPeer(t *testing.T) {
 	}
 }
 
-// TestCollectIndexEntriesSkipsReservedDirs pins the initiator-side
+// TestPlanEntriesSkipsReservedDirs pins the initiator-side
 // filter: rows under .squirrel-history/ and .squirrel-conflicts/ are
 // reachable via the local index for `squirrel query`, but they must
 // not be advertised on the wire to peers. A node that has acted as a
 // receiver and accumulated conflict-path rows would otherwise
 // re-publish those losers when it later initiates a sync.
-func TestCollectIndexEntriesSkipsReservedDirs(t *testing.T) {
+func TestPlanEntriesSkipsReservedDirs(t *testing.T) {
 	f := setupNodeFixture(t)
 	ctx := context.Background()
 
@@ -1166,10 +1174,7 @@ func TestCollectIndexEntriesSkipsReservedDirs(t *testing.T) {
 	driver := &nodeSyncDriver{
 		ctx: ctx, store: f.initStore, vol: f.initVol, volID: v.ID,
 	}
-	entries, err := driver.collectIndexEntries()
-	if err != nil {
-		t.Fatalf("collectIndexEntries: %v", err)
-	}
+	entries := driver.entriesForAnEmptyPeer(t)
 	seen := make(map[string]struct{}, len(entries))
 	for _, e := range entries {
 		seen[e.Path] = struct{}{}
@@ -1247,6 +1252,7 @@ func TestBeginPendingWarningsSurfaceDrift(t *testing.T) {
 	// New /begin call surfaces the drift via PendingWarnings.
 	client := newNodeClient(f.node)
 	resp, err := client.begin(ctx, syncproto.BeginRequest{
+		ProtocolVersion:   syncproto.ProtocolVersionFetch,
 		Volume:            f.recvVol.Name,
 		InitiatorNodeName: initSelf.Name,
 		InitiatorRunID:    99,
@@ -1333,6 +1339,7 @@ func TestBeginPendingWarningsSurfaceMissing(t *testing.T) {
 
 	client := newNodeClient(f.node)
 	resp, err := client.begin(ctx, syncproto.BeginRequest{
+		ProtocolVersion:   syncproto.ProtocolVersionFetch,
 		Volume:            f.recvVol.Name,
 		InitiatorNodeName: initSelf.Name,
 		InitiatorRunID:    101,
@@ -1403,6 +1410,7 @@ func TestBeginPendingWarningsEmptyAfterWatermark(t *testing.T) {
 
 	client := newNodeClient(f.node)
 	resp, err := client.begin(ctx, syncproto.BeginRequest{
+		ProtocolVersion:   syncproto.ProtocolVersionFetch,
 		Volume:            f.recvVol.Name,
 		InitiatorNodeName: initSelf.Name,
 		InitiatorRunID:    200,
@@ -1572,6 +1580,7 @@ func TestPlanCopyFromExistingDirectAPI(t *testing.T) {
 	initSelf, _ := f.initStore.GetSelfNode(ctx)
 	client := newNodeClient(f.node)
 	begin, err := client.begin(ctx, syncproto.BeginRequest{
+		ProtocolVersion:   syncproto.ProtocolVersionFetch,
 		Volume:            f.recvVol.Name,
 		InitiatorNodeName: initSelf.Name,
 		InitiatorRunID:    1,
@@ -1702,6 +1711,7 @@ func TestPlanSupersedeWinsOverDedup(t *testing.T) {
 
 	client := newNodeClient(f.node)
 	begin, err := client.begin(ctx, syncproto.BeginRequest{
+		ProtocolVersion:   syncproto.ProtocolVersionFetch,
 		Volume:            f.recvVol.Name,
 		InitiatorNodeName: initSelf.Name,
 		InitiatorRunID:    99,
@@ -1730,6 +1740,14 @@ func TestPlanSupersedeWinsOverDedup(t *testing.T) {
 	}
 	if plan.Dispositions[0].CopyFromPath != "" {
 		t.Fatalf("CopyFromPath = %q, want empty (no dedup for non-missing path)", plan.Dispositions[0].CopyFromPath)
+	}
+}
+
+// markFolder leaves the marker an index run leaves.
+func markFolder(t *testing.T, vol *config.Volume) {
+	t.Helper()
+	if err := volmark.Write(vol.Path, volmark.Marker{Volume: vol.Name}); err != nil {
+		t.Fatal(err)
 	}
 }
 

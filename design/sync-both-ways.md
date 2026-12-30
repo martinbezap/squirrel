@@ -1,0 +1,799 @@
+# Sync in both directions
+
+Status: step 1 of section 10 is built, the other steps are not. This document
+is what the build follows.
+
+Several machines edit the same folder and sync through a hub. Each machine gets
+every file, every edit and every deletion. No version is lost. `offload` stays
+exactly as strict as it is today.
+
+It is written against the code after the removal of the desktop app, hooks,
+Kopia destinations, `squirrel audit`, `peer-sync history`,
+`peer-sync pull-durability`, `dedup_strategy` and the packed format without
+encryption, and after `squirrel restore --whole-computer` replaced
+`squirrel recover`. All machines update together. The index migrates forward
+only.
+
+Every claim about today's code names the function it was read in. Section 11
+lists what was tried with the real program. A *folder* here is what the code
+and the commands call a volume. A *scan* is an index run.
+
+## 1. The design in short
+
+A sync is started by one machine toward another. This document calls the
+machine that starts it the **laptop** and the machine it syncs to the **hub**.
+The hub's own sync to a machine that only receives is the same pair with the
+hub in the laptop's place.
+
+A **keeper** is a machine that has received files of the folder from another
+machine (`store.ListInboundRuns` is not empty for some peer). The hub and a
+machine that only receives are keepers. A keeper never unlinks a file for a
+sync and never proposes a deletion of its own.
+
+1. A sync **fetches** what the hub has, then **pushes** as today. The laptop
+   makes every request, so the hub never has to reach it.
+2. The hub decides the order of versions. It keeps every version it replaces
+   and every deleted file in `.squirrel-history` (`moveToHistory`).
+3. The laptop remembers, per hub and path, the version both last had: the
+   **agreed version**. It sends it with every file. That tells an edit from an
+   old copy.
+4. A deletion is a file that is gone from a machine that is no keeper and that
+   was agreed. The hub moves its copy to history and marks the path deleted.
+   Other machines remove their copy only after the hub answers that it has
+   those bytes.
+5. When two machines edit the same file, the first to reach the hub keeps the
+   name. The second lands beside it under a name that says who edited it.
+6. Fetching writes files and nothing that `offload` reads. A fetched file is,
+   for the index, a file that appeared in the folder.
+
+## 2. What machines remember and tell each other
+
+### 2.1 What exists and is used
+
+| Need | Existing source |
+| --- | --- |
+| What is at a path now | the live row of `files` (`present`, `missing`, `offloaded`) |
+| That a file vanished from the disk | `missing`, set by `store.MarkMissing` after a clean scan (`index.finalizeMissing`) |
+| Earlier versions of a path on the hub | the `superseded` rows of the path, each with the run that superseded it (`status_changed_run_id`), and the files in `.squirrel-history` |
+| Which folders differ | the folder hashes (`store.ComputeShallowHash`, `folderDigest`) |
+| The bytes of any content the hub has, history included | `POST /v1/sync/fetch` (`openContent` reads `store.ListPresentByContent`, which covers reserved folders) |
+| Whether the hub has a content | `POST /v1/sync/held`, see below |
+| That an index went back in time | `peer_sync_state.last_shared_run_id`, which the hub writes at each successful close (`store.UpsertPeerSyncState`) and `refuseUsedRunNumber` reads |
+
+**"The hub has it"** means, everywhere in this document: `/v1/sync/held`
+answers held, or "it has the file at another path of the volume"
+(`heldElsewhere`), for that content. The hub then has a present row with the
+content, and a file with the size and the modification time of that row
+(`heldOnDisk`, `sameContent`). It reads no bytes. A copy in the hub's history
+was hashed when the hub made it (3.1). A copy that was changed later with its
+size and time kept is not noticed.
+
+### 2.2 New table `agreed_files` (step 2)
+
+```sql
+CREATE TABLE agreed_files (
+    peer_node_id INTEGER NOT NULL REFERENCES nodes(id),
+    volume_id    INTEGER NOT NULL REFERENCES volumes(id),
+    path         TEXT    NOT NULL,
+    blake3       BLOB    NOT NULL CHECK (length(blake3) = 32),
+    deleted      INTEGER NOT NULL CHECK (deleted IN (0, 1)),
+    PRIMARY KEY (peer_node_id, volume_id, path)
+) STRICT, WITHOUT ROWID;
+```
+
+One row says: this machine and that peer last had `blake3` at `path`. With
+`deleted = 1` it says: this machine knows that the path is deleted. Only the
+laptop of a pair writes it. The hub keeps nothing per laptop.
+
+Why nothing existing serves. A path that went A, B, A, B has two `files` rows,
+and no row says which one was live at the last sync. A push that ended
+`partial` leaves no mark per file. Without the agreed version the hub cannot
+tell "this machine edited the file" from "this machine has an old copy".
+
+The path is text and the content is a hash, so a row can be written for a file
+that the index has not listed yet.
+
+### 2.3 New table `deleted_paths` (step 3)
+
+```sql
+CREATE TABLE deleted_paths (
+    volume_id INTEGER NOT NULL REFERENCES volumes(id),
+    path      TEXT    NOT NULL,
+    blake3    BLOB    NOT NULL CHECK (length(blake3) = 32),
+    PRIMARY KEY (volume_id, path)
+) STRICT, WITHOUT ROWID;
+```
+
+One row, a **mark**, says: the file at `path` was deleted on purpose, and this
+machine had this content there. Every machine has the table.
+
+- A mark is written only by a deletion (3.1, 3.2, 3.5), in the transaction
+  that takes the path's live row out.
+- A mark is removed in the transaction that makes a row live at the path
+  again (`store.Upsert`, `store.RecordArrival`) or in which the fetch puts a
+  file there (3.2). That transaction also sets `deleted = 1` on every
+  `agreed_files` row of the path. A file that is back at a marked path was put
+  back on purpose, and every peer has to hear that.
+- The hub treats a path as deleted only while it has the mark's content
+  somewhere in the folder (`store.ListPresentByContent`). Otherwise the path
+  counts as never known.
+
+Why nothing existing serves. `missing` means "this machine's scan found the
+file gone". On a keeper that is a loss, and it must not spread. A path whose
+only rows are `superseded` looks the same after a deletion and after a
+replacement whose upload failed. A new value of `files.status` would need a
+rebuild of `files` and a review of every query that reads a status.
+
+### 2.4 An index that went back (step 2)
+
+No new memory. The hub's answer to the fetch carries `last_shared_run`: the
+`last_shared_run_id` it has for the asking machine and the folder, or zero.
+The laptop reads it with the first request, before it takes any lock, and
+compares it with its own earlier sync runs to that hub for the folder:
+
+- The number is not zero and the laptop has no such run with that id: **its
+  own index went back**.
+- The laptop's highest such run that ended `success` is above the number:
+  **the hub's index went back**, or was made anew.
+
+In both cases the laptop deletes its `agreed_files` rows for that hub and
+folder before it does anything else. The fetch then writes new ones for every
+file both have (3.2). A sync that cannot read the number does not push in
+that run.
+
+This is the guard against agreements that are older than the files. Without
+it, a hub that went back would take every machine back, and a laptop that
+went back would propose files as deleted that it has offloaded since.
+
+### 2.5 Messages
+
+One protocol number, raised by each step. The hub answers a `begin`, or a
+`/v1/sync/files` request with `folders`, that carries another number with an
+error. With that, `negotiateProtocol` goes away in step 1. The flat plan and
+the last checks of a version inside a session go away in step 2.
+
+| Message | Field | Step | Meaning |
+| --- | --- | --- | --- |
+| `FilesRequest` | `protocol_version` | 1 | See above. |
+| `FilesRequest` | `folders: [{path, known}]` | 1 | Folders to describe, at most 1,000 in a request. `known` is the asker's hash of the folder. Without `folders` the answer is today's, which `restore` uses. |
+| `FilesResponse` | `folders: [FolderDigest]` | 1 | One per asked folder, in order: both hashes and the child folders, as `folderDigest` returns them. `files` then holds the hub's present files directly in those asked folders whose shallow hash differs from `known`. |
+| `PlanResponse` | disposition `behind` | 1 | 3.1. No upload. |
+| `FilesResponse` | `last_shared_run` | 2 | 2.4. |
+| `IndexEntry` | `agreed` (hex, empty when none), `agreed_deleted` (bool) | 2 | The laptop's `agreed_files` row for the path. |
+| `PlanResponse` | `conflict` with `kept_as` | 2 | Section 5. `contested` goes away. |
+| `FilesResponse` | `deleted: [{path, blake3}]` | 3 | The marks of the listed folders that count (2.3). |
+| `PlanRequest` | `deletions: [{path, blake3}]` | 3 | Deletions the laptop proposes or passes on. |
+| `PlanResponse` | disposition `deleted`; per deletion `deleted` or `kept` | 3 | 3.1. |
+
+`known` is `store.ComputeShallowHash` over the laptop's present and offloaded
+files directly in the folder. The hub's hash covers its present files. A
+folder that the laptop does not have gets the hash of no files.
+
+## 3. One path, every case
+
+`X` is the content the hub has at the path. `Y` is the content the laptop
+sends, `A` the agreed version, `W` the content of a deletion, `W'` the content
+of a mark. "—" is a combination that cannot occur.
+
+### 3.1 The hub receives an entry or a deletion
+
+| The hub has ↓ | `Y = X` | nothing agreed | edit (`Y ≠ A`) | unchanged (`Y = A`) | deletion of `W` |
+| --- | --- | --- | --- | --- | --- |
+| present, `X = A` | — | — | **replace**: `X` to history, `Y` takes the name | already correct | `W = X`: **deleted**. Else `kept` |
+| present, `X ≠ A` or nothing agreed | already correct | earlier version: **behind**. Else **conflict** | earlier version: **behind**. Else **conflict** | **behind** | `W = X`: **deleted**. Else `kept` |
+| missing, offloaded, tombstoned or lost | take `Y` | take `Y` | take `Y` | take `Y` | `kept` |
+| marked deleted with `W'` | — | `Y = W'` or `Y` was here before: answer `deleted`. Else take `Y` | `agreed_deleted`: take `Y`. Else as the cell to the left | as the cell to the left | `deleted` |
+| never known, or only `superseded` rows and no mark | — | take `Y` | take `Y` | take `Y` | `kept` |
+
+- **Was here before**: the hub has a `superseded` row with this path and
+  content `Y`.
+- **Earlier version**: `Y` was here before, and either nothing is agreed, or
+  the hub's row for `A` at this path was superseded in an earlier run than its
+  row for `Y`. A machine that turns its file back to an older version on
+  purpose therefore gets a conflict, not `behind`.
+- **Behind**: nothing changes on the hub, and no upload. The laptop records
+  `Y` as agreed, and its next fetch replaces the file.
+- **Something in the way**: the hub has no live row at the path, `Y` was here
+  before, and a listed file of another machine or of the hub stands where `Y`
+  needs its place: below a folder at the path, or at the name of a folder
+  above it. The answer is **behind**, whatever is agreed. Any other `Y` moves
+  it aside, as today (`clearTheWay`).
+- **Damage** is different content whose size and modification time both
+  stayed the same (`store.FileRow.DamagedInto`). An edit changes one of the
+  two. The time alone does not tell them apart: every file of a package or of
+  an archive with fixed times keeps its time through an update. Damage never
+  replaces a good version. Two rules follow, and both go before the table:
+  - The hub's live row has the size and the time of its row for `Y`, which it
+    replaced: the hub takes `Y` back and moves the damaged `X` to history. It
+    does not answer `behind`.
+  - `Y ≠ X`, and `Y` has the size and the time of the hub's row for `X`: a
+    **conflict**, also where `X = A`. Both are kept.
+- **Conflict**: `X` keeps the name and `Y` lands at the conflict name
+  (section 5).
+- **Deleted** (deletion): the hub moves the file to history
+  (`moveToHistory`), takes the row out and writes the mark with `X`, in one
+  transaction.
+- **Answer `deleted`** (entry): nothing changes on the hub, and no upload.
+  The laptop records `Y` as agreed, and its next fetch removes the file.
+- **Take** for a `missing` or `offloaded` row is today's code unchanged
+  (`classifyMissingPath`, `clearTheWay`). Taking `Y` at a marked path removes
+  the mark (2.3).
+- **Before the hub replaces a file or deletes it, it hashes it**
+  (`rehashSource`, as `preMoveSupersedes` does today). If the bytes are not
+  `X`, someone edited the file on the hub since its last scan: a replace
+  becomes a conflict and a deletion is answered `kept`. If the file is gone, a
+  replace places `Y` as today and a deletion is answered `kept`.
+
+### 3.2 The laptop reads the hub's list (the fetch)
+
+`C` is the content of the laptop's row at the path. `A` counts only while the
+agreement is not marked deleted. For a marked path the columns compare `X`
+with `W'`. The fetch replaces and removes first, then takes.
+
+| The laptop has ↓ | hub lists the same content | hub lists other content `X` | hub lists the path as deleted |
+| --- | --- | --- | --- |
+| no live row and no mark | — | **take** `X`, with the three checks below | nothing |
+| present, unchanged (`C = A`) | record `C` as agreed | **replace** `C` by `X` (3.3) | **remove** (3.4), whatever `W` is |
+| present, other: edited, never agreed, or agreed as deleted | record `C` as agreed | leave; the push decides (3.1) | agreed as deleted: leave, the push puts the file back. Else `W = C`: **remove** (3.4). Else leave; the push decides |
+| missing, agreed `A` | record `C` as agreed and leave; the push proposes the deletion. A keeper **takes** `X` | `X = A`: as the cell to the left, without the record. Else **take** `X`: an edit wins over a deletion | record the deletion |
+| missing, never agreed | leave | leave | `W = C`: record the deletion. Else leave |
+| marked deleted with `W'` | agreed as deleted: **take**, it was put back elsewhere. Otherwise stay deleted; the push passes the deletion on (4.1) | **take** `X` | set the agreement to deleted |
+| offloaded, tombstoned or lost | record `C` as agreed | leave; it keeps its version | set the agreement to deleted, with `C`. The row stays |
+
+- A path the hub lists neither as a file nor as deleted: nothing. The push
+  sends it.
+- **Three checks before a take.** The path passes `restorablePath`. The
+  machine has no `offloaded` row with content `X` in the folder; if it has,
+  the file is not taken and the report names it. The directory has no entry
+  with the same folded name (`foldedName`), which also covers a file that the
+  index has not listed and a name in another spelling; if it has, the file is
+  left and the report names it. No file is hashed for these checks.
+- **Recording a take, a replace or a removal** is one transaction: take the
+  path's live row out (`store.SupersedeLivePath`), remove or write the mark,
+  write the agreement. The fetch writes no present row; the next scan lists
+  the file as one that appeared. After the fetch the laptop fills the folder
+  hashes (`store.FillUnknownFolderHashes`).
+- **Recording a deletion**: take the live row out if there is one, write the
+  mark with the content this machine had, set the agreement to deleted.
+- **Equal hashes write agreements.** When the hub's deep hash of a folder
+  equals the laptop's, every present file below it is recorded as agreed.
+  When the hub's shallow hash equals `known`, every present and offloaded
+  file directly in it is. One statement per folder; it writes only rows that
+  differ. This repairs an agreement that a cut push left behind.
+- **The hub has a version this machine made later.** In the row "present,
+  other", when `X` was at this path on the laptop before and the laptop's row
+  for `A` was superseded in an earlier run than its row for `X`, the laptop
+  records `X` as agreed. Its file was made from `X`, so the push replaces. A
+  push whose answer was cut, followed by another edit, then makes no conflict.
+- A sync never changes an offloaded row.
+- **Damage is left alone.** When the hub lists other content `X` with the
+  size and the time of the laptop's own row for `C`, the laptop keeps its
+  file, and the push decides (3.1). That goes before the cells "replace".
+
+### 3.3 Replacing a file on the laptop
+
+1. Fetch `X` to a staging file and check its hash (`restorePlacer`).
+2. Hash the file at the path. If it is not `A`, or the file is gone, stop
+   and drop the staging file. The next scan lists what is there.
+3. Rename the old file to `.squirrel-history/run-<n>/<path>`. `<n>` is the
+   laptop's sync run, which begins before the fetch.
+4. Place `X` at the path without replacing (`renameNoReplace`).
+5. Record (3.2).
+6. On a keeper, stop here. Otherwise hash the history copy. If it is `A` and
+   the hub has `A` (2.1), unlink it and remove the folders step 3 made. If
+   not, it stays in history and the report names it.
+
+### 3.4 Removing a deleted file on the laptop
+
+1. Unless this machine is a keeper: the hub must have `C` (2.1). If not, the
+   file stays and the report names it.
+2. Hash the file at the path. If it is not `C`, or the file is gone, stop.
+   The next scan lists what is there, and 3.2 applies again.
+3. Rename the file to `.squirrel-history/run-<n>/<path>`.
+4. Record the deletion (3.2), with `C`.
+5. On a keeper, stop here. Otherwise hash the history copy. If it is `C`,
+   unlink it. If not, it stays in history and the report names it.
+
+The file leaves its path before the index says so. A cut between 3 and 4
+leaves a row that says present for a file that is gone. The next scan marks it
+`missing`, the push proposes the deletion, and the hub answers `deleted`.
+
+### 3.5 After the push
+
+- An entry answered already correct, replaced, or taken and verified: the
+  laptop records `Y` as agreed. Already correct is recorded when the plan
+  answer arrives.
+- `behind` and `deleted` for an entry: the laptop records `Y` as agreed.
+- `conflict`: after the upload is verified, the laptop checks `kept_as` with
+  `restorablePath`, renames its own file to it, takes the old row out,
+  deletes the agreement of the path and records `Y` as agreed at `kept_as`.
+  The next fetch takes the hub's version as a new file. If the name is taken
+  on the laptop, the file stays and the next sync repeats the answer.
+- A deletion answered `deleted`: the laptop records the deletion (3.2). A
+  deletion answered `kept` changes nothing.
+
+A push ends `success` exactly as today: only when the hub has every present
+file of the laptop at its path. An answer `behind`, `conflict` or `deleted`
+for an entry makes the run `partial`.
+
+**A sync that fetched something ends with a shallow scan** of the folder, after
+its own run has ended (`listFetched`). From then on a fetched file that is
+deleted or renamed has a row and stays away. The scan comes after the push, so
+the fetch itself writes nothing, and a fetched file still needs the next push
+before `offload` frees it. A scan that fails changes no status, and the report
+and the agent's log say so.
+
+A fetch that fails, as a whole or for one file, does not stop the push. The
+report names the failure and the run ends `partial` at best. A file that is
+left on purpose (3.2) is a line in the report and changes no status.
+
+The fetch holds the offload lock until it ends, and the folder lock only while
+one file gets its place. So a first fetch that takes hours keeps out no scan
+and no incoming sync, and another sync of the folder pushes without a fetch.
+While a scan or an incoming sync holds the folder, the fetch waits up to five
+minutes. Then it stops, the report says so, and the push goes on.
+`--dry-run` lists what the fetch would take, replace and remove, and changes
+nothing.
+
+## 4. Deletions
+
+### 4.1 What a laptop proposes
+
+A deletion of a path, with the agreed content as `W`, when all of this holds:
+
+- the live row is `missing`,
+- the path is agreed with this hub as present,
+- this machine is no keeper,
+- its directory has no entry with exactly this name. The directory is read,
+  because `Lstat` also finds another spelling on a disk that ignores case,
+- every part of the path above the file that still exists is a real
+  directory, not a link and not a file.
+
+A machine also **passes on** a mark, with the mark's content as `W`, when the
+path is agreed with that hub as present, or when 3.2 says so.
+
+A file that vanishes from a keeper is a loss. It shows as missing and comes
+back with the next sync from a machine that has it. To delete a file
+everywhere, delete it on a machine that is no keeper.
+
+Deletions from before a path was agreed never spread. That covers every
+`missing` row from before this feature.
+
+### 4.2 What is not a deletion
+
+| Case | Why |
+| --- | --- |
+| `offload` | `store.MarkOffloaded` sets `offloaded` before the unlink (`markForUnlink`), and `store.MarkMissing` changes only `present` rows. |
+| The folder's disk is not mounted | `index.refuseStrangeFolder` and `index.ensureVolumeMarker` refuse the scan, and `SyncNode` checks `volmark.Validate`. |
+| A disk mounted inside the folder is gone | Its mount point is an empty directory: 4.3. |
+| A directory was replaced by a link or a file | 4.1, last condition. |
+| A file a scan could not read | `index.finalizeMissing` marks nothing unless the whole walk was clean. |
+| A folder that moved | It is deletions at the old paths and new files at the new ones. The hub copies content it has. |
+| A file gone from a keeper | 4.1. |
+
+### 4.3 Deletions that wait
+
+Proposed deletions wait, and none of them is sent, in two cases:
+
+- **Very many.** `D` is the number of proposed deletions whose content is at
+  no other present path of the folder. `N` is the number of paths agreed as
+  present. They wait when `D > 20` and `D > N / 10`.
+- **An empty directory.** For each proposed deletion take the nearest
+  directory above it that still exists. When that directory has no entry at
+  all and more than 20 proposed deletions lie below it, those wait.
+
+Both numbers are constants. New files and edits still sync. `squirrel status`
+and the sync report say how many deletions wait and why. The user puts the
+files back, or runs `squirrel sync <volume> --confirm-deletions`, which sends
+them in that run. Nothing is stored: a later run counts again. Deletions that
+are passed on never wait.
+
+Not covered: a disk mounted inside the folder with 20 files or fewer, or one
+whose mount point is gone too. Its files are deleted on the other machines
+and kept in the hub's history. When the disk is back, the files are at marked
+paths again, which is "put back on purpose" (2.3), and every machine gets
+them again.
+
+## 5. Conflicts
+
+The second file is named
+
+    <stem> (edited on <node name>, <day> <Month>)<extension>
+
+for example `plan (edited on desktop, 29 December).txt`. The node name is the
+sender's (`nodeNameRE` allows letters, digits, `_` and `-`). The date is the
+hub's, the month in English. The extension starts at the last dot, unless that
+dot is the first character.
+
+- **The name exists with other content:** add a number: `…, 29 December, 2)`,
+  then `3`. Names are compared folded (`foldedName`).
+- **The name is longer than 255 bytes:** cut the stem at a character boundary.
+- **The same conflict reaches the hub twice** (the first sync was cut off):
+  before it makes a name the hub looks in the same folder for a present file
+  with content `Y` whose name is a conflict name of this path. If there is one
+  it answers with that name and asks for no upload.
+- **A third machine edited too:** it gets its own file under its own name.
+- **The copy cannot be written:** the entry is blocked as today, the sender
+  keeps its file and the run is `partial`.
+
+The same change on two machines is `Y = X`: nothing happens. Squirrel compares
+no clocks and merges no content.
+
+## 6. Why `offload` stays exactly as strict
+
+| Proof | Read in | Steps 1 to 4 |
+| --- | --- | --- |
+| This machine's last successful push of the whole folder, and the runs open when it began | `LoadLastPush`, `store.LastSuccessfulWholeVolumePushRunID`, `store.ListRunsUnendedAtStart`, `freshnessFailure`, `overlapFailure` | `success` keeps its meaning and is harder to reach (3.5). The fetch is part of the laptop's sync run and writes no present row. A fetched file is first listed by a scan after the fetch, so it needs a push that starts after that scan, like any new file. |
+| This machine's own coverage of the target | `store.ListDestinationRunIDs`, `CountsAsProof` | Written only by `phaseClose` after a successful push (`store.AdvanceDestinationVectorTo`). The fetch never writes it. |
+| The origin of the content | `gate.origin`, `store.ContentIntroductionRunID` | Fetched content gets its row from a scan. Its origin is this machine and the run of that scan, or the origin the content already had here. Nothing a peer says sets it. |
+| Age of the evidence | `staleEvidenceFailure` | Unchanged. |
+| Fingerprints and keys on a destination | `store.ContentProofKeys`, `judgeRecords`, `methodVerified` | A sync with a machine never writes them. |
+| The last look before the unlink | `markForUnlink`, `judgeHeld` | Unchanged: the machine must answer held for the path and content. After an edit or a deletion elsewhere the hub has the content only in history and answers "at another path", which `offload` refuses, as it does today after a replacement. |
+
+A machine learns nothing about the safety of its own files from an incoming
+list. The fetch writes files, `agreed_files` and `deleted_paths`, and takes
+rows out with `store.SupersedeLivePath`. None of the functions above reads
+any of them. A test in `offload` pins this: a gate over an index with and
+without rows in the two tables gives the same answer.
+
+The hub's rules for `missing` and `offloaded` rows do not change, so what a
+push proves is what it proves today.
+
+Removing a replaced or deleted file (3.3, 3.4) is a new way for a file to
+leave a disk. It is not `offload` and reads none of its proof. It unlinks one
+file whose bytes hashed to a version that the hub has (2.1). A keeper never
+does it.
+
+The fetch takes the offload lock (`store.LockOffload`), as `restoreInto`
+does, until it ends. For each file that gets its place it also takes the
+folder lock (`store.LockVolume`), which a scan and an incoming sync take. The
+open run of the sync keeps `offload` out until the push has ended
+(`store.BeginOffloadRunIfClear`).
+
+## 7. When things go wrong
+
+| Event | What happens |
+| --- | --- |
+| Cut during the fetch | Each file is placed with one rename. A staging file may stay behind, as with `restore`. A cut in 3.3 or 3.4 leaves at most a spare copy in `.squirrel-history`. A file placed without its record is listed by the next scan and agreed by the next fetch. |
+| Cut during the push | As today: the hub ends the session (`endSession`) and keeps what arrived. The next fetch finds equal hashes and writes the agreements (3.2). |
+| Cut after the hub accepted a deletion | The laptop proposes it again. The hub answers `deleted`. |
+| Cut after the hub placed a conflict copy | The next push gets the same name back (section 5). |
+| Two machines sync at once | The hub's folder lock lets one session in (`claimVolume`); the other gets "already has an in-flight sync" and its run fails. The fetch needs no session. If the hub changes between a laptop's fetch and its push, the push answers `behind`. |
+| Two machines edit one file | The first push keeps the name, the second is a conflict. |
+| The laptop's index is installed from a snapshot or copied back | 2.4 deletes its agreements. Equal files are agreed again. An old copy is `behind` and then replaced. A version the hub never saw becomes a conflict file. A file that is gone is never agreed, so nothing is proposed. |
+| The hub's index is installed from a snapshot, copied back or made anew | 2.4 deletes each laptop's agreements with it. Files that differ become a conflict pair in which the hub's older version keeps the name. A path the laptop has marked, which the hub lists again, stays deleted and is passed on again. |
+| A machine is set up again with an empty folder | It takes every file and nothing that is deleted. |
+| A machine is set up again with old files | Equal files are agreed, old copies are replaced, and a file that was deleted meanwhile is removed after the hub has its bytes. |
+| The hub is away for weeks | Syncs fail as today. Nothing in the design counts time, so nothing expires. |
+
+## 8. Fetching, and restoring from the hub's history
+
+**Fetching.** The laptop calls `POST /v1/sync/files` and `POST /v1/sync/fetch`
+with the token it already uses to push. These are the two calls
+`squirrel restore --from <machine>` makes (`RestoreFromNode`). Step 1 in
+section 10 says exactly how.
+
+**Restoring a deleted file.** `squirrel restore` with the path named finds
+the content in the machine's own mark. `squirrel restore --from <machine>`
+also finds it in the `deleted` list of that machine. The bytes come by content
+from `/v1/sync/fetch`, which reads the hub's history, or from any destination
+that has the content. Restore sets every agreement of the path to deleted, so
+the next push puts the file back on the hub and every machine takes it.
+
+A deleted file is restored only when its path is named, as a missing file is
+today (`rowsToRestore`). A restore of a whole folder leaves deleted files
+deleted. Earlier versions of an edited file are not covered: they are in the
+hub's `.squirrel-history`.
+
+## 9. What goes away
+
+Measured with `wc -l` and a count of function lines. All of it in step 2.
+
+| Part | Lines |
+| --- | --- |
+| `squirrel conflicts` and `squirrel conflicts resolve` (`cmd/squirrel/conflicts.go`, `conflicts_resolve.go`, `conflicts_test.go`) | 367 |
+| The block on a path after a conflict: `store/contested_paths.go` and its test, the table, `agent/contested_test.go` | 571 |
+| In `agent/sync.go` and `agent/way.go`: `dispositionForExisting`, `replacesOwnDelivery`, `heldBefore`, `contestedRefusal`, `collectContested`, `preStageConflicts`, `keepAsConflict`, `conflictRowForPreStage`, `keepAside` | 170 |
+| In `sync/node.go`: `recordContestedLocally`, `raiseContestedMarker`, `decodeHexOrNil` | 36 |
+| Protocol versions 1 to 4, the flat plan | about 140 (estimate) |
+| The word "contested" in about a dozen more files | about 100 (estimate) |
+
+About 1,400 lines. `preMoveSupersedes`, `rehashSource` and
+`downgradeToConflict` stay: they are the hash of 3.1. `moveAside` keeps only
+its first case, a file that no row lists.
+
+The table `contested_paths` is dropped. `.squirrel-conflicts` stays a reserved
+name, so the files in it stay where they are and are not synced. The step's
+documentation says to resolve open conflicts before the update, and where the
+files of earlier ones are.
+
+The rule that a folder goes in one direction is not code. It is the refusal in
+`validateEntryOrigin` and two statements in the user documentation.
+`validateEntryOrigin` stays: a fetched file gets its origin from the scan
+that lists it, so no entry names the receiver as origin.
+
+## 10. The build
+
+The order is: new files, edits, deletions, restore from history,
+documentation. Fetching is how step 1 works. The other cut, a hub that pushes
+back, needs the hub to reach a laptop that has no listener.
+
+Line counts are estimates. Each step raises the protocol number and corrects
+the reference pages that the golden tests check and every sentence of the
+documentation that it makes false.
+
+### Step 1: new files reach every machine
+
+**The fetch**, in `sync/fetch.go` (new, about 280 lines), called from
+`SyncNode` for a sync to a machine, after the local run began and before
+`begin`:
+
+1. Walk. Ask `/v1/sync/files` for the root folder, then for the next depth,
+   until nothing is queued. For each child folder in an answer: skip it when
+   its name is reserved (`isReservedFolderPath`), or when the laptop has the
+   folder and its stored deep hash equals the child's. Queue every other
+   child with its `known` hash. A listed file is new when the index has no row
+   of any status at its path. If there is none, the fetch is done.
+2. Take `store.LockOffload` until the fetch ends. If it is held, stop. The walk
+   comes first because the agent starts the syncs of one folder to several
+   machines at the same moment: each would give up the fetch while another one
+   only reads. A second fetch or a restore beside it would clear away its
+   staging files.
+3. For each new file: look at the index again, make the three checks of 3.2
+   and take the file: `/v1/sync/fetch` by content, stage, check the hash. Take
+   `store.LockVolume`, look at the index once more, place the file with the
+   hub's modification time (`restorePlacer`), and let go.
+4. Write nothing into the index. After the sync's run has ended, scan (3.5).
+
+A file named `.DS_Store` is never fetched. A Mac writes one into each folder it
+shows, so every machine would otherwise get another one's.
+
+The third check looks at every folder above the file too. A folder in another
+spelling, a link and a file in the place of a folder keep the file away,
+because `restorePlacer` writes through a link and into a folder of any
+spelling.
+
+Failures and `--dry-run` are as in 3.5.
+
+**The hub**, in `agent/fetch.go` (+80) and `store` (+60): `handleFiles` with
+`folders` answers from the index without a session, with the digest of each
+folder and the present files directly in it. It refuses while the folder has
+lost its marker (`requireFolder`), as the mount point of a disk that is away
+has. One new query, the `known` hash; `store.ListHistoryByPath` answers
+whether a path has a row, and whether it had a content before.
+
+**`behind`**, in `agent/sync.go` (+25) and `sync/node.go` (+30): where
+`dispositionForExisting` answers conflict today and the entry's content was
+at the path before (3.1), `classify` answers `behind`. So it does where such
+an entry would move a listed file out of its way, and not where the hub's file
+is damaged (3.1). Every other answer is
+today's, so a machine that turns back its own file still replaces it, as long
+as its syncs end `success`. Below a sync that ended `partial` the hub does not
+know the file as that machine's own (`replacesOwnDelivery`), and the machine is
+told `behind`. The
+laptop uploads nothing for the entry, names it in the report and closes the
+run as `partial`. Without this, an old copy on a second machine would take
+the name from a newer edit.
+
+Also `syncproto/syncproto.go` (+40) and `cmd/squirrel/sync.go` (+20, the
+report). Step 1 corrects the two statements that a folder goes in one
+direction.
+
+**Tests** (about 450): a new file is taken; a path with a `missing`,
+`offloaded` or `superseded` row is not; offloaded content is not taken; a
+name in another spelling is left; a wrong hash is refused; a path outside the
+folder is refused; a failed fetch does not stop the push; the fetch adds no
+run and changes no row of `files` or `destination_run_ids`; a fetched file that
+is deleted or renamed after the sync stays away; a scan fits into a fetch; the
+gate test of section 6; an old copy gets `behind` and the hub keeps the newer
+edit, or the folder that took the file's place; a damaged hub file is replaced;
+a machine that turns back its own file replaces it.
+
+**Real programs:** a hub agent on `127.0.0.1` and two machines without a
+listener, each with its own `HOME` and `--config`, in a temporary folder. One
+adds `cat.jpg` and syncs, the other adds `dog.jpg` and syncs, the first syncs
+again: both have both. Scan and sync again: every push ends `success`. Delete
+`cat.jpg` on one machine, scan, sync: it does not come back. The machine
+that added `dog.jpg` edits it and syncs, the other scans and syncs:
+`partial`, `behind`, and the hub has the edit.
+
+**What a user sees with only step 1.** New files arrive everywhere. Edits and
+deletions do not travel. A machine with an old copy of a file that was edited
+elsewhere keeps the old copy. Each of its syncs ends `partial` and names the
+file, and `offload` refuses there for lack of a successful push, until step 2
+is merged or the user copies the new version over by hand. The hub counts such a
+sync as unfinished, as today: its own pushes to a destination claim nothing of
+what that machine sent last.
+
+Two machines that both edit a file still end in today's conflict with a blocked
+path. So does an edit on a machine that got the file by a fetch: the hub's
+version came from another machine, and today's rule (`dispositionForExisting`)
+lets only the sender replace it. The edit gets the name, the version before is
+kept as the conflict copy, and the machine that made the file ends `partial`.
+Step 2 replaces that rule. A folder needs room on every machine for all of the
+hub's files, and no setting keeps some away.
+
+**Safe alone.** It writes nothing into the index, replaces no file and
+removes none. A path that has any row is left alone, and the scan at the end
+of the sync gives each fetched file its row. So no file comes back on the
+machine that deleted it, apart from the limit in section 13. A file that was
+deleted on one machine before is still on the hub, as today, and reaches the other machines as a new file. The
+hub's sync to a machine that only receives fetches too.
+
+### Step 2: edits
+
+- Migration and `store/agreed_files.go` (about 150).
+- `agent/sync.go`: the rules of 3.1 replace the rules of section 9 (about
+  +200, −420). `agent/conflictname.go` (new, about 80).
+- `sync/node.go` (+120): `agreed` in entries, the answers of 3.5.
+- `sync/fetch.go` (+220): 2.4, the agreements of 3.2, replacing (3.3), the
+  order "replace, then take", and damage left alone (3.2).
+- The removals of section 9.
+- Tests (about 750): every cell of 3.1 and 3.2 that has no deletion; A, B,
+  A, B on one path; a turn back on purpose is a conflict; an edit on the hub
+  that it has not scanned; each conflict name case; a cut at each numbered
+  step of 3.3; a cut push and the agreement after the next fetch, with and
+  without another edit in between; both cases of 2.4; a keeper unlinks
+  nothing.
+- Real programs: both machines have `plan.txt`. One edits it and syncs, the
+  other syncs and has the edit. Both edit it, both sync twice: both have
+  `plan.txt` and `plan (edited on …).txt` with the same two contents.
+
+Sync all machines before the update. Nothing is agreed after it, so an edit
+that was not pushed yet becomes a conflict file.
+
+Safe alone: deletions do not travel. Nothing is unlinked except a version
+that the hub has.
+
+### Step 3: deletions
+
+- Migration and `store/deleted_paths.go` (about 110). `store.Upsert` and
+  `store.RecordArrival` remove the mark and set the agreements (+25).
+- `agent/sync.go` (+130): deletion entries, the `deleted` answers.
+  `agent/fetch.go` (+40): the `deleted` list.
+- `sync/node.go` (+170): what is proposed and passed on (4.1), what waits
+  (4.3). `sync/fetch.go` (+110): removing (3.4), recording a deletion.
+- `cmd/squirrel/sync.go` (+25): `--confirm-deletions`. `status` and the
+  dashboard (+60): deletions that wait.
+- `design/positioning.md`: "never propagates a delete" becomes false here.
+- Tests (about 650): every cell of 3.1 and 3.2 with a deletion; each row of
+  4.2; both cases of 4.3; a keeper proposes nothing; an old copy of a file
+  that was edited and then deleted; a file put back, with the first deletion
+  not yet passed on everywhere; two hubs; an edit that the laptop has not
+  scanned; a cut between steps 3 and 4 of 3.4; the hub without its history
+  copy.
+- Real programs: delete `cat.jpg` on one machine, scan, sync, sync the other:
+  it is gone on both and in the hub's `.squirrel-history`. Delete thirty files
+  of a hundred: the sync waits; `--confirm-deletions` sends them.
+
+### Step 4: restore from the hub's history
+
+`sync/sync.go` and `sync/restore_peer.go` (about 120), tests (about 200).
+Scenario: restore the deleted `cat.jpg` on one machine, sync both: both have
+it again.
+
+### Step 5: documentation
+
+The guide for syncing between machines and the overview are rewritten.
+`design/reference-setup.md` and `design/ux-principles.md` are amended. About
+350 lines of text.
+
+## 11. Tried with the real program
+
+Three machines with their own `HOME`, config and index in a temporary folder,
+the hub's agent on `127.0.0.1`.
+
+1. Two machines each add a file and sync to the hub. The hub then syncs back
+   to one of them: the plan fails with "origin_node … is the receiver's own
+   node" (`validateEntryOrigin`).
+2. A machine edits a file and syncs. The hub moves the old version to
+   `.squirrel-history/run-<n>/`. `/v1/sync/held` for the old content answers
+   "it has the file at another path of the volume". `/v1/sync/fetch` for the
+   old content returns the old bytes.
+3. `squirrel index` on the hub lists the file in `.squirrel-history` as
+   present.
+4. A machine deletes a file, scans and syncs: the row is `missing`, the push
+   succeeds, the hub keeps the file.
+5. A file is removed from the hub's disk and the hub scans: `missing`. The next
+   sync from a machine that has it brings it back.
+6. A second machine writes a path the first one created: today the later
+   writer takes the name, the earlier version goes to `.squirrel-conflicts`,
+   and the path is contested on both.
+7. A file that the hub got from one machine is copied into another machine's
+   folder, as a fetch would place it, then scanned and pushed: the hub answers
+   already correct and makes no conflict.
+
+Not tried: two syncs at the same moment, an index installed from a snapshot,
+and a sync that is cut off. Those claims are from the code.
+
+## 12. For the maintainer to decide
+
+Nothing here stops the build. It follows option a of each unless told
+otherwise.
+
+1. **A replaced version on a machine that is no keeper.** Step 2 may not be
+   merged before this is answered.
+   - **a.** Unlink it once the hub has it (3.3). The hub's history is then
+     the only place with old versions.
+   - **b.** Keep it in that machine's `.squirrel-history`. About 40 lines
+     less (estimate). Every received edit then costs the old file's size on
+     every machine, and nothing frees it.
+
+2. **A file deleted on a keeper comes back.** Step 3 may not be merged before
+   this is answered.
+   - **a.** As designed (4.1). A keeper cannot keep a copy of a file that is
+     already gone from it, so the design calls it a loss. Deletions are made
+     on a machine that is no keeper.
+   - **b.** A keeper proposes deletions too. About 10 lines less (estimate).
+     A broken disk on the hub then deletes files on every machine, and no
+     machine keeps a copy for a hub that has none.
+
+3. **The backup and a deleted file.** Step 3 may not be merged before this is
+   answered. True today: a push to a destination leaves out
+   `.squirrel-history` (`reservedSubtreeFilter`). The backup has a file only
+   if a push to it ran while the file was at its path. A file that is made
+   and deleted between two such pushes, and a version that is replaced
+   between them, is only on the hub's disk.
+   - **a.** As today. No lines.
+   - **b.** The hub accepts a deletion only when its own index says that each
+     of its destinations has the content. Until then it answers `kept` and
+     the laptop proposes again. About 60 lines (estimate). Replaced versions
+     stay uncovered.
+   - **c.** The hub pushes `.squirrel-history` to its destinations. About 80
+     lines in seven queries (estimate). The backup then grows by every
+     replaced and deleted version.
+
+## 13. Decided, and known limits
+
+Decided:
+
+- The order is fetch, then push. The push then carries what the hub had, and
+  a normal sync ends `success` in one run.
+- Deletions wait above 20 files and a tenth of the folder, or above 20 files
+  below an empty directory (4.3). The numbers are guesses.
+- A file that is gone for any reason other than `offload` counts as deleted.
+
+Known limits:
+
+- History grows on every keeper for good. A folder that is moved leaves a
+  second copy of each file in the hub's history. Freeing it needs a retention
+  command.
+- After a hub's index went back, every file changed since becomes a conflict
+  pair with the old version under the name.
+- A fetched file has no row until the scan at the end of its sync (3.5). When
+  the sync is killed before that, or the scan fails, and the file is deleted
+  before the next scan, it comes back. So does one that is deleted while the
+  same sync still runs.
+- An edit is told from damage by its size and time (3.1). An edit that keeps
+  both, which only a full scan finds, counts as damage: from a laptop it
+  becomes a conflict, and on the hub it goes to history when a machine sends
+  the version before.
+- Damage that changes the size or the time counts as an edit, such as a file
+  that a disk cut short under its old time. The hub's history then does not
+  have the good version, so a laptop keeps its own in history (3.3, last
+  step). Times are compared exactly, so on a disk that stores them more
+  coarsely than the sender's, damage can be missed.
+- A hub folder that a file system snapshot took back takes every machine back;
+  the newer versions stay in each laptop's history.
+- A machine keeps a file that became a folder elsewhere, and a folder that
+  became a file, and its syncs end `partial` until the user moves the old one
+  away. No deletion is proposed for such a path, because its name still exists
+  (4.1).
+- A file added again with the same path and content, on a machine that never
+  knew of the deletion, is removed again.
+- Emptying the hub's `.squirrel-history` by hand ends every mark, and the
+  deleted files come back from the machines that still have them.
+- A file in `.squirrel-conflicts` from before step 2 stays there; no command
+  lists it by name (section 9).
+- Two hubs that push to each other still fail at `validateEntryOrigin`.
+- An offloaded file whose path was deleted or renamed elsewhere stays listed
+  as offloaded. A new path with the same content is named in every report and
+  not fetched.
+- A machine that once received a push is a keeper for good.
+
+## 14. Left out
+
+**A local copy during the fetch.** The fetch could copy a file from another
+path of the folder when the laptop has the content there. About 40 lines
+(estimate). Without it a folder that moved on another machine is downloaded
+again.

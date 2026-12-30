@@ -12,14 +12,30 @@ import (
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/index"
 	"github.com/mbertschler/squirrel/store"
+	"github.com/mbertschler/squirrel/syncproto"
 )
 
-// TestCollectIndexEntriesMaterialisesOrigins pins the sender side of
+// entriesForAnEmptyPeer is what the driver plans for a peer that has none of the
+// volume's folders.
+func (d *nodeSyncDriver) entriesForAnEmptyPeer(t *testing.T) []syncproto.IndexEntry {
+	t.Helper()
+	_, folders, err := d.processWalkResponse(syncproto.PlanFoldersResponse{Folders: []syncproto.FolderDigest{{Path: ""}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := d.entriesFromFolders(folders)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return entries
+}
+
+// TestPlanEntriesMaterialisesOrigins pins the sender side of
 // origin propagation at the /plan boundary: locally-introduced content
 // travels as (self name, introduction run — the earliest first_seen of
 // the content in the volume, not the duplicate's), and content with a
 // recorded origin travels verbatim under the origin node's name.
-func TestCollectIndexEntriesMaterialisesOrigins(t *testing.T) {
+func TestPlanEntriesMaterialisesOrigins(t *testing.T) {
 	f := setupNodeFixture(t)
 	ctx := context.Background()
 
@@ -58,10 +74,7 @@ func TestCollectIndexEntriesMaterialisesOrigins(t *testing.T) {
 		t.Fatalf("GetSelfNode: %v", err)
 	}
 	driver := &nodeSyncDriver{ctx: ctx, store: f.initStore, vol: f.initVol, volID: v.ID}
-	entries, err := driver.collectIndexEntries()
-	if err != nil {
-		t.Fatalf("collectIndexEntries: %v", err)
-	}
+	entries := driver.entriesForAnEmptyPeer(t)
 	type origin struct {
 		node string
 		run  int64

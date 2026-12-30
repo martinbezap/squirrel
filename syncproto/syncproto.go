@@ -25,7 +25,8 @@
 //	POST /v1/sync/held        returns which of the named files the
 //	                          receiver still has on its disk
 //	POST /v1/sync/files       returns the files the receiver holds of a
-//	                          volume, for a node restoring from it
+//	                          volume, for a node restoring from it, or
+//	                          describes the folders a syncing node names
 //	POST /v1/sync/fetch       returns the bytes of one content of a
 //	                          volume, or 410 where the receiver has no
 //	                          good copy of it
@@ -106,11 +107,13 @@ const DispositionContested = "contested"
 // Transfer).
 const DispositionCopyFromExisting = "copy-from-existing"
 
-// ProtocolVersionFlat is the original per-path /plan exchange: the
-// initiator sends every present (path, blake3) tuple in its volume and
-// the receiver classifies them one by one. Kept for one release as the
-// fallback when an older receiver doesn't speak the folder walk.
-const ProtocolVersionFlat = 1
+// DispositionBehind — the receiver had the initiator's version at this path
+// before, and would now answer "conflict" for it or move another machine's file
+// out of its way: the initiator has an old copy. The receiver keeps what it has,
+// no bytes move, and the initiator ends its run as partial. Other content which
+// has the size and the time of the version it replaced is damage, and no reason
+// to answer so.
+const DispositionBehind = "behind"
 
 // ProtocolVersionMerkleWalk is the folder Merkle walk introduced in
 // #44: the initiator descends the folders tree level by level via
@@ -146,6 +149,13 @@ const ProtocolVersionContested = 3
 // it, so the initiator refuses the sync with an upgrade instruction.
 const ProtocolVersionInlineTransfer = 4
 
+// ProtocolVersionFetch lets the initiator read which files the receiver holds,
+// folder by folder, and take the ones new to it before it pushes, and adds
+// DispositionBehind. An initiator that doesn't know that answer would count the
+// path as delivered, so a receiver at this version refuses every other one, and
+// an initiator refuses a receiver at any other version.
+const ProtocolVersionFetch = 5
+
 // BeginRequest opens a peer-sync session.
 type BeginRequest struct {
 	// Volume is the volume name (matched against the receiver's
@@ -169,12 +179,8 @@ type BeginRequest struct {
 	// later as peer_sync_state.last_shared_run_id; the two sides
 	// thus share one logical identifier without negotiating a UUID.
 	InitiatorRunID int64 `json:"initiator_run_id"`
-	// ProtocolVersion is the highest plan exchange the initiator can
-	// drive. The receiver echoes the minimum of (its own max,
-	// initiator's). Omitted (zero) means ProtocolVersionFlat — the
-	// only behaviour older initiators ever spoke. The session caches
-	// the negotiated value so every subsequent endpoint sees a single
-	// authoritative number.
+	// ProtocolVersion is the version the initiator speaks. The receiver
+	// refuses any other than its own.
 	ProtocolVersion int `json:"protocol_version,omitempty"`
 }
 
@@ -198,12 +204,8 @@ type BeginResponse struct {
 	// initiator's CLI renders them alongside its own warnings.
 	// Empty in the common "no drift" case and omitted on the wire.
 	PendingWarnings []string `json:"pending_warnings,omitempty"`
-	// ProtocolVersion is the version both sides agreed to drive this
-	// session at. The receiver picks min(its own max, initiator's
-	// requested). An older receiver omits this field; the initiator
-	// treats absent as ProtocolVersionFlat. Initiators that asked for
-	// ProtocolVersionMerkleWalk and got ProtocolVersionFlat fall back
-	// to today's full-volume /plan exchange transparently.
+	// ProtocolVersion is the version the receiver speaks. The initiator
+	// refuses any other than its own.
 	ProtocolVersion int `json:"protocol_version,omitempty"`
 }
 
@@ -251,10 +253,8 @@ type ChildDigest struct {
 	DeepHex string `json:"deep"`
 }
 
-// PlanRequest carries the initiator's index slice. Under
-// ProtocolVersionMerkleWalk the slice contains only files in folders
-// the walk identified as differing; under ProtocolVersionFlat it is
-// every present file in the volume, as in v1.
+// PlanRequest carries the initiator's index slice: the files in the
+// folders that the walk identified as differing.
 type PlanRequest struct {
 	ReceiverRunID int64        `json:"receiver_run_id"`
 	Entries       []IndexEntry `json:"entries"`
@@ -544,13 +544,34 @@ type ContentResponse struct {
 type FilesRequest struct {
 	Volume string `json:"volume"`
 	Node   string `json:"node"`
+	// Folders, when set, asks for these folders alone, at most
+	// MaxFoldersPerRequest of them. ProtocolVersion then has to be
+	// ProtocolVersionFetch.
+	Folders         []KnownFolder `json:"folders,omitempty"`
+	ProtocolVersion int           `json:"protocol_version,omitempty"`
+}
+
+// MaxFoldersPerRequest bounds FilesRequest.Folders.
+const MaxFoldersPerRequest = 1000
+
+// KnownFolder is one folder of a FilesRequest. Path is relative to the volume,
+// whose root is the empty string. KnownHex is the shallow hash of the files the
+// asker has listed directly in it, in the coordinates of FolderDigest.
+type KnownFolder struct {
+	Path     string `json:"path"`
+	KnownHex string `json:"known"`
 }
 
 // FilesResponse lists the receiver's present and offloaded files of a volume,
 // the offloaded ones first, and counts the ones its index marks missing.
+//
+// For a request that names folders, Folders describes each of them, in the
+// order asked, and Files holds the present files directly in those whose
+// shallow hash isn't the known one.
 type FilesResponse struct {
-	Files   []FileEntry `json:"files"`
-	Missing int64       `json:"missing"`
+	Files   []FileEntry    `json:"files"`
+	Missing int64          `json:"missing"`
+	Folders []FolderDigest `json:"folders,omitempty"`
 }
 
 // FileEntry is one file of a FilesResponse.

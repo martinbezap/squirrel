@@ -243,6 +243,8 @@ func TestRestoreAfterAnOlderIndexWarnsAboutAVersionFromElsewhere(t *testing.T) {
 			p.indexHub(t)
 		},
 		"another machine": func(t *testing.T, p *droppedPair) {
+			remove(t, filepath.Join(p.hubVol.Path, "text"))
+			p.indexHub(t)
 			p.desktopSends(t, map[string]string{"text": "draft A"})
 		},
 	} {
@@ -297,12 +299,9 @@ func TestRestoreKeepsTheVersionAnotherMachineReplaced(t *testing.T) {
 	p := newDroppedPair(t)
 	p.indexAndPush(t, map[string]string{"text": "version 1"})
 	p.indexAndPush(t, map[string]string{"text": "version 2"})
-	desktop := p.anotherSender(t, "desktop")
-	writeFile(t, filepath.Join(desktop.laptopVol.Path, "text"), "version 1")
-	desktop.indexLaptop(t)
-	if rep, err := desktop.push(); err != nil || len(rep.NodeConflicts) != 1 {
-		t.Fatalf("sync of the desktop = (%+v, %v), want one conflict", rep, err)
-	}
+	remove(t, filepath.Join(p.hubVol.Path, "text"))
+	p.indexHub(t)
+	p.desktopSends(t, map[string]string{"text": "version 1"})
 	requireContent(t, filepath.Join(p.hubVol.Path, "text"), "version 1")
 
 	rep, err := p.restoreFromHub()

@@ -3,7 +3,8 @@ title: Syncing & first use
 description: Push configured volumes to their destinations with verification, and bootstrap first-use destinations safely with --init.
 ---
 
-`squirrel sync` pushes configured volumes to their destinations.
+`squirrel sync` pushes configured volumes to their destinations. A sync to another
+machine first [brings that machine's new files here](/squirrel/guides/peer-sync/#new-files-come-here-first).
 
 ```sh
 squirrel sync pictures              # all destinations declared on pictures
@@ -33,7 +34,7 @@ See [offsite verification](/squirrel/guides/verification/) for the checks that
 run long after the push, and [peer sync](/squirrel/guides/peer-sync/) for syncs
 between machines, where both ends hash every byte.
 
-Sync never deletes at a destination: files removed locally remain there. A mirror
+Sync never deletes, here or at a destination: files removed locally remain there. A mirror
 or encrypted destination keeps
 [no permissions, empty folders or links](/squirrel/start/hub-and-laptop/#what-a-copy-doesnt-keep).
 
@@ -42,7 +43,7 @@ or encrypted destination keeps
 | Flag | Default | Meaning |
 |---|---|---|
 | `--to <dest>` | all | Limit to this destination name. |
-| `--dry-run` | off | Preview what a push would transfer without transferring; no runs row is written. |
+| `--dry-run` | off | Preview what a push would transfer, and what a sync to a machine would fetch, without transferring. No runs row is written, except by a sync to a machine. |
 | `--init` | off | Authorise first-use destination bootstrap (see below). |
 | `--progress`, `-P` | auto on a TTY | Show a live transfer progress line (files, bytes, rate, ETA). |
 

@@ -74,9 +74,15 @@ so nothing ever tries.
 
 | Volume | Lives on | Flow | Offload |
 |---|---|---|---|
-| **photos** | laptop, homepc, htpc, nas (master) | laptop/homepc → nas → cloudbox; nas → htpc for TV slideshows | laptop offloads old years that it has sent to nas and nas still has |
-| **docs** | laptop, homepc, nas (master) | laptop/homepc → nas → cloudbox; homepc also → usb | never — small enough to keep everywhere |
+| **photos** | laptop, homepc, htpc, nas (master) | laptop/homepc ⇄ nas → cloudbox; nas → htpc for TV slideshows | laptop offloads old years that it has sent to nas and nas still has |
+| **docs** | laptop, homepc, nas (master) | laptop/homepc ⇄ nas → cloudbox; homepc also → usb | never — small enough to keep everywhere |
 | **media** | nas (master), htpc | nas → htpc; nas → cloudbox | never — htpc is receive-only, so nothing it holds has proof of its own |
+
+A sync to a machine first brings that machine's new files, then pushes. So
+laptop and homepc get each other's new photos and docs through nas, and nas
+takes a file that was saved on htpc. The laptop then holds the new photos of
+both until it offloads them. Edits and deletions stop at nas until the later
+steps of [sync-both-ways.md](sync-both-ways.md).
 
 Until the cloud transport the household has one offsite, cloudbox.
 s3archive joins these flows as the second one.

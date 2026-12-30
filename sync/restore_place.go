@@ -44,6 +44,9 @@ type restorePlacer struct {
 	cleared map[string]bool
 	// replaced holds each path whose file moved to the restore history.
 	replaced map[string]bool
+	// reserve, when set, is asked for the folder right before a staged file
+	// takes rel, and may refuse.
+	reserve func(rel string) (release func(), err error)
 }
 
 // place writes the bytes r yields to rel, stamped with mtime. want, when
@@ -267,19 +270,33 @@ func (pl restorePlacer) commit(rel, dst, tmp string) error {
 		return fmt.Errorf("place %s: %w", rel, err)
 	}
 	defer func() { _ = root.Close() }()
+	if err := pl.takePath(rel, dst, tmp, root); err != nil {
+		return err
+	}
+	return syncLocalDir(filepath.Dir(dst))
+}
+
+func (pl restorePlacer) takePath(rel, dst, tmp string, root *os.Root) error {
+	if pl.reserve != nil {
+		release, err := pl.reserve(rel)
+		if err != nil {
+			return err
+		}
+		defer release()
+	}
 	if pl.preserve {
 		if err := pl.backupExisting(rel, dst); err != nil {
 			return err
 		}
 	}
-	err = renameNoReplace(root, filepath.Base(tmp), filepath.Base(dst))
+	err := renameNoReplace(root, filepath.Base(tmp), filepath.Base(dst))
 	if errors.Is(err, fs.ErrExist) {
 		return fmt.Errorf("place %s: another file is at this path, and it stays: %w", rel, err)
 	}
 	if err != nil {
 		return fmt.Errorf("place %s: %w", rel, err)
 	}
-	return syncLocalDir(filepath.Dir(dst))
+	return nil
 }
 
 // backupExisting moves an existing regular file at dst under the

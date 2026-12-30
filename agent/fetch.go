@@ -16,7 +16,8 @@ import (
 )
 
 // handleFiles implements POST /v1/sync/files: what this node holds of a volume,
-// for a node which restores from it.
+// for a node which restores from it, or of some of its folders, for a node which
+// syncs with it.
 func (r *peerSyncRouter) handleFiles(w http.ResponseWriter, req *http.Request) {
 	var body syncproto.FilesRequest
 	if err := decodeJSON(w, req, &body); err != nil {
@@ -25,6 +26,10 @@ func (r *peerSyncRouter) handleFiles(w http.ResponseWriter, req *http.Request) {
 	}
 	if caller := callerNodeName(req); caller != "" {
 		body.Node = caller
+	}
+	if len(body.Folders) > 0 {
+		r.handleFolders(w, req, body)
+		return
 	}
 	_, volumeID, status, err := r.servedVolume(req.Context(), body.Volume)
 	if err != nil {
@@ -37,6 +42,73 @@ func (r *peerSyncRouter) handleFiles(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// handleFolders answers a files request that names folders. It needs no session.
+func (r *peerSyncRouter) handleFolders(w http.ResponseWriter, req *http.Request, body syncproto.FilesRequest) {
+	if err := requireProtocol(body.ProtocolVersion, body.Node); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := validateFolders(body.Folders); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	vol, volumeID, status, err := r.servedVolume(req.Context(), body.Volume)
+	if err != nil {
+		writeError(w, status, err.Error())
+		return
+	}
+	if err := r.requireFolder(req.Context(), store.Volume{ID: volumeID, Name: vol.Name}, vol.Path); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	resp, err := r.describeFolders(req.Context(), volumeID, body.Folders)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func validateFolders(folders []syncproto.KnownFolder) error {
+	if len(folders) > syncproto.MaxFoldersPerRequest {
+		return fmt.Errorf("the request names %d folders, and %d is the most", len(folders), syncproto.MaxFoldersPerRequest)
+	}
+	for _, f := range folders {
+		if err := validateFolderPath(f.Path); err != nil {
+			return fmt.Errorf("path %q: %w", f.Path, err)
+		}
+	}
+	return nil
+}
+
+// describeFolders digests each folder and lists the present files directly in
+// those whose shallow hash isn't the known one.
+func (r *peerSyncRouter) describeFolders(ctx context.Context, volumeID int64, folders []syncproto.KnownFolder) (syncproto.FilesResponse, error) {
+	resp := syncproto.FilesResponse{Files: []syncproto.FileEntry{}}
+	for _, known := range folders {
+		digest, err := r.folderDigest(ctx, volumeID, known.Path)
+		if err != nil {
+			return resp, fmt.Errorf("folder %q: %w", known.Path, err)
+		}
+		resp.Folders = append(resp.Folders, digest)
+		if !digest.Present || digest.ShallowHex != "" && digest.ShallowHex == known.KnownHex {
+			continue
+		}
+		folder, err := r.srv.store.GetFolderByPath(ctx, volumeID, known.Path)
+		if err != nil {
+			return resp, fmt.Errorf("folder %q: %w", known.Path, err)
+		}
+		rows, err := r.srv.store.ListPresentFilesInFolder(ctx, folder.ID)
+		if err != nil {
+			return resp, err
+		}
+		for _, f := range rows {
+			resp.Files = append(resp.Files, syncproto.FileEntry{Path: f.Path, Blake3Hex: hex.EncodeToString(f.Blake3), SizeBytes: f.SizeBytes, MtimeNs: f.MtimeNs})
+		}
+	}
+	return resp, nil
 }
 
 // servedVolume is a volume this node's config declares, with the id of its row,

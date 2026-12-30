@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -87,24 +88,26 @@ func nasFrees(t *testing.T, p *peerWord) {
 
 // TestOffloadKeepsFileUntilThePeerHasItAgain: each way nas can lose a.txt keeps
 // it on the laptop, and what the refusal advises brings it back: nas indexes and
-// the laptop syncs.
+// the laptop syncs. A version of its own stays on nas, and the file on the laptop.
 func TestOffloadKeepsFileUntilThePeerHasItAgain(t *testing.T) {
 	const (
 		gone    = "the file is gone from its disk"
 		missing = "its index marks the file missing"
 	)
 	cases := []struct {
-		name string
-		lose func(*testing.T, *peerWord)
-		why  string
+		name  string
+		lose  func(*testing.T, *peerWord)
+		why   string
+		newer bool
 	}{
-		{"deleted", nasRemoves, gone},
-		{"deleted and indexed", thenIndexed(nasRemoves), missing},
-		{"changed", nasRewrites, "the file on its disk changed since it was indexed"},
-		{"changed and indexed", thenIndexed(nasRewrites), "it has other content at this path"},
-		{"moved", nasMoves, gone},
-		{"moved and indexed", thenIndexed(nasMoves), syncproto.HeldWhyMoved},
-		{"freed by nas", nasFrees, "it offloaded the file itself"},
+		{"deleted", nasRemoves, gone, false},
+		{"deleted and indexed", thenIndexed(nasRemoves), missing, false},
+		{"changed", nasRewrites, "the file on its disk changed since it was indexed", true},
+		{"changed and indexed", thenIndexed(nasRewrites), "it has other content at this path", true},
+		{"damaged and indexed", thenIndexed(nasDamages), "it has other content at this path", false},
+		{"moved", nasMoves, gone, false},
+		{"moved and indexed", thenIndexed(nasMoves), syncproto.HeldWhyMoved, false},
+		{"freed by nas", nasFrees, "it offloaded the file itself", false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -116,6 +119,13 @@ func TestOffloadKeepsFileUntilThePeerHasItAgain(t *testing.T) {
 
 			indexPics(t, p.nas, p.nasVol)
 			rep, err := SyncNode(context.Background(), p.lap, p.lapVol, p.nasNode, Options{})
+			if c.newer {
+				if err != nil || !slices.Equal(rep.NodeBehind, []string{"a.txt"}) {
+					t.Fatalf("sync to nas: behind=%q err=%v, want a.txt", rep.NodeBehind, err)
+				}
+				p.requireRefusal(t, offload.FailureNotHeld)
+				return
+			}
 			if err != nil || rep.Status != store.RunStatusSuccess {
 				t.Fatalf("sync to nas: status=%q err=%v warnings=%v", rep.Status, err, rep.Warnings)
 			}

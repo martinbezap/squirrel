@@ -246,17 +246,18 @@ func TestAMovedFileOfADroppedSyncStaysUnclaimed(t *testing.T) {
 
 // TestAnUnfinishedCopyOfWhatNasHadTakesNoClaimBack: a dropped sync which only
 // copies content that nas already had leaves nas claiming as much as before, of
-// the laptop's files and of its own.
+// the laptop's files and of its own. The film is missing at offsite, and so are
+// the laptop's two copies of nas's own file, one of them fetched by that sync.
 func TestAnUnfinishedCopyOfWhatNasHadTakesNoClaimBack(t *testing.T) {
 	ctx := context.Background()
 	p := setupPeerWord(t)
 	nas := p.loseNasAt(t, "a big film")
+	p.lapAdds(t, "old.txt", "old photo")
+	p.lapAdds(t, "newer.txt", "newer photo")
 	if err := os.WriteFile(filepath.Join(p.nasVol.Path, "own.txt"), []byte("the hub's own"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	indexPics(t, p.nas, p.nasVol)
-	p.lapAdds(t, "old.txt", "old photo")
-	p.lapAdds(t, "newer.txt", "newer photo")
 	p.requireNotAtOffsite(t, "before", 0)
 	vol, err := p.nas.GetVolumeByName(ctx, "pics")
 	if err != nil {
@@ -285,5 +286,5 @@ func TestAnUnfinishedCopyOfWhatNasHadTakesNoClaimBack(t *testing.T) {
 	if err != nil || !slices.Equal(after, before) {
 		t.Errorf("claim after the dropped copies = %+v, %v; want %+v", after, err, before)
 	}
-	p.requireNotAtOffsite(t, "after the dropped copies", 2)
+	p.requireNotAtOffsite(t, "after the dropped copies", 3)
 }

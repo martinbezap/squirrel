@@ -22,7 +22,7 @@ func (f *preStageFixture) tryBegin(t *testing.T, initiator string) (code int, ru
 	t.Helper()
 	code, body := call(t, f.srv, "/v1/sync/begin", syncproto.BeginRequest{
 		Volume: f.vol.Name, InitiatorNodeName: initiator, InitiatorRunID: 101,
-		ProtocolVersion: syncproto.ProtocolVersionInlineTransfer,
+		ProtocolVersion: syncproto.ProtocolVersionFetch,
 	})
 	var resp syncproto.BeginResponse
 	if code == http.StatusOK {

@@ -31,5 +31,5 @@ func lockVolume(ctx context.Context, s *store.Store, vol store.Volume) (io.Close
 				"wait until it has ended, or end it with `squirrel runs fail %d`, then run the command again", vol.Name, err, run.ID)
 		}
 	}
-	return nil, fmt.Errorf("index of %s refused, %w; run the command again in a moment", vol.Name, err)
+	return nil, fmt.Errorf("index of %s refused, %w, for example by a sync that fetches files into it; run the command again in a moment", vol.Name, err)
 }

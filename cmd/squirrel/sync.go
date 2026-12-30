@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"io"
 
@@ -148,6 +149,10 @@ func printSyncReport(w io.Writer, rep sync.Report, runErr error, reverse bool) {
 				rep.DurabilityPull.Applied, rep.DurabilityPull.Fetched)
 		}
 	}
+	printFetch(w, rep)
+	for _, p := range rep.NodeBehind {
+		fmt.Fprintf(w, "  behind %[1]s: %[2]s had this version before and kept what it has there now — look at both; to take %[2]s's, move yours out of the folder, copy it here, run `squirrel index %[3]s` and sync again\n", p, rep.Destination, rep.Volume)
+	}
 	for _, c := range rep.NodeConflicts {
 		fmt.Fprintf(w, "  conflict %s: %s — was %s, now %s\n",
 			c.Path, c.Reason, c.ReceiverBlake3Hex, c.InitiatorBlake3Hex)
@@ -188,6 +193,36 @@ func printSyncReport(w io.Writer, rep sync.Report, runErr error, reverse bool) {
 	}
 	if runErr != nil {
 		fmt.Fprintf(w, "  %v\n", runErr)
+	}
+}
+
+// maxFetchLines is how many files of each kind the report of a fetch names.
+const maxFetchLines = 100
+
+// printFetch renders what a sync with a machine brought from there, if there is
+// anything to say.
+func printFetch(w io.Writer, rep sync.Report) {
+	f := rep.Fetch
+	if f.Stopped != "" {
+		fmt.Fprintf(w, "  fetch stopped: %s; the next sync goes on\n", f.Stopped)
+	}
+	if len(f.Taken)+len(f.Left)+len(f.Failed) == 0 {
+		return
+	}
+	fmt.Fprintf(w, "  fetched=%d bytes=%d left=%d failed=%d\n", len(f.Taken), f.Bytes, len(f.Left), len(f.Failed))
+	if f.DryRun {
+		for _, p := range f.Taken[:min(len(f.Taken), maxFetchLines)] {
+			fmt.Fprintf(w, "    would fetch %s\n", p)
+		}
+	}
+	if f.Unlisted != "" {
+		fmt.Fprintf(w, "    not listed yet: %s — run `squirrel index %s` before you delete or rename a fetched file, or it comes back\n", f.Unlisted, rep.Volume)
+	}
+	for _, left := range f.Left[:min(len(f.Left), maxFetchLines)] {
+		fmt.Fprintf(w, "    left on %s %s: %s\n", rep.Destination, left.Object, left.Message)
+	}
+	for _, failed := range f.Failed[:min(len(f.Failed), maxFetchLines)] {
+		fmt.Fprintf(w, "    not fetched %s: %s\n", cmp.Or(failed.Object, "from "+rep.Destination), failed.Message)
 	}
 }
 

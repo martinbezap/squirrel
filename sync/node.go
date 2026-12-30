@@ -53,6 +53,7 @@ func SyncNode(ctx context.Context, s *store.Store, vol *config.Volume, node *con
 		return rep, fmt.Errorf("volume marker at %s: %w — see that its disk is mounted; `squirrel index %s` writes a lost marker back", vol.Path, err, vol.Name)
 	}
 	err = runNodeSession(ctx, s, vol, volID, node, opts, &rep)
+	listFetched(ctx, s, vol, volID, &rep)
 	if !opts.DryRun {
 		rep.Verification = peerVerification(&rep)
 	}
@@ -80,7 +81,7 @@ func runNodeSession(ctx context.Context, s *store.Store, vol *config.Volume, vol
 			if finishStatus == "" {
 				finishStatus = store.RunStatusFailed
 			}
-			errMsg := ""
+			errMsg := rep.WhyPartial()
 			if err != nil {
 				errMsg = err.Error()
 			}
@@ -89,8 +90,12 @@ func runNodeSession(ctx context.Context, s *store.Store, vol *config.Volume, vol
 			// sends an identical folder to /plan, so nothing that
 			// matched already reaches the transfer. Recording it as
 			// changed_count too states that explicitly rather than
-			// leaving the fold to infer it (#182).
+			// leaving the fold to infer it (#182). A fetched file is a
+			// change too.
 			fileCount := int64(len(rep.NodeVerify.Matched))
+			if !opts.DryRun {
+				fileCount += int64(len(rep.Fetch.Taken))
+			}
 			if finishErr := s.FinishRunChanged(context.WithoutCancel(ctx), rep.RunID, finishStatus, errMsg, fileCount, fileCount); finishErr != nil {
 				rep.FinishErr = finishErr
 			}
@@ -132,9 +137,7 @@ type nodeSyncDriver struct {
 	// raises locally so the initiator's `squirrel conflicts` can name the
 	// peer the freeze lives on.
 	peerNodeID int64
-	// protocolVersion is the plan-exchange version negotiated at
-	// /begin. Defaults to ProtocolVersionFlat so a missing field in
-	// the receiver's response (older agent) keeps today's behaviour.
+	// protocolVersion is the version the receiver answered /begin with.
 	protocolVersion int
 	// selfNodeName caches the self-row's name for origin
 	// materialisation; filled lazily by selfName.
@@ -235,10 +238,14 @@ func (d *nodeSyncDriver) indexEntryForRow(row store.FileRow) (syncproto.IndexEnt
 }
 
 func (d *nodeSyncDriver) run() error {
+	if err := d.beginRun(); err != nil {
+		return fmt.Errorf("begin: %w", err)
+	}
+	d.fetchNew()
 	if err := d.phaseBegin(); err != nil {
 		return fmt.Errorf("begin: %w", err)
 	}
-	if err := d.requireInlineTransfer(); err != nil {
+	if err := d.requireProtocol(); err != nil {
 		return d.abortWithError("negotiate", err)
 	}
 	plan, err := d.phasePlan()
@@ -252,6 +259,7 @@ func (d *nodeSyncDriver) run() error {
 	// them, no bytes move, and the initiator only surfaces the freeze.
 	d.report.NodeConflicts = plan.Conflicts
 	d.report.NodeContested = plan.Contested
+	d.report.NodeBehind = pathsBehind(plan)
 	d.recordAlreadyCorrect(plan)
 	// Mirror the freeze into this node's own contested_paths latch as
 	// soon as /plan has classified it, deferred so it still runs when a
@@ -362,23 +370,19 @@ func (d *nodeSyncDriver) recordAlreadyCorrect(plan syncproto.PlanResponse) {
 	}
 }
 
-// phaseBegin opens a session with the receiver. The initiator's own
+// beginRun opens the sync's own run. The initiator's own
 // runs row is inserted first so the (peer_node_id, correlated_run_id)
 // pair lands the right way around: the receiver's id becomes our
 // correlated id, not the other way around. The local insert goes
 // through store.BeginSyncRunIfClear so two concurrent initiator
 // invocations against the same (volume, peer) can't both proceed —
 // the loser surfaces the same diagnostic a destination push does.
-func (d *nodeSyncDriver) phaseBegin() error {
+func (d *nodeSyncDriver) beginRun() error {
 	peer, err := d.store.GetOrCreatePeerNode(d.ctx, d.node.Name, d.node.Endpoint.String(), true)
 	if err != nil {
 		return fmt.Errorf("record peer node: %w", err)
 	}
 	d.peerNodeID = peer.ID
-	self, err := d.store.GetSelfNode(d.ctx)
-	if err != nil {
-		return fmt.Errorf("look up self node: %w", err)
-	}
 	// correlated_run_id is filled in once we know the receiver's id.
 	// Pass a zero NullInt64 here; SetCorrelatedRunID below stamps the
 	// real value after /v1/sync/begin returns.
@@ -397,22 +401,27 @@ func (d *nodeSyncDriver) phaseBegin() error {
 	if d.opts.OnRunID != nil && runID != 0 {
 		d.opts.OnRunID(runID)
 	}
+	return nil
+}
+
+// phaseBegin opens a session with the receiver.
+func (d *nodeSyncDriver) phaseBegin() error {
+	self, err := d.selfName()
+	if err != nil {
+		return err
+	}
 	resp, err := d.client.begin(d.ctx, syncproto.BeginRequest{
 		Volume:            d.vol.Name,
-		InitiatorNodeName: self.Name,
-		InitiatorRunID:    runID,
-		ProtocolVersion:   syncproto.ProtocolVersionInlineTransfer,
+		InitiatorNodeName: self,
+		InitiatorRunID:    d.report.RunID,
+		ProtocolVersion:   syncproto.ProtocolVersionFetch,
 	})
 	if err != nil {
 		return err
 	}
 	d.receiverRunID = resp.ReceiverRunID
-	if resp.ProtocolVersion <= 0 {
-		d.protocolVersion = syncproto.ProtocolVersionFlat
-	} else {
-		d.protocolVersion = resp.ProtocolVersion
-	}
-	if err := d.store.SetCorrelatedRunID(d.ctx, runID, resp.ReceiverRunID); err != nil {
+	d.protocolVersion = resp.ProtocolVersion
+	if err := d.store.SetCorrelatedRunID(d.ctx, d.report.RunID, resp.ReceiverRunID); err != nil {
 		return fmt.Errorf("stamp correlated run id: %w", err)
 	}
 	d.report.NodeReceiverRunID = resp.ReceiverRunID
@@ -420,24 +429,19 @@ func (d *nodeSyncDriver) phaseBegin() error {
 	return nil
 }
 
-// requireInlineTransfer refuses a peer that negotiated below
-// ProtocolVersionInlineTransfer. Such a peer expects its bytes to arrive
-// out-of-band through a separately configured byte-path; this version
-// delivers them over the sync API, so continuing would negotiate a plan,
-// move nothing, and fail at /verify with a mismatch per path. Refusing
-// up front names the fix instead.
-func (d *nodeSyncDriver) requireInlineTransfer() error {
-	if d.protocolVersion >= syncproto.ProtocolVersionInlineTransfer {
+// requireProtocol refuses a peer that speaks another protocol version, whose
+// answers to the plan this one could misread.
+func (d *nodeSyncDriver) requireProtocol() error {
+	if d.protocolVersion == syncproto.ProtocolVersionFetch {
 		return nil
 	}
-	return fmt.Errorf("node %q speaks peer-sync protocol v%d, but delivering bytes over the sync API needs v%d — upgrade squirrel on %q",
-		d.node.Name, d.protocolVersion, syncproto.ProtocolVersionInlineTransfer, d.node.Name)
+	return fmt.Errorf("node %q speaks peer-sync protocol v%d and this machine v%d: install the same version of squirrel on both",
+		d.node.Name, d.protocolVersion, syncproto.ProtocolVersionFetch)
 }
 
 // phasePlan streams the initiator's index slice and parses the
-// receiver's verdict. Under ProtocolVersionMerkleWalk the slice is
-// scoped to files in folders the walk identified as differing; under
-// ProtocolVersionFlat it is every present file in the volume.
+// receiver's verdict. The slice is the files in the folders which the
+// walk identified as differing.
 func (d *nodeSyncDriver) phasePlan() (syncproto.PlanResponse, error) {
 	entries, err := d.collectPlanEntries()
 	if err != nil {
@@ -515,17 +519,7 @@ func (d *nodeSyncDriver) leaveOut(e syncproto.IndexEntry, carried func(rel strin
 	return true
 }
 
-// collectPlanEntries chooses between the v2 walk and the v1 flat
-// enumeration based on the negotiated protocol version, so phasePlan
-// itself stays a thin wrapper around the wire call.
-func (d *nodeSyncDriver) collectPlanEntries() ([]syncproto.IndexEntry, error) {
-	if d.protocolVersion >= syncproto.ProtocolVersionMerkleWalk {
-		return d.collectEntriesViaWalk()
-	}
-	return d.collectIndexEntries()
-}
-
-// collectEntriesViaWalk drives the Merkle walk: it asks the receiver
+// collectPlanEntries drives the Merkle walk: it asks the receiver
 // for folder digests level by level, identifies which folders differ
 // (so their files need /plan classification), and returns just those
 // folders' files. The breadth-first order means one HTTP round-trip
@@ -533,7 +527,7 @@ func (d *nodeSyncDriver) collectPlanEntries() ([]syncproto.IndexEntry, error) {
 // Folder paths reserved for sync internals (.squirrel-history/,
 // .squirrel-conflicts/) are filtered before queueing so the walk
 // never crosses into them.
-func (d *nodeSyncDriver) collectEntriesViaWalk() ([]syncproto.IndexEntry, error) {
+func (d *nodeSyncDriver) collectPlanEntries() ([]syncproto.IndexEntry, error) {
 	queue := []string{""}
 	var differingFolderIDs []int64
 	for len(queue) > 0 {
@@ -695,38 +689,6 @@ func (d *nodeSyncDriver) entriesFromFolders(folderIDs []int64) ([]syncproto.Inde
 	return entries, nil
 }
 
-// collectIndexEntries walks the present rows for this volume and
-// builds the wire-format index slice. Only 'present' rows are
-// considered — missing/superseded rows describe history, not what we
-// want to push. Rows under reserved sync directories
-// (.squirrel-history/, .squirrel-conflicts/) are filtered out so a
-// node that received conflict preservation in a prior sync doesn't
-// re-publish the loser's content to peers when it later acts as an
-// initiator. The local DB row stays put — `squirrel query` against
-// the prior blake3 still resolves — but the path is not on the wire.
-func (d *nodeSyncDriver) collectIndexEntries() ([]syncproto.IndexEntry, error) {
-	paths, err := d.store.ListPresentPathsUnder(d.ctx, d.volID)
-	if err != nil {
-		return nil, err
-	}
-	entries := make([]syncproto.IndexEntry, 0, len(paths))
-	for p := range paths {
-		if isReservedSyncPath(p) {
-			continue
-		}
-		row, err := d.store.GetByPath(d.ctx, d.volID, p)
-		if err != nil {
-			return nil, fmt.Errorf("lookup %s: %w", p, err)
-		}
-		entry, err := d.indexEntryForRow(row)
-		if err != nil {
-			return nil, err
-		}
-		entries = append(entries, entry)
-	}
-	return entries, nil
-}
-
 // isReservedSyncPath reports whether p lives under one of the
 // receiver-owned reserved subtrees. Kept here rather than in the
 // store because the reserved-ness is a sync-layer concern: the DB
@@ -768,7 +730,8 @@ func (d *nodeSyncDriver) phaseTransfer(plan syncproto.PlanResponse) error {
 // retry rounds scoped to the failing subset. Success at the first
 // pass yields RunStatusSuccess; success after retries with no
 // leftover delta also yields RunStatusSuccess; an unrecoverable
-// remainder yields RunStatusPartial.
+// remainder yields RunStatusPartial, and so do an old copy the receiver
+// didn't take and a fetch that failed.
 func (d *nodeSyncDriver) phaseVerify() error {
 	resp, err := d.client.verify(d.ctx, syncproto.VerifyRequest{
 		ReceiverRunID: d.receiverRunID,
@@ -800,6 +763,10 @@ func (d *nodeSyncDriver) phaseVerify() error {
 		if !d.opts.DryRun {
 			d.recordFailedPaths(resp)
 		}
+		d.report.Status = store.RunStatusPartial
+		return nil
+	}
+	if len(d.report.NodeBehind) > 0 || len(d.report.Fetch.Failed) > 0 {
 		d.report.Status = store.RunStatusPartial
 		return nil
 	}
@@ -1019,6 +986,17 @@ func pathsInScope(plan syncproto.PlanResponse) []string {
 		case syncproto.DispositionTransfer,
 			syncproto.DispositionSupersede,
 			syncproto.DispositionConflict:
+			out = append(out, d.Path)
+		}
+	}
+	return out
+}
+
+// pathsBehind names the files whose newer version the receiver has.
+func pathsBehind(plan syncproto.PlanResponse) []string {
+	var out []string
+	for _, d := range plan.Dispositions {
+		if d.Disposition == syncproto.DispositionBehind {
 			out = append(out, d.Path)
 		}
 	}

@@ -179,8 +179,9 @@ working [`squirrel offload`](/squirrel/guides/offloading/) alone, and logs that.
 
 ## Listener-less (cadence-only) machines
 
-A machine that only *originates* content — a roaming laptop that pushes to a
-hub and never receives peer syncs — has no reason to run an HTTP listener. Omit
+A machine that no other one dials — a roaming laptop that syncs to a hub, and
+[gets the hub's new files](/squirrel/guides/peer-sync/#new-files-come-here-first) in
+the same syncs — has no reason to run an HTTP listener. Omit
 `[agent] listen` and the agent runs its schedulers (index and sync cadences)
 **without binding a listener**; with no listener there is nothing to
 authenticate, so `[agent.auth]` is optional too.

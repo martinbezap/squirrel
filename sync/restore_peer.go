@@ -118,13 +118,22 @@ func (pr *peerRestore) list(ctx context.Context) ([]listedFile, int64, error) {
 	}
 	listed := make([]listedFile, len(resp.Files))
 	for i, e := range resp.Files {
-		digest, err := hex.DecodeString(e.Blake3Hex)
-		if err != nil || len(digest) != 32 || e.SizeBytes < 0 {
-			return nil, 0, fmt.Errorf("%s sent no usable hash and size for %q", pr.client.node.Name, e.Path)
+		file, err := peerFileOf(pr.client.node.Name, e)
+		if err != nil {
+			return nil, 0, err
 		}
-		listed[i] = listedFile{peerFile: peerFile{rel: e.Path, digest: digest, size: e.SizeBytes, mtimeNs: e.MtimeNs}, runID: e.AskerRunID}
+		listed[i] = listedFile{peerFile: file, runID: e.AskerRunID}
 	}
 	return listed, resp.Missing, nil
+}
+
+// peerFileOf checks one entry of the list that the machine named peer sent.
+func peerFileOf(peer string, e syncproto.FileEntry) (peerFile, error) {
+	digest, err := hex.DecodeString(e.Blake3Hex)
+	if err != nil || len(digest) != 32 || e.SizeBytes < 0 {
+		return peerFile{}, fmt.Errorf("%s sent no usable hash and size for %q", peer, e.Path)
+	}
+	return peerFile{rel: e.Path, digest: digest, size: e.SizeBytes, mtimeNs: e.MtimeNs}, nil
 }
 
 // restorablePath reports whether rel stays inside the folder and outside what
@@ -189,7 +198,7 @@ func (pr *peerRestore) selectFiles(ctx context.Context, rep *Report, listed []li
 		}
 	}
 	warnFiles(rep, leftOut, "%s holds %d file(s) of this folder that this index doesn't have, such as %s: "+
-		"they were deleted or renamed here, or came from another machine. They are left out; copy what you want from the disk of %[1]s")
+		"they were deleted or renamed here, or came from another machine. They are left out. Of these, the next sync with %[1]s brings each file that this index never listed; copy any other you want from its disk")
 	warnFiles(rep, otherContent, "%s holds other content at %d path(s) of this folder, such as %s: "+
 		"this index's version was taken, and the other one is on the disk of %[1]s")
 	return wanted, namedNothing(pr.run.named)
@@ -256,7 +265,7 @@ func (pr *peerRestore) fetchAll(ctx context.Context, rep *Report, wanted []peerF
 		}
 		n, err := f.size, error(nil)
 		if !pr.dryRun {
-			n, err = pr.fetch(ctx, f)
+			n, err = pr.client.fetchInto(ctx, pr.vol.Name, f, &pr.placer)
 		}
 		switch {
 		case err == nil:
@@ -296,14 +305,16 @@ func endsRestore(err error) bool {
 	return errors.Is(err, syscall.ENOSPC)
 }
 
-func (pr *peerRestore) fetch(ctx context.Context, f peerFile) (int64, error) {
-	body, err := pr.client.download(ctx, "/v1/sync/fetch",
-		syncproto.FetchRequest{Volume: pr.vol.Name, Blake3Hex: hex.EncodeToString(f.digest)})
+// fetchInto places one file of the volume, checked against its hash, and
+// returns its size.
+func (c *nodeClient) fetchInto(ctx context.Context, volume string, f peerFile, placer *restorePlacer) (int64, error) {
+	body, err := c.download(ctx, "/v1/sync/fetch",
+		syncproto.FetchRequest{Volume: volume, Blake3Hex: hex.EncodeToString(f.digest)})
 	if err != nil {
 		return 0, err
 	}
 	defer body.Close()
-	n, err := pr.placer.place(f.rel, body, f.digest, time.Unix(0, f.mtimeNs))
+	n, err := placer.place(f.rel, body, f.digest, time.Unix(0, f.mtimeNs))
 	if body.failed != nil {
 		return 0, body.failed
 	}

@@ -191,6 +191,11 @@ type Report struct {
 	// the freeze into its own contested marker and points the operator at
 	// both versions.
 	NodeContested []syncproto.ContestedDetail
+	// NodeBehind names the files the receiver has a newer version of, which it
+	// kept: this machine's copy is one the receiver replaced before.
+	NodeBehind []string
+	// Fetch is what a node sync brought here before it pushed.
+	Fetch FetchResult
 	// SnapshotErr captures a failure to take the post-sync index
 	// snapshot or to ride it along to the destination (#75). It is
 	// strictly defense-in-depth: a snapshot failure must not flip a
@@ -257,8 +262,12 @@ func pushPair(ctx context.Context, s *store.Store, p Pair, opts Options) (Report
 // refused because another run of the same (volume, target) is still in
 // flight. Centralised so every push surfaces identical wording.
 func alreadyRunningErr(volName, target string, blocker *store.Run) error {
+	why := errAlreadyRunning
+	if blocker.Kind == store.RunKindIndex {
+		why = ErrIndexRunning
+	}
 	return fmt.Errorf("sync of %s → %s %w (run=%d, started %s); if its process is gone, run `squirrel runs fail %d`",
-		volName, target, errAlreadyRunning, blocker.ID,
+		volName, target, why, blocker.ID,
 		time.Unix(0, blocker.StartedAtNs).UTC().Format(time.RFC3339), blocker.ID)
 }
 

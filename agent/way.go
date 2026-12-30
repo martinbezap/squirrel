@@ -60,6 +60,33 @@ func (r *peerSyncRouter) clearTheWay(ctx context.Context, sess *peerSession, ent
 	return nil
 }
 
+// gaveWay reports whether this machine once listed entry's content at rel, and a
+// listed file of others now stands where the old file needs its place: below a
+// folder at rel, or at the name of a folder above it.
+func (r *peerSyncRouter) gaveWay(ctx context.Context, sess *peerSession, rel string, entry *sessionEntry) (bool, error) {
+	replaced, err := r.replacedRows(ctx, sess, rel, entry)
+	if err != nil || len(replaced) == 0 {
+		return false, err
+	}
+	inTheWay, err := r.srv.store.ListPresentBelow(ctx, sess.volumeID, rel)
+	if err != nil {
+		return false, err
+	}
+	for above := path.Dir(rel); above != "."; above = path.Dir(above) {
+		row, err := r.srv.store.GetByPath(ctx, sess.volumeID, above)
+		if err != nil && !store.IsNotFound(err) {
+			return false, err
+		}
+		if err == nil && row.Status == store.StatusPresent {
+			inTheWay = append(inTheWay, row)
+		}
+	}
+	return slices.ContainsFunc(inTheWay, func(row store.FileRow) bool {
+		verdict, _ := r.dispositionForExisting(ctx, sess, row, entry)
+		return verdict == syncproto.DispositionConflict
+	}), nil
+}
+
 func (r *peerSyncRouter) clearPath(ctx context.Context, sess *peerSession, rel string, entry *sessionEntry) error {
 	at := ""
 	for part := range strings.SplitSeq(rel, "/") {
