@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/mbertschler/squirrel/sqlitefiles"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/syncproto"
 )
@@ -24,11 +25,14 @@ func (f *nodeFetch) bringLater(file peerFile) error {
 	var asked store.FileRow
 	var answer error
 	ask := func(here store.FileRow) { asked, answer = here, f.confirm(here) }
+	at := f.placer.path(file.rel)
+	if err := sqlitefiles.InUse(at, at); err != nil {
+		return staysError{err}
+	}
 	n, err := f.download(file, fetchLater, ask, func(here store.FileRow, place func() error) error {
 		if !bytes.Equal(asked.Blake3, here.Blake3) {
 			return staysError{errListedSince}
 		}
-		at := f.placer.path(file.rel)
 		old, err := os.Lstat(at)
 		if err != nil || !HoldsContent(at, here.SizeBytes, here.Blake3) {
 			return staysError{errEditedHere}
@@ -54,7 +58,8 @@ func (f *nodeFetch) bringLater(file peerFile) error {
 	return nil
 }
 
-// setAside moves the file at rel to this run's history in the folder.
+// setAside moves the file at rel to this run's history in the folder, as
+// moveUnused does.
 func (d *nodeSyncDriver) setAside(rel string) (aside string, err error) {
 	aside, err = freeHistoryPath(filepath.Join(d.vol.Path, HistoryDirName), d.report.RunID, rel)
 	if err != nil {
@@ -63,10 +68,31 @@ func (d *nodeSyncDriver) setAside(rel string) (aside string, err error) {
 	if err := os.MkdirAll(filepath.Dir(aside), 0o755); err != nil {
 		return "", fmt.Errorf("make the history folder for %s: %w", rel, err)
 	}
-	if err := os.Rename(d.localPath(rel), aside); err != nil {
+	if err := d.moveUnused(rel, d.inFolder(aside)); err != nil {
 		return "", fmt.Errorf("move the old version of %s to the history: %w", rel, err)
 	}
 	return aside, nil
+}
+
+// beforeRename runs between the first look at a file and its rename.
+var beforeRename = func() {}
+
+// moveUnused renames a file of the folder and replaces none, unless it is a
+// database in use. It looks, renames and looks again: a program which has the
+// database by then gets its name back.
+func (d *nodeSyncDriver) moveUnused(rel, to string) error {
+	at, moved := d.localPath(rel), d.localPath(to)
+	if err := cmp.Or(sqlitefiles.InUse(at, at), sqlitefiles.InUse("", moved)); err != nil {
+		return staysError{err}
+	}
+	beforeRename()
+	if err := d.renameInFolder(rel, to); err != nil {
+		return err
+	}
+	if err := sqlitefiles.InUse(moved, at); err != nil {
+		return errors.Join(staysError{err}, d.renameInFolder(to, rel))
+	}
+	return nil
 }
 
 // putBack undoes setAside, unless another file took the path.

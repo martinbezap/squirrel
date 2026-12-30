@@ -33,7 +33,9 @@ holds at a path this machine never listed into the folder, and replaces each fil
 was edited elsewhere since the two machines last had the same version. Then the push
 sends what this machine has. So machines that sync a folder with the same hub all get
 each other's new files and edits: a laptop edits `plan.txt` and syncs, and a desktop
-has the edit after its next sync.
+has the edit after its next sync. A [database that a program has
+open](#a-database-that-a-program-has-open) waits, and the files that its program keeps
+beside it stay where they are.
 
 - The folder fills up with everything the hub has for it, so it needs room for
   all of that. A full disk ends the fetch, and the push goes on.
@@ -142,6 +144,43 @@ This machine then no longer knows which files you deleted or offloaded here sinc
 copy, so none of them is deleted elsewhere. One with a later version than the copy knows
 comes back here. Delete such a file on another machine, or
 [restore](/squirrel/guides/restore/#single-files-and-folders) it here by its name.
+
+## A database that a program has open
+
+A program with a SQLite database open keeps its newest writes in files beside it, such
+as `notes.db-wal` and `notes.db-shm`, or `notes.db-journal`. Replacing `notes.db` alone
+under such a program can break the database. So a sync leaves a database alone while it
+is in use: it doesn't replace, rename or remove it, or put a new file at its name. The
+report names the file and says why, and the next sync tries again.
+
+- A database is in use while a program holds one of SQLite's locks on it, or while its
+  `-wal` or `-journal` file has writes that the database may lack. Close the program and
+  sync again. After a crash, open the database with its program once and close it.
+- What a program holds in a `-wal` file reaches your other machines only once it is
+  written into the database, which happens from time to time and when the program
+  closes it.
+- While another machine has a newer version of the database, or has deleted it, each
+  sync here ends **partial**. A partial sync counts for nothing with `offload`, so files
+  that are new on this machine don't count as on the hub until a sync succeeds.
+- A database that a sync replaces or removes goes
+  [where every replaced version goes](#where-the-replaced-version-goes): the hub's
+  `.squirrel-history`, and this machine's where it keeps old versions.
+- The files beside a database stay on their machine. A sync to a machine leaves out
+  every file whose name ends in `-wal` or `-shm`, and `notes.db-journal` beside
+  `notes.db`. Backups get them, `status` counts them as missing on backups alone, and
+  `offload` leaves them on the disk.
+
+Close such programs before you sync by hand, because a sync can't notice every one:
+
+- **A program that has opened a database and hasn't used it yet** can't be noticed. A
+  sync that replaces the file at that moment can break the database on this machine. The
+  hub keeps the good version, as its file or, once the broken one was synced, in its
+  history.
+- **A program that is idle, on a database without a `-wal` file**, isn't noticed
+  either. The new version takes the name, and the program's next save fails with an
+  error such as `attempt to write a readonly database`.
+- **The hub doesn't look at its own disk.** A sync from a laptop replaces a database
+  there, also while a program on the hub has it open.
 
 ## Deleted files
 

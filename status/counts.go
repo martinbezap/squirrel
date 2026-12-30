@@ -9,6 +9,7 @@ import (
 
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/offload"
+	"github.com/mbertschler/squirrel/sqlitefiles"
 	"github.com/mbertschler/squirrel/store"
 )
 
@@ -88,7 +89,7 @@ func countVolume(ctx context.Context, s *store.Store, cfg *config.Config, vol *c
 	if err != nil {
 		return Counts{}, err
 	}
-	freed := c.countRows(idx, places, self.ID)
+	freed := c.countRows(idx, places, self.ID, cfg.Destinations)
 	if err := c.countFreed(ctx, s, cfg, vol, volID, idx, places, freed); err != nil {
 		return Counts{}, err
 	}
@@ -153,8 +154,9 @@ func coverageOf(comps []store.DestinationRunID) offload.Coverage {
 }
 
 // countRows walks every row of the volume once and returns the freed ones. The
-// reserved subtrees never travel, so they count nowhere.
-func (c *Counts) countRows(idx *offload.Index, places map[string]offload.Coverage, selfID int64) (freed []store.FileRow) {
+// reserved subtrees never travel, so they count nowhere. The side files of
+// databases go to destinations only.
+func (c *Counts) countRows(idx *offload.Index, places map[string]offload.Coverage, selfID int64, dests map[string]*config.Destination) (freed []store.FileRow) {
 	c.known, c.missing = map[int64]int64{}, make(map[string]int, len(places))
 	for name := range places {
 		c.missing[name] = 0
@@ -176,11 +178,12 @@ func (c *Counts) countRows(idx *offload.Index, places map[string]offload.Coverag
 		if row.Status != store.StatusPresent {
 			continue
 		}
-		if node == selfID {
+		side := sqlitefiles.SideFile(path, idx.Rows)
+		if node == selfID && !side {
 			c.selfMax = max(c.selfMax, run)
 		}
 		for name, coverage := range places {
-			if !coverage.Holds(node, run, row) {
+			if !coverage.Holds(node, run, row) && (!side || dests[name] != nil) {
 				c.missing[name]++
 			}
 		}

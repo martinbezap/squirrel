@@ -296,7 +296,7 @@ of a mark. "—" is a combination that cannot occur.
   `partial`, and the report says once which names, as the setting has to be the same on
   both. So such a push never counts for `offload`.
 - **The side files of a database stay on their machine too** (3.6). They are in
-  the index and in the backups, and no sync between machines touches them.
+  the index and in the backups. A push to a machine leaves them out.
 
 ### 3.2 The laptop reads the hub's list (the fetch)
 
@@ -361,16 +361,15 @@ with `W'`. The fetch replaces and removes first, then takes.
 2. Take the folder lock, and stop if the index lists another version by now. Hash
    the file at the path. If it is not `A`, or the file is gone, stop
    and drop the staging file. The next scan lists what is there.
-3. Rename the old file to `.squirrel-history/run-<n>/<path>`, and its side
-   files after it (3.6). `<n>` is the laptop's sync run, which begins before the
-   fetch.
+3. Rename the old file to `.squirrel-history/run-<n>/<path>`. `<n>` is the
+   laptop's sync run, which begins before the fetch. A database in use stays
+   where it is (3.6).
 4. Place `X` at the path without replacing (`renameNoReplace`).
 5. Record (3.2), and give `X` the permissions of the old file.
 6. On a keeper, stop here. Otherwise hash the history copy. If it is `A` and
    the hub answered in step 1 that it has `A`, unlink it and remove the folders
-   step 3 made. If not, it stays in history and the report says why. So does a
-   database that a program may still have open (3.6). The folder lock is held
-   until here, so no scan lists a history copy that is unlinked.
+   step 3 made. If not, it stays in history and the report says why. The folder
+   lock is held until here, so no scan lists a history copy that is unlinked.
 
 ### 3.4 Removing a deleted file on the laptop
 
@@ -380,12 +379,11 @@ with `W'`. The fetch replaces and removes first, then takes.
    failed transfers, and the sync ends `partial`.
 2. Hash the file at the path. If it is not `C`, or the file is gone, stop.
    The next scan lists what is there, and 3.2 applies again.
-3. Rename the file to `.squirrel-history/run-<n>/<path>`, and its side files
-   after it (3.6).
+3. Rename the file to `.squirrel-history/run-<n>/<path>`. A database in use
+   stays where it is (3.6).
 4. Record the deletion (3.2), with `C`.
 5. On a keeper, stop here. Otherwise hash the history copy. If it is `C`,
-   unlink it. If not, it stays in history and the report names it. So does a
-   database that a program may still have open (3.6).
+   unlink it. If not, it stays in history and the report names it.
 6. Remove the folders that this left empty, as on the hub (3.1). The folder lock is
    held until here.
 
@@ -406,13 +404,13 @@ leaves a row that says present for a file that is gone. The next scan marks it
   hub may have no good copy of it, and `status` and `offload` read a success as the word
   that it has.
 - `conflict`: after the upload is verified, the laptop checks `kept_as` with
-  `restorablePath`, renames its own file to it, and its side files after it (3.6),
-  takes the old row out,
+  `restorablePath`, renames its own file to it, takes the old row out,
   deletes the agreement of the path and records `Y` as agreed at `kept_as`.
   The next fetch takes the hub's version as a new file. If the name is taken
   on the laptop, the file stays and the next sync repeats the answer. If it is
   taken by the same content, which a cut sync and the fetch after it leave
-  behind, the file at the path leaves as in 3.3.
+  behind, the file at the path leaves as in 3.3. A database in use stays at its
+  path, and the next sync repeats the answer (3.6).
 - A deletion answered `deleted`: the laptop records the deletion (3.2). A
   deletion answered `kept` changes nothing.
 
@@ -439,68 +437,44 @@ minutes. Then it stops, the report says so, and the push goes on.
 `--dry-run` lists what the fetch would take, replace and remove, and changes
 nothing.
 
-### 3.6 A database and its side files
+### 3.6 A database in use
 
 A program that works on a database `X` keeps its newest writes in files beside
-it. A sync that changes one of these files alone breaks the database for the
-next program that opens it (section 11, number 8).
+it: `X-wal` and `X-shm`, or `X-journal`. A sync that changes `X` alone while
+the program has it can break the database for the next program that opens it,
+or lose what the program saves next (section 11, number 8).
 
-- **A side file** is a regular file named `X-wal`, `X-shm` or `X-journal` with
-  a file `X` beside it: a file `X` on the disk, or a live row at `X` in the
-  index of the machine that decides. A file with such a name and nothing beside
-  it is an ordinary file.
-- **Side files stay on their machine**: a sync between machines neither sends,
-  lists, compares, fetches nor removes one, proposes no deletion of one, and a
-  push counts as complete without them. `offload` frees none on a machine's
-  word, also not where it trusts the last sync, and `restore --from <machine>`
-  leaves them out. They stay in the index and go into backups. One function
-  decides what a side file is, and each of its callers passes what its machine
-  has at `X`. The hub leaves them out of its list as well, so a laptop that
-  doesn't have `X` yet takes none.
-- **They leave a path together.** Where a sync takes `X` from its path (3.3,
-  3.4, the last case of 3.5, and any later command that does), `setAside`
-  renames `X` first and then each side file, to the same names in the run's
-  history, so the old database still opens there. If a rename fails, what moved
-  goes back, `X` last. The rows of the side files leave the index in the
-  transaction that records `X`, without a mark: they are no deletions.
-- **Nothing is placed beside old side files.** Before a sync places a file at
-  `X`, by a take or a replace, it moves each side file that lies beside `X` to
-  the run's history and takes its row out. This also clears what a killed sync
-  left: `X` gone and its side files still there. A new database beside an old
-  `-wal` file is the one state that must never exist, and no order of the
-  steps makes it.
-- **They get a new name together.** Where a sync gives `X` another name (3.5),
-  it renames `X` first and then each side file to that name with its ending.
-  After a kill in between, the side files that were left go to the history at
-  the next sync, by the rule above, and stay there.
-- **A database that a program may still have open is never unlinked.** When
-  `X` was set aside with a `-wal` or a `-journal` file that isn't empty, all
-  of them stay in the history, and the report says where. Only the program
-  knows what such a file holds, and the hub has never read it. Without one,
-  `X` is unlinked as in 3.3 and 3.4, with its `-shm` and its empty side files.
-- **`X` is still replaced while an unsent `-wal` lies beside it.** What decides
-  is the content of `X` alone (3.3, step 2). The old database with its `-wal`
-  is kept whole on this machine, so nothing is lost, and the hub gets no file
-  that belongs to another database.
+**A sync leaves a database alone while it is in use.** It doesn't replace it,
+rename it, remove it or put a new file at its path. The report names the file
+and says why, and the next sync tries again.
+
+- **In use** is one of two things (`sqlitefiles.InUse`). Another process holds
+  one of the locks that SQLite takes on a database: `F_GETLK` at offset
+  `0x40000000` over 512 bytes, where an error counts as held. Or `X-wal` or
+  `X-journal` doesn't start with a zero byte: it has writes that `X` may lack.
+  The lock is asked only where one of the two files is there, so an ordinary
+  file is never asked. Both count, since a transaction with the default journal
+  writes a journal that starts with a zero byte until it commits.
+- **Where**: a replacement (before the download and at the rename), a removal,
+  a renamed conflict, a file that arrives at a free path beside such a file,
+  and `offload`.
+- **Look, rename, look again.** A program can open the database in between.
+  `moveUnused` looks once more by the new name and renames the file back when
+  somebody has it by then.
+- **Side files stay on their machine.** A push to a machine leaves out every
+  `*-wal` and `*-shm` file, and `*-journal` where its database is in the same
+  folder. A laptop fetches and removes no `*-wal` or `*-shm` file, and `restore
+  --from <machine>` brings one only when it is named. `offload` picks no side
+  file. They stay in the index and go into backups, and `status` counts them as
+  missing on a destination alone. So a database arrives without files that
+  belong to another state of it.
 
 What this costs: what a program holds in its `-wal` reaches another machine
-only once the program has written it into the database, at a checkpoint or
-when it closes. The hub needs nothing new. Side files that reached it before
-this rule lie there unlisted.
-
-About 120 lines of code and 220 of tests (guessed). Tests: a side file is
-neither sent, listed, fetched nor proposed as a deletion while its database is
-there, and `X-wal` without `X` travels as any file; a replace and a removal
-move the three side files after `X`, and their rows leave without a mark; a
-kill after `X` moved, then a sync: the new `X` has no side file beside it; a
-take at a path with an old `-wal` beside it; a conflict renames the side files
-with the database; a database with a `-wal` that isn't empty stays in the
-history, and one with only `-shm` is unlinked; a failed rename puts all back.
-One test with a real database in `-wal` mode (`modernc.org/sqlite`, which the
-index uses): a connection stays open on one machine, an edit of the database
-arrives there with a sync, the connection writes a row and closes. Afterwards
-the database at the path passes `PRAGMA integrity_check` with the other
-machine's rows, and the one in the history passes it with the late row.
+only once it is written into the database, at a checkpoint or when the program
+closes it. While a database stays behind here because it is in use, the hub
+answers `behind` and the sync ends `partial`, so nothing that is new on this
+machine counts as on the hub before a sync succeeds. What a crash left in a
+`-wal` keeps its database as it is until some program opens and closes it.
 
 ### 3.7 The old file waits a day
 
@@ -541,15 +515,6 @@ at once.
   and removes the folders this left empty. On any other answer, and on none,
   the file waits. So a laptop removes nothing that the hub hasn't read, and the
   hub reads the bytes that are removed, not those of a day before.
-- **A database settles with its side files (3.6).** It is due when each of
-  them is. It is a late version when the database has other content, or when a
-  side file was listed with other content after its first look. Then all come
-  back, side files first and the database last, under names that still belong
-  together: `cat (edited on ben, 30 December).db` and
-  `cat (edited on ben, 30 December).db-wal`. A kill in between is finished by
-  the next sync, which finds the same name. Unchanged, a `-shm` and an empty
-  side file are unlinked with their database. A database with a `-wal` or
-  `-journal` that isn't empty stays: nothing can tell what it holds.
 
 What the user sees:
 
@@ -591,9 +556,7 @@ a keeper settles nothing; with an index made anew a file that the hub has is
 still removed, and none comes back;
 a killed sync; an emptied history; the lines of the report and of `status`.
 One test keeps a file open for appending through a sync that replaces it,
-writes a line, closes, and finds the line on the hub two syncs later. One test
-does the same with the `-wal` database of 3.6 and finds the pair with the late
-row under its new names.
+writes a line, closes, and finds the line on the hub two syncs later.
 
 ## 4. Deletions
 
@@ -729,7 +692,8 @@ without rows in the two tables gives the same answer
 (`TestWhatPeersAgreedOnProvesNothing`).
 
 The hub's rules for `missing` and `offloaded` rows do not change, so what a
-push proves is what it proves today.
+push proves is what it proves today. The one change to `offload` itself adds a
+check: it picks no side file and leaves a database in use alone (3.6).
 
 Removing a replaced or deleted file (3.3, 3.4) is a new way for a file to
 leave a disk. It is not `offload` and reads none of its proof. It unlinks one
@@ -1139,13 +1103,29 @@ Known limits:
   until 3.7 is built. With 3.7, a program that is idle for more than a day and
   writes then still loses it.
 - A database that a program writes to while a sync reads it can arrive as an
-  older or an unfinished state, and what the program holds in its side files
+  older or an unfinished state, and what the program holds in its `-wal`
   doesn't travel (3.6). The first sync after the program closed sends the
   whole database.
-- A database that was set aside with a `-wal` or `-journal` file that isn't
-  empty stays in the `.squirrel-history` of its machine for good (3.6).
-- A file named like a side file of a file beside it, such as `trip-journal`
-  beside `trip`, stays on its machine (3.6).
+- A program that has opened a database and hasn't used it yet can't be noticed.
+  A sync that replaces the file at that moment can break the database on that
+  machine at the program's next save. The hub keeps the good version, in its
+  history once the broken file was synced. Closing the program before a sync by
+  hand avoids it.
+- A database without a `-wal` or `-journal` file, open in an idle program, is
+  replaced. The program's next save ends in an error.
+- A transaction that keeps its journal in memory, or has none, leaves no file to
+  notice. What it commits while a sync replaces the database goes into the old
+  file.
+- The hub's own disk has none of the look of 3.6: a push from a laptop replaces
+  a database that a program on the hub has open. A `-journal` that such a
+  program left there can reach a laptop.
+- A restore beside a `-wal` file that belongs to another version of the database
+  breaks it.
+- While a database that was edited on both machines stays in use, each sync
+  records the rename before it leaves the file, and the next scan lists it at
+  its name again.
+- A file whose name ends in `-wal` or `-shm` never travels between machines,
+  whatever it is, and neither does `trip-journal` beside `trip` (3.6).
 - Emptying the hub's `.squirrel-history` by hand ends every mark, and the
   deleted files come back from the machines that still have them.
 - A file in `.squirrel-conflicts` from before step 2 stays there; no command

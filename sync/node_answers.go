@@ -172,7 +172,7 @@ func (d *nodeSyncDriver) renameConflict(c NodeConflict) error {
 	if err := d.store.RecordRenamed(d.ctx, d.report.RunID, d.peer(), c.Path, kept); err != nil {
 		return err
 	}
-	return d.renameInFolder(c.Path, c.KeptAs)
+	return d.moveUnused(c.Path, c.KeptAs)
 }
 
 // dropConflict takes this machine's version away from its path, where an earlier

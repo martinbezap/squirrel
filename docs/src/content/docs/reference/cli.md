@@ -233,7 +233,8 @@ that target goes:
 | `n/a` | The folder holds no file on this machine. |
 | `unknown` | The [TUI](/squirrel/guides/tui/) has no current count of the files. |
 
-Every file counts, also one that another machine sent here. A file can be
+Every file counts, also one that another machine sent here, except the
+[files beside a database](/squirrel/guides/peer-sync/#a-database-that-a-program-has-open). A file can be
 refused because it has not been synced yet, a `verify` pass, a
 [refused sync](/squirrel/guides/verification/#a-sync-refused-a-destination) or
 [a whole-computer restore or `db restore`](/squirrel/guides/disasters/#renew-the-proof-before-you-offload)
@@ -395,7 +396,8 @@ machine has never seen), **diverged** (both), or **unknown**. `MISSING` counts:
   place this machine pushes to, also a file that the last successful sync of the
   whole folder can't have carried: one that appeared after that sync, or came
   back after it, or arrived in a run that had not ended when it started. A file
-  that the place sent here itself is not missing there.
+  that the place sent here itself is not missing there. The files beside a database count
+  on a destination alone: a sync to a machine leaves them out.
 - A file in the folder whose every copy at a mirror or encrypted destination is
   lost. The next sync of a mirror writes it again. An encrypted destination with a
   lost pack refuses every sync, so the file stays counted there until `verify`
@@ -897,7 +899,8 @@ is created and claimed first; one that holds files without a `.squirrel-volume`
 marker is refused.
 
 [From a machine](/squirrel/guides/restore/#from-another-machine), a folder that
-is new to this index gets every file that the machine holds for it. After
+is new to this index gets every file that the machine holds for it, except the
+[files beside a database](/squirrel/guides/peer-sync/#a-database-that-a-program-has-open). After
 a whole-computer restore or `db restore` with an older copy of the index that holds a sync of
 the folder to that machine, the machine's version of a path is also taken where it
 came with a sync that the copy lost, unless an index run has since recorded other
