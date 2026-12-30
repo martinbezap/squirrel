@@ -48,8 +48,8 @@ type KeyRefused struct {
 
 // Unheld returns the volume's offloaded files that nothing is proven to hold,
 // in path order. A file is held when a file on this machine has its content and
-// is on disk as indexed, when one of the destinations other than Without that
-// can gate an offload has a verified record of it that counts for offload, or
+// is on disk as indexed, when one of the destinations other than Without
+// has a verified record of it that counts for offload, or
 // when one of the Machines covers it.
 func Unheld(ctx context.Context, s *store.Store, opts UnheldOptions) ([]UnheldFile, error) {
 	idx := opts.Index
@@ -128,8 +128,8 @@ type holders struct {
 func loadHolders(ctx context.Context, s *store.Store, opts UnheldOptions, freed []store.FileRow, contents []int64) (holders, error) {
 	h := holders{opts: opts, proofs: map[string]map[int64][][]string{}}
 	h.opts.KeyRefusal = orNoKeys(opts.KeyRefusal)
-	for name, d := range opts.Destinations {
-		if gates, _ := d.CanEverGateOffload(); gates && name != opts.Without {
+	for name := range opts.Destinations {
+		if name != opts.Without {
 			h.destinations = append(h.destinations, name)
 		}
 	}
@@ -175,7 +175,7 @@ func (h holders) machine(node, run int64, row store.FileRow) bool {
 func (h holders) destination(contentID int64) (bool, []KeyRefused) {
 	var refused []KeyRefused
 	for _, name := range h.destinations {
-		records := judgeRecords(h.proofs[name][contentID], h.opts.Destinations[name].Encrypted, h.opts.KeyRefusal)
+		records := judgeRecords(h.proofs[name][contentID], h.opts.Destinations[name].Encrypted(), h.opts.KeyRefusal)
 		if records.counts {
 			return true, nil
 		}

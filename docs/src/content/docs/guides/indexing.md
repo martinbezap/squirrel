@@ -43,25 +43,49 @@ them for a moment, while it asks a node or looks at a destination on sftp.
 
 `--shallow` trades integrity for speed: it trusts the filesystem's `(size,
 mtime)` rather than re-reading and re-hashing file bytes. Use it for quick
-re-scans of large trees; use a full index (or [`squirrel audit --deep`](/squirrel/guides/auditing/))
-when you want to catch silent bit-rot.
+re-scans of large trees, and a full index when you want to catch silent bit-rot.
 
 A file that got a new modification time and kept its content counts as
 unchanged. The index records the new time, since
 [`offload`](/squirrel/guides/offloading/) frees a file only while its time on disk
 matches the indexed one.
 
+## Reading every file on a schedule
+
+The [agent](/squirrel/guides/agent/) indexes by size and time. A file that a disk
+damaged keeps both, so only reading it shows the damage:
+
+```toml
+[agent]
+full_index_every = "720h"
+```
+
+The agent then indexes every folder reading every file, once the last index of the
+folder that did so is that old, whether the agent or you ran it. A folder that was
+never read in full is due at once. Folders take turns, one at a time, beside the
+syncs of the others, and a folder that is syncing gets its turn after the sync.
+Its next sync starts when the full index has finished. A full index that failed
+is tried again after 24 hours, or after the cadence where that is shorter. Without
+the setting the agent never reads every file again. The agent's log line for each
+index counts the files added, modified and missing.
+
+`index` can't tell damage from an edit. A file with different content counts as a
+new version, and the old one stays at the destinations. When a machine that
+receives syncs finds changed or missing files this way, the next sync to it says
+so. [`squirrel verify`](/squirrel/guides/verification/) checks the copies; a full
+index checks the files you work on.
+
 ## Beside a sync from another machine
 
-An index or audit run and a sync which the agent receives write the same folder,
+An index run and a sync which the agent receives write the same folder,
 so one waits for the other:
 
-- While a sync is being received, `squirrel index` and `squirrel audit` are
-  refused and record no run. Wait until the sync has ended, or end it with the
+- While a sync is being received, `squirrel index` is
+  refused and records no run. Wait until the sync has ended, or end it with the
   [`squirrel runs fail <id>`](/squirrel/reference/cli/#squirrel-runs-fail) which
-  the message names. The agent's own index and audit skip the volume and try
+  the message names. The agent's own index skips the volume and tries
   again later.
-- While an index or audit run works, a new sync is refused. The sender tries
+- While an index run works, a new sync is refused. The sender tries
   again with its next one.
 
 `--dry-run` writes nothing and runs beside a sync. A process which is killed lets
@@ -86,5 +110,3 @@ The index is the source of truth for every other command:
   destinations.
 - [`squirrel offload`](/squirrel/guides/offloading/) checks durability against it
   before deleting local bytes.
-- A volume [hook](/squirrel/guides/hooks/) fires after every successful index
-  run.

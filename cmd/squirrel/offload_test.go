@@ -42,13 +42,16 @@ func writeOffloadConfig(t *testing.T, requires []string, vaults ...string) (conf
 		fmt.Fprintf(&body, "sync_to = [\"%s\"]\n", strings.Join(vaults, "\", \""))
 	}
 	for _, v := range vaults {
-		fmt.Fprintf(&body, "[destinations.%s]\ntype = \"local\"\nlayout = \"packed\"\nroot = %q\n", v, filepath.Join(dir, v))
+		fmt.Fprintf(&body, "[destinations.%s]\ntype = \"local\"\nformat = \"encrypted\"\nroot = %q\n", v, filepath.Join(dir, v))
 		if err := os.MkdirAll(filepath.Join(dir, v), 0o755); err != nil {
 			t.Fatalf("mkdir vault: %v", err)
 		}
 	}
 	if err := os.WriteFile(configPath, []byte(body.String()), 0o600); err != nil {
 		t.Fatalf("write config: %v", err)
+	}
+	if len(vaults) != 0 {
+		giveCheckedTestKey(t, configPath)
 	}
 	return configFixture{configPath: configPath, dbPath: dbPath}, volumeDir
 }

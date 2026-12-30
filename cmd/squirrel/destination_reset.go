@@ -41,13 +41,13 @@ its push-freshness maxima. The next sync then treats the destination as fresh
 and re-uploads.
 
 Use it to recover a wrecked or repointed destination — e.g. a wiped remote
-root, or an existing destination name pointed at a fresh root, where the layout
+root, or an existing destination name pointed at a fresh root, where a
 guard would otherwise refuse on name-keyed run history alone. When the right
 root or the missing files can be put back, do that and run "squirrel verify"
 instead: it keeps every record. Otherwise run this reset, which names the
 offloaded files to restore first, and how, and then sync each volume with
---init. An older version's mirror and a kopia repository keep no record per
-file, so the reset counts every offloaded file of a volume pushed there.
+--init. An older version's mirror keeps no record per file, so the reset counts
+every offloaded file of a volume pushed there.
 
 This clears derived state only. The runs table and the append-only durability
 advance log are untouched, so the audit trail survives; the reset is itself
@@ -60,7 +60,7 @@ holds files.
 A sync sends only files that are on this machine. The reset therefore refuses,
 with --yes too, while the destination has offloaded files that nothing else is
 proven to hold, and prints the commands that restore them. Those need the config
-to name the type, root and layout that hold them. A file is held elsewhere when
+to name the type, root and format that hold them. A file is held elsewhere when
 this machine still has its content or another destination has a verified record
 of it that offload would accept; a copy on another machine doesn't count.
 --forget-offloaded gives the files up; keep the old root then, because it may
@@ -219,7 +219,7 @@ func printResetResult(out io.Writer, name string, c store.DestinationResetCounts
 	if gaveUpFiles {
 		fmt.Fprint(out, " The old root may hold the only copy of the files given up, so keep it.")
 	}
-	fmt.Fprintln(out, " For a mirror layout, before that sync move the files at its root away or point it at a new one: a sync over files left in place is refused.")
+	fmt.Fprintln(out, " For a mirror, before that sync move the files at its root away or point it at a new one: a sync over files left in place is refused.")
 }
 
 func printResetCounts(out io.Writer, c store.DestinationResetCounts) {
@@ -371,11 +371,7 @@ func writeFolderAway(b *strings.Builder, v store.Volume, destination string) {
 // and when to give them up.
 func offloadedWayOut(cfg *config.Config, name string, forgotten []offloadedOnly) string {
 	var b strings.Builder
-	if cfg.Destinations[name].Type == "kopia" {
-		b.WriteString("Bring them back first with kopia itself, because `squirrel restore` can't read a kopia repository (see the kopia layout page):\n")
-	} else {
-		b.WriteString("Restore them first, with the config naming the type, root and layout that hold them:\n")
-	}
+	b.WriteString("Restore them first, with the config naming the type, root and format that hold them:\n")
 	closing := "Then run the reset again. Only when they can't be restored, add --forget-offloaded.\n"
 	for _, l := range forgotten {
 		if machines := syncedMachines(cfg, l.volume.Name); len(machines) > 0 {
@@ -408,10 +404,6 @@ func syncedMachines(cfg *config.Config, volume string) []string {
 // writeRestore writes how to bring the volume's files back from the
 // destination, after what the config and the folder need first.
 func writeRestore(b *strings.Builder, cfg *config.Config, name string, v store.Volume) {
-	if cfg.Destinations[name].Type == "kopia" {
-		fmt.Fprintf(b, "  put them back into %s from a snapshot that still has them, then run `squirrel index %s`\n", v.Path, v.Name)
-		return
-	}
 	writeRestoreConfig(b, cfg, name, v)
 	if volmark.Validate(v.Path, v.Name) != nil {
 		writeFolderAway(b, v, name)

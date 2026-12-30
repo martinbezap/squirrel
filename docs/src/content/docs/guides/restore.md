@@ -30,7 +30,10 @@ received it can't come back from there: the restore names it as failed and ends
 Paths after the volume name narrow the restore to the files at those paths and
 every file below a named folder. They are relative to the volume, as for
 [`offload`](/squirrel/guides/offloading/), and `.` names the whole folder. No
-other file of the folder is read or changed. The rest is as for the whole folder,
+other file of the folder is read or changed. A folder that still holds files
+needs [`--in-place`](#restoring-in-place), also to bring back one file. What the
+restore replaces there is kept in the folder, under
+`.squirrel-restore-history/run-<id>/`. The rest is as for the whole folder,
 except:
 
 - A deleted file comes back when you name the file itself, also after an index
@@ -77,9 +80,9 @@ Which files it fetches depends on what this machine's index knows:
 
 - **A folder new to the index**, one it has never synced anywhere and offloaded
   nothing in: every file that the other machine holds for it. This
-  [rebuilds a lost machine](/squirrel/guides/recovery/#rebuilding-a-machine-from-its-hub).
+  [rebuilds a lost machine](/squirrel/guides/disasters/#rebuilding-a-machine-from-its-hub).
 - **Any other folder:** the `present` and `offloaded` files of this index, as
-  from a destination. After `recover` or `db restore` with an older copy of the
+  from a destination. After a whole-computer restore or `db restore` with an older copy of the
   index that holds a sync of this folder to that machine, the machine's version of
   a path is taken where it came with a sync of this machine that the copy doesn't
   have. It is the newer one, also of a file that had gone back to earlier content.
@@ -125,10 +128,10 @@ and holds none of the volume's files, so a new or unmounted disk is never record
 having lost them all.
 
 A folder that was emptied but kept its marker counts as emptied on purpose: the
-next index records the files as `missing`. A packed destination then restores
+next index records the files as `missing`. An encrypted destination then restores
 nothing, and the report warns with the number of files recorded as deleted. An
 index snapshot from before brings them back:
-`squirrel recover --from <destination> --snapshot <name> --execute`.
+`squirrel restore --whole-computer --from <destination> --snapshot <name> --execute`.
 
 ## Verification on the way down
 
@@ -190,7 +193,7 @@ ends the restore with this error every time. Once it names only files that
   content, a folder that a file replaced, and a name that changed only in case
   still come back. A path with no good copy anywhere is reported as failed.
 - **Without one** — a fresh machine, before or instead of
-  [`squirrel recover`](/squirrel/guides/recovery/) — restore walks the mirrored
+  [`squirrel restore --whole-computer`](/squirrel/guides/disasters/) — restore walks the mirrored
   tree, leaving out `.squirrel-history/`, `.squirrel-index/`,
   `.squirrel-staging/` and the marker. The mirror's
   [receipts](/squirrel/layouts/mirror/#how-a-mirror-is-written) name the content
@@ -202,9 +205,9 @@ ends the restore with this error every time. Once it names only files that
   keeps beside each file on an exFAT or FAT disk hold that file's extended
   attributes; restore leaves them out and counts them in one warning.
 
-## Packed destinations
+## Encrypted destinations
 
-A [packed](/squirrel/layouts/packed/) destination has no mirrored tree to copy,
+An [encrypted](/squirrel/layouts/packed/) destination has no mirrored tree to copy,
 so restore works from the **local index**:
 
 1. Each path is resolved to its content BLAKE3 in the index. A path that already
@@ -216,32 +219,26 @@ so restore works from the **local index**:
 4. Every object and pack member is **hashed with BLAKE3 and compared** before it
    is written, so a misplaced or corrupted byte is refused rather than restored.
 
-An [encrypted](/squirrel/layouts/encrypted/) destination restores the same way
-and needs the key file, `key.txt` beside the config. Every key in it is tried, so
+The restore needs the key file, `key.txt` beside the config. Every key in it is tried, so
 files written before a key was replaced open too. A pack that is cut off or
 damaged part way still gives the files ahead of the damage.
 
 :::note[Restoring when the local index is lost]
-If the index is gone, first recover it with
-[`squirrel recover`](/squirrel/guides/recovery/), or recover the data directly
+If the index is gone, first restore it with
+[`squirrel restore --whole-computer`](/squirrel/guides/disasters/), or recover the data directly
 from the
 [on-disk format](/squirrel/reference/formats/#disaster-recovery-without-squirrel).
 For an encrypted destination, first save your recovery kit as `key.txt` beside
 the config.
 :::
 
-## Kopia destinations
-
-`squirrel restore` refuses [kopia](/squirrel/layouts/kopia/) destinations —
-restore goes through the kopia CLI (`kopia snapshot restore`) instead.
-
 ## Restoring the index too
 
-For a full disaster-recovery scenario, remember that squirrel rides an
+For a whole computer that is gone, remember that squirrel rides an
 [index snapshot](/squirrel/configuration/index-snapshots/) along to its
 destinations under `.squirrel-index/`. A destination holds the data *and* the
 index that explains it — use [`squirrel db restore`](/squirrel/reference/cli/#squirrel-db)
 to swap that snapshot in as the live index, or let
-[`squirrel recover`](/squirrel/guides/recovery/) do both. On an encrypted
-destination the snapshot is encrypted too; `squirrel recover` opens it with your
+[`squirrel restore --whole-computer`](/squirrel/guides/disasters/) do both. On an encrypted
+destination the snapshot is encrypted too; `squirrel restore --whole-computer` opens it with your
 key file.

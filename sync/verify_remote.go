@@ -44,11 +44,15 @@ type RemoteVerifyReport struct {
 	StoredAs map[string]string
 	// Unchecked counts recorded objects, packs and mirror copies that are
 	// present but that this pass could not vouch for: an sftp server without
-	// the hash command or one recorded under another hash_algo, which keeps
-	// its proof, a read that failed, which withdraws it, or a record that
+	// the hash command, which keeps its proof, a read that failed or a
+	// checksum squirrel no longer computes, which withdraw it, or a record that
 	// changed while the pass ran: a proof withdrawn by then stays withdrawn.
 	// None is a finding.
 	Unchecked int
+	// Retired counts the objects and packs among Unchecked whose checksum
+	// squirrel no longer computes; RetiredAlgos names its kinds.
+	Retired      int
+	RetiredAlgos []string
 	// LackingKey counts the recorded objects and packs that name a key the key
 	// file lacks, whatever else the pass finds of them; LackedKeys names
 	// those keys.
@@ -169,15 +173,12 @@ func (r RemoteVerifyReport) failures() int {
 // proof from what it read earlier, which would undo what a later read found.
 func VerifyRemote(ctx context.Context, s *store.Store, dest *config.Destination) (RemoteVerifyReport, error) {
 	rep := RemoteVerifyReport{Destination: dest.Name}
-	if !dest.Verifiable() {
-		return rep, fmt.Errorf("destination %q is a kopia repository, which squirrel keeps no records of to re-check: kopia verifies it on every sync", dest.Name)
-	}
 	lock, err := s.LockVerify(dest.Name)
 	if err != nil {
 		return rep, err
 	}
 	defer func() { _ = lock.Close() }()
-	if dest.Layout == config.LayoutMirror {
+	if dest.Format == config.FormatMirror {
 		return rep, verifyMirror(ctx, s, dest, &rep)
 	}
 	rows, err := s.ListRemoteObjects(ctx, dest.Name)
@@ -222,9 +223,6 @@ func VerifyRemote(ctx context.Context, s *store.Store, dest *config.Destination)
 // root does not open. A key file that can't be read or parsed is left to the
 // opening of the root to report.
 func countLackedKeys(dest *config.Destination, rows []store.RemoteObjectRecord, packs []store.RemotePackRecord, rep *RemoteVerifyReport) {
-	if !dest.Encrypted {
-		return
-	}
 	var held []string
 	k, err := keys.Read(dest.KeyFile)
 	switch {
@@ -517,12 +515,11 @@ func (p *packedPass) judge(ctx context.Context, src transportChecksums, a artifa
 	case unread:
 		countUnchecked(p.rep, a.algo.Valid, a.pending)
 		return p.withdraw(ctx, a.record)
+	case hashes == nil && !src.computes(a.algo.String):
+		return p.retire(ctx, a)
 	case hashes == nil:
 		countUnchecked(p.rep, a.algo.Valid, a.pending)
 		return nil
-	}
-	if m, bad := contentMismatch(p.dest, hashes, a.key); bad {
-		return p.mismatch(ctx, a, m)
 	}
 	switch {
 	case !a.algo.Valid && a.record.LostRunID.Valid:
@@ -534,6 +531,17 @@ func (p *packedPass) judge(ctx context.Context, src transportChecksums, a artifa
 		return p.mismatch(ctx, a, a.differs(hashes[a.algo.String]))
 	}
 	return p.stamp(ctx, src, a)
+}
+
+// retire withdraws the proof of an artifact recorded under a checksum squirrel
+// no longer computes, which no pass could find damaged.
+func (p *packedPass) retire(ctx context.Context, a artifact) error {
+	p.rep.Unchecked++
+	p.rep.Retired++
+	if !slices.Contains(p.rep.RetiredAlgos, a.algo.String) {
+		p.rep.RetiredAlgos = append(p.rep.RetiredAlgos, a.algo.String)
+	}
+	return p.withdraw(ctx, a.record)
 }
 
 // stamp records that this pass confirmed a. A copy with a loss on record is
@@ -608,18 +616,6 @@ func countStamp(rep *RemoteVerifyReport, stamped bool, verified *int) {
 		return
 	}
 	rep.Unchecked++
-}
-
-// contentMismatch is the finding when a destination reports the BLAKE3 of an
-// artifact whose name says what its BLAKE3 must be (an object's content hash,
-// a pack's key) and the two differ. An encrypted destination stores other
-// bytes than the name speaks of, and its recorded fingerprint is the check.
-func contentMismatch(dest *config.Destination, hashes map[string]string, want []byte) (RemoteObjectMismatch, bool) {
-	got := hashes[store.ChecksumAlgoBlake3]
-	if dest.Encrypted || got == "" || got == hex.EncodeToString(want) {
-		return RemoteObjectMismatch{}, false
-	}
-	return RemoteObjectMismatch{Hash: hex.EncodeToString(want), Algo: store.ChecksumAlgoBlake3, Recorded: hex.EncodeToString(want), Actual: got}, true
 }
 
 // verifyObjects judges the recorded objects and counts the files among them that
@@ -703,11 +699,11 @@ func recordVerifyOutcome(ctx context.Context, s *store.Store, rep *RemoteVerifyR
 		status = store.RunStatusPartial
 		errMsg = cmp.Or(rep.lostSummary(), fmt.Sprintf("%d object(s)/pack(s)/mirror copies failed verification on %q", rep.failures(), rep.Destination))
 	}
-	note := fmt.Sprintf("destination=%s objects=%d verified=%d pending=%d mismatched=%d missing=%d unrecorded=%d packs=%d packs_verified=%d packs_pending=%d packs_mismatched=%d packs_missing=%d unchecked=%d lacking_key=%d paths=%d paths_hashed=%d paths_reread=%d paths_changed=%d paths_missing=%d paths_back=%d still_lost=%d offloaded=%d offloaded_missing=%d",
+	note := fmt.Sprintf("destination=%s objects=%d verified=%d pending=%d mismatched=%d missing=%d unrecorded=%d packs=%d packs_verified=%d packs_pending=%d packs_mismatched=%d packs_missing=%d unchecked=%d lacking_key=%d paths=%d paths_hashed=%d paths_reread=%d paths_changed=%d paths_missing=%d paths_back=%d still_lost=%d offloaded=%d offloaded_missing=%d retired_checksum=%d",
 		rep.Destination, rep.Objects, rep.Verified, rep.Pending, len(rep.Mismatched), len(rep.Missing), rep.Unrecorded,
 		rep.Packs, rep.PacksVerified, rep.PacksPending, len(rep.PackMismatched), len(rep.PacksMissing),
 		rep.Unchecked, rep.LackingKey, rep.Paths, rep.PathsHashed, rep.PathsReread, len(rep.PathsChanged), len(rep.PathsMissing), rep.PathsBack,
-		len(rep.Acknowledged)+len(rep.PacksAcknowledged)+len(rep.LostAcknowledged), rep.Freed, len(rep.Lost))
+		len(rep.Acknowledged)+len(rep.PacksAcknowledged)+len(rep.LostAcknowledged), rep.Freed, len(rep.Lost), rep.Retired)
 	if err := s.AppendRunAudit(ctx, store.RunAuditEntry{
 		RunID: rep.RunID, Transition: store.TransitionVerifyDestination, Note: note,
 	}); err != nil {

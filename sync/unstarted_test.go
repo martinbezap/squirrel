@@ -48,10 +48,6 @@ func TestRunPairRecordsAPushThatCannotStart(t *testing.T) {
 			f.volumeRow(t, t.TempDir())
 			return f.machine("hub")
 		}, "the index has its folder at"},
-		{"no kopia wrapper", func(t *testing.T, f *syncFixture) Pair {
-			f.runIndex(t)
-			return Pair{Volume: f.vol, Destination: &config.Destination{Name: "repo", Type: "kopia"}}
-		}, "kopia wrapper is required"},
 		{"a machine under this machine's own name", func(t *testing.T, f *syncFixture) Pair {
 			f.runIndex(t)
 			self, err := f.store.GetSelfNode(context.Background())
@@ -68,7 +64,7 @@ func TestRunPairRecordsAPushThatCannotStart(t *testing.T) {
 			ctx := context.Background()
 			before := len(allRuns(t, f.store))
 
-			rep, err := RunPair(ctx, f.store, nil, p, Options{})
+			rep, err := RunPair(ctx, f.store, p, Options{})
 			if err == nil || !strings.Contains(err.Error(), tc.because) {
 				t.Fatalf("RunPair = %v, want an error that says %q", err, tc.because)
 			}
@@ -104,7 +100,7 @@ func TestRunPairRecordsNothingForSomeFailedStarts(t *testing.T) {
 				t.Fatalf("GetVolumeByName: %v", err)
 			}
 			if kind == store.RunKindIndex {
-				_, err = f.store.BeginIndexRun(context.Background(), kind, v.ID, true)
+				_, err = f.store.BeginIndexRun(context.Background(), v.ID, true)
 			} else {
 				_, err = f.store.BeginRun(context.Background(), kind, v.ID, destination)
 			}
@@ -142,7 +138,7 @@ func TestRunPairRecordsNothingForSomeFailedStarts(t *testing.T) {
 			}
 			before := len(allRuns(t, f.store))
 
-			_, err := RunPair(ctx, f.store, nil, p, tc.opts)
+			_, err := RunPair(ctx, f.store, p, tc.opts)
 			if err == nil || strings.Contains(err.Error(), "also failed") {
 				t.Fatalf("RunPair = %v, want the reason alone", err)
 			}
@@ -166,7 +162,7 @@ func TestAPushThatCannotStartLeavesTheSuccessfulOnes(t *testing.T) {
 	}
 	moved := *f.vol
 	moved.Path = t.TempDir()
-	if _, err := RunPair(ctx, f.store, nil, Pair{Volume: &moved, Destination: f.dest}, Options{}); err == nil {
+	if _, err := RunPair(ctx, f.store, Pair{Volume: &moved, Destination: f.dest}, Options{}); err == nil {
 		t.Fatal("a push of the moved volume started")
 	}
 

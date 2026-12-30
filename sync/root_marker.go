@@ -36,7 +36,7 @@ type rootMarker struct {
 // openedRoot is what opening a native destination's root tells about reading
 // and writing it.
 type openedRoot struct {
-	keys  *keys.File // nil on a plain destination
+	keys  *keys.File // nil on a mirror
 	names namer
 	// marked reports that an encrypted root holds its root marker.
 	marked bool
@@ -51,7 +51,7 @@ func (o openedRoot) view(tr transport, dest *config.Destination) transport {
 	if o.keys == nil {
 		return tr
 	}
-	return sealedTransport{transport: tr, keys: o.keys, hashAlgo: dest.HashAlgo}
+	return sealedTransport{transport: tr, keys: o.keys, serverHashes: !readsBack(dest)}
 }
 
 // openRoot finds out what the root behind tr holds. The config and the root
@@ -59,7 +59,7 @@ func (o openedRoot) view(tr transport, dest *config.Destination) transport {
 // read, and its root marker, when it opens, has to be the one this key file
 // wrote.
 func openRoot(ctx context.Context, dest *config.Destination, tr transport) (openedRoot, error) {
-	if !dest.Encrypted {
+	if !dest.Encrypted() {
 		return openedRoot{}, refuseEncryptedRoot(ctx, dest, tr)
 	}
 	k, err := readKeyFile(dest)
@@ -79,7 +79,7 @@ func refuseEncryptedRoot(ctx context.Context, dest *config.Destination, tr trans
 	case err != nil:
 		return fmt.Errorf("destination %q: look for %s: %w", dest.Name, rootMarkerName, err)
 	}
-	return fmt.Errorf("destination %q: the root holds %s, so what is stored there is encrypted, and this config does not say `encrypted = true` for it — set that, or point the destination at another root: %w", dest.Name, rootMarkerName, ErrRefused)
+	return fmt.Errorf("destination %q: the root holds %s, so what is stored there is encrypted, and this config says `format = \"mirror\"` for it — set `format = \"encrypted\"`, or point the destination at another root: %w", dest.Name, rootMarkerName, ErrRefused)
 }
 
 func readKeyFile(dest *config.Destination) (*keys.File, error) {
@@ -174,9 +174,9 @@ func (o openedRoot) proveByVolumeMarker(ctx context.Context, dest *config.Destin
 // newDestinationAdvice is how what a destination holds moves to another root.
 const newDestinationAdvice = "declare a new destination under a new name with a new root, and restore offloaded files before you remove the old one"
 
-// encryptedIsNewAdvice joins a refusal that an unencrypted destination turned
-// encrypted in place can end in.
-const encryptedIsNewAdvice = "If `encrypted = true` is new for this destination, do not reset it: put its old settings back and " + newDestinationAdvice
+// formatChangedAdvice joins a refusal that a mirror turned encrypted in place
+// can end in.
+const formatChangedAdvice = "If this destination was a mirror until now, do not reset it: set `format = \"mirror\"` again and " + newDestinationAdvice
 
 // ensureRootMarker writes an encrypted root's missing marker under --init:
 // onto a root that holds nothing, or back onto one whose volume marker this
@@ -194,10 +194,10 @@ func (h *destinationRoot) ensureRootMarker(ctx context.Context, tr transport, in
 		return h.writeRootMarker(ctx, tr)
 	}
 	if !init {
-		return fmt.Errorf("destination %q: the root holds files, %s among them, and no %s. If this root was pushed to before, sync a volume that is there with --init, which writes the marker back. Otherwise use a new folder as the root, on the same disk if you like, as an encrypted destination starts on an empty one. %s: %w", h.dest.Name, h.where(found), rootMarkerName, encryptedIsNewAdvice, ErrRefused)
+		return fmt.Errorf("destination %q: the root holds files, %s among them, and no %s. If this root was pushed to before, sync a volume that is there with --init, which writes the marker back. Otherwise use a new folder as the root, on the same disk if you like, as an encrypted destination starts on an empty one. %s: %w", h.dest.Name, h.where(found), rootMarkerName, formatChangedAdvice, ErrRefused)
 	}
 	if err := requireVolumeMarkers(ctx, tr, h.dest, h.names, []string{h.volume}); err != nil {
-		return fmt.Errorf("destination %q: the root holds files, %s among them, and no %s, which --init writes back only from a volume that was pushed there, and volume %q does not show that (%w). Sync a volume that is there with --init, or use a new folder as the root, on the same disk if you like. %s: %w", h.dest.Name, h.where(found), rootMarkerName, h.volume, err, encryptedIsNewAdvice, ErrRefused)
+		return fmt.Errorf("destination %q: the root holds files, %s among them, and no %s, which --init writes back only from a volume that was pushed there, and volume %q does not show that (%w). Sync a volume that is there with --init, or use a new folder as the root, on the same disk if you like. %s: %w", h.dest.Name, h.where(found), rootMarkerName, h.volume, err, formatChangedAdvice, ErrRefused)
 	}
 	return h.writeRootMarker(ctx, tr)
 }

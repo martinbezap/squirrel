@@ -1,16 +1,17 @@
 ---
 title: Destinations & secrets
-description: Declare local, sftp and kopia destinations, check sftp host keys, and resolve secrets from environment variables.
+description: Declare local and sftp destinations, check sftp host keys, and resolve secrets from environment variables.
 ---
 
-A **destination** is a named place that volumes sync to: a directory, an SFTP
-server or a kopia repository. Every destination is declared in config and
+A **destination** is a named place that volumes sync to: a directory or an SFTP
+server. Every destination is declared in config and
 referenced by name from a volume's `sync_to` list.
 
 ```toml
 [destinations.usbdisk]
-type = "local"
-root = "/mnt/usb/squirrel"
+type   = "local"
+root   = "/mnt/usb/squirrel"
+format = "mirror"
 
 [destinations.nas]
 type      = "sftp"
@@ -18,7 +19,7 @@ host      = "nas.local"
 user      = "backup"
 password  = { env = "NAS_PASSWORD" }
 root      = "/srv/squirrel"
-encrypted = false
+format    = "mirror"
 
 [destinations.offsite]
 type      = "sftp"
@@ -26,14 +27,13 @@ host      = "offsite.example"
 user      = "backup"
 key_file  = "~/.ssh/offsite"
 root      = "/data/squirrel"
-encrypted = false
-layout    = "packed"
+format    = "encrypted"
 ```
 
 Each destination needs a folder of its own, outside your volumes' folders, or the
 next `index` takes the copies for files of that volume. Two of one `type` with the same
 `root`, on `sftp` also with the same `host`, `port` and `user`, are refused when
-the config is loaded, whatever their layout or encryption: they share one folder,
+the config is loaded, whatever their format: they share one folder,
 which would count as two places. A folder inside another one is fine, and so is
 the same path on another host or for another user. Squirrel compares the config
 as written, so keep two destinations from reaching one disk by different paths,
@@ -53,31 +53,29 @@ by destination name: an old name pointed at a new folder keeps its records, and
 | Type | What it is | Notes |
 |---|---|---|
 | `local` | A directory: a second disk, a mounted share | Requires a `.squirrel-volume` marker (see [first use](/squirrel/guides/syncing/#first-use-and-the-squirrel-volume-marker)). |
-| `sftp` | A directory on an SFTP server | The server's host key must be pinned. Needs `encrypted`. |
-| `kopia` | A local [kopia repository](/squirrel/layouts/kopia/) | Written by the `kopia` binary, encrypted by kopia. |
+| `sftp` | A directory on an SFTP server | The server's host key must be pinned. |
 
 squirrel writes `local` and `sftp` destinations itself. Cloud object storage
 (`s3`, `b2`, `gcs`) is not supported yet: those types are refused until squirrel
 has its own cloud transport.
 
-## Encryption
+## Format
 
-With `encrypted = true`, squirrel encrypts every file it writes to a `local` or
-`sftp` destination, with a key that stays on this machine. It needs the
-[packed](/squirrel/layouts/packed/) layout:
+A `local` or `sftp` destination names one of two formats. There is no default.
+
+| `format` | What the destination holds |
+|---|---|
+| `"mirror"` | Your folder tree, which you can open like any folder. Whoever can read the destination can read your files and their names. See [Mirror](/squirrel/layouts/mirror/). |
+| `"encrypted"` | Encrypted [packs and objects](/squirrel/layouts/packed/) that only squirrel opens, with your key file. See [Encryption](/squirrel/layouts/encrypted/). |
 
 ```toml
 [destinations.cloudbox]
-type      = "sftp"
-host      = "cloudbox.example"
-user      = "backup"
-root      = "/srv/squirrel"
-layout    = "packed"
-encrypted = true
+type   = "sftp"
+host   = "cloudbox.example"
+user   = "backup"
+root   = "/srv/squirrel"
+format = "encrypted"
 ```
-
-Every `sftp` destination has to set the key, so that a server holding your files
-in clear is always your choice. See [Encryption](/squirrel/layouts/encrypted/).
 
 ## Secrets from the environment
 
@@ -115,25 +113,16 @@ host_key_algorithms = "ssh-ed25519 ssh-rsa"     # optional: pin accepted host-ke
 
 ### What the server should offer
 
-Any SFTP server takes your files. One that also lets squirrel run a hash command
-(`sha256sum` by default) can prove what it holds, which
-[offload](/squirrel/guides/offloading/) needs before it frees space.
+Any SFTP server takes your files. One that also lets squirrel run `sha256sum`
+there can prove what it holds, which [offload](/squirrel/guides/offloading/)
+needs before it frees space.
 
-- A [packed](/squirrel/layouts/packed/) destination needs the command before the
-  first push: files are fingerprinted only as they land. See
+- An [encrypted](/squirrel/layouts/encrypted/) destination needs the command
+  before the first push: files are fingerprinted only as they land. See
   [servers without a hash command](/squirrel/guides/verification/#servers-without-a-hash-command).
 - A [mirror](/squirrel/layouts/mirror/) uses `sha256sum`, and `xargs` to check
   many files at once. Without them `squirrel verify`
   [downloads the copies and reads them back](/squirrel/guides/verification/#a-mirror-on-sftp).
-
-## Choosing a layout
-
-By default a destination **mirrors** the volume's tree. A `local` or `sftp`
-destination can use the packed layout instead. See:
-
-- [Mirror (default)](/squirrel/layouts/mirror/)
-- [Packed](/squirrel/layouts/packed/)
-- [Kopia](/squirrel/layouts/kopia/)
 
 ## Upgrading an older config
 

@@ -33,7 +33,7 @@ func newKeysFixture(t *testing.T) *keysFixture {
 		cfg: &config.Config{
 			Path: filepath.Join(dir, "config.toml"),
 			Destinations: map[string]*config.Destination{
-				"cloudbox": {Name: "cloudbox", Type: "sftp", Layout: config.LayoutPacked, Encrypted: true},
+				"cloudbox": {Name: "cloudbox", Type: "sftp", Format: config.FormatEncrypted},
 			},
 		},
 		keyPath: filepath.Join(dir, "key.txt"),
@@ -298,7 +298,7 @@ func TestKeyFileThatCannotBeReadOnlyNeedsToBeReadable(t *testing.T) {
 
 func TestNoKeyLinesWithoutEncryptionAndKeyFile(t *testing.T) {
 	f := newKeysFixture(t)
-	f.cfg.Destinations["cloudbox"].Encrypted = false
+	f.cfg.Destinations["cloudbox"].Format = config.FormatMirror
 	f.record(f.prints...)
 	if k := f.keys(0); len(k.Warnings) != 0 || k.Reminder != "" {
 		t.Fatalf("keys = %+v, want nothing", k)

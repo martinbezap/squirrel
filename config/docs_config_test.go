@@ -67,7 +67,6 @@ func destinationKeys() []string {
 		out = append(out, schema.requiredString...)
 		out = append(out, schema.optionalString...)
 		out = append(out, schema.secretFields...)
-		out = append(out, schema.requiredSecret...)
 	}
 	return out
 }

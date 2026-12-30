@@ -17,22 +17,20 @@ import (
 
 // newSplitMachine indexes and syncs a machine whose photos go to "backup" and
 // whose docs go only to "other", a destination of the given layout, with a
-// volume that syncs nowhere and one that syncs only to a kopia repository.
+// volume that syncs nowhere.
 // The docs are pushed, then the photos, then the docs again with a new file and
 // an edited one, so the index on "backup" knows an older state of the docs than
 // "other" holds.
 func newSplitMachine(t *testing.T, layout string) lostMachine {
 	t.Helper()
-	m := newMachine(t, "layout = \"packed\"\n", "docs", "photos")
+	m := newMachine(t, "format = \"encrypted\"\n", "docs", "photos")
 	body, err := os.ReadFile(m.cfgPath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	config := strings.Replace(string(body), "sync_to = [\"backup\"]\noffload_requires = [\"backup\"]", "sync_to = [\"other\"]", 1)
-	config += "\n[destinations.other]\ntype = \"local\"\nroot = \"" + m.otherDest() + "\"\nlayout = \"" + layout + "\"\n" +
-		"\n[destinations.vault]\ntype = \"kopia\"\nroot = \"" + filepath.Join(m.root, "repo") + "\"\npassword = \"throwaway\"\n" +
-		"\n[volumes.scratch]\npath = \"" + m.path("scratch") + "\"\n" +
-		"\n[volumes.snapshots]\npath = \"" + m.path("snapshots") + "\"\nsync_to = [\"vault\"]\n"
+	config += "\n[destinations.other]\ntype = \"local\"\nroot = \"" + m.otherDest() + "\"\nformat = \"" + layout + "\"\n" +
+		"\n[volumes.scratch]\npath = \"" + m.path("scratch") + "\"\n"
 	writeTestFile(t, m.cfgPath, config)
 	if err := os.MkdirAll(m.otherDest(), 0o755); err != nil {
 		t.Fatal(err)
@@ -83,11 +81,11 @@ func (m lostMachine) emptyDocs(t *testing.T, missing bool) {
 
 var folderStates = map[string]bool{"missing folder": true, "empty folder": false}
 
-// TestRecoverNamesTheVolumesItLeavesOut: the plan and the end of a recovery
+// TestWholeRestoreNamesTheVolumesItLeavesOut: the plan and the end of a whole-computer restore
 // name each volume that does not sync to the destination, say to run its
 // command first, and the command they give brings the newest files back.
-func TestRecoverNamesTheVolumesItLeavesOut(t *testing.T) {
-	for _, layout := range []string{"packed", "mirror"} {
+func TestWholeRestoreNamesTheVolumesItLeavesOut(t *testing.T) {
+	for _, layout := range []string{"encrypted", "mirror"} {
 		for state, missing := range folderStates {
 			t.Run(layout+" with "+state, func(t *testing.T) {
 				m := newSplitMachine(t, layout)
@@ -96,15 +94,14 @@ func TestRecoverNamesTheVolumesItLeavesOut(t *testing.T) {
 					m.emptyDocs(t, false)
 				}
 
-				plan := runCLI(t, m.args("recover", "--from", "backup")...)
-				out := runCLI(t, m.recoverArgs()...)
+				plan := runCLI(t, m.args("restore", "--whole-computer", "--from", "backup")...)
+				out := runCLI(t, m.wholeRestoreArgs()...)
 				checkLeftOut(t, plan, out,
-					"Run these right after this recovery, before you index, sync or offload anything. Each `recover` replaces the index:",
-					"docs: run `squirrel recover --from other --execute`",
-					"scratch: it syncs nowhere",
-					"snapshots: it syncs to vault")
+					"Run these right after this restore, before you index, sync or offload anything. Each `restore --whole-computer` replaces the index:",
+					"docs: run `squirrel restore --whole-computer --from other --execute`",
+					"scratch: it syncs nowhere")
 
-				then := runCLI(t, m.args("recover", "--from", "other", "--execute", "--yes")...)
+				then := runCLI(t, m.args("restore", "--whole-computer", "--from", "other", "--execute", "--yes")...)
 
 				m.checkNewestDocs(t)
 				m.checkRestored(t, "photos")
@@ -118,7 +115,7 @@ func TestRecoverNamesTheVolumesItLeavesOut(t *testing.T) {
 
 func checkLeftOut(t *testing.T, plan, out string, lines ...string) {
 	t.Helper()
-	_, ending, _ := strings.Cut(out, "recovery complete")
+	_, ending, _ := strings.Cut(out, "restore complete")
 	for _, want := range lines {
 		if !strings.Contains(plan, want) || !strings.Contains(ending, want) {
 			t.Errorf("want %q in the plan and after the end:\n%s\n%s", want, plan, out)
@@ -134,7 +131,7 @@ func checkLeftOut(t *testing.T, plan, out string, lines ...string) {
 func TestRestoreBringsBackALostFolder(t *testing.T) {
 	for name, missing := range folderStates {
 		t.Run(name, func(t *testing.T) {
-			m := newSplitMachine(t, "packed")
+			m := newSplitMachine(t, "encrypted")
 			m.emptyDocs(t, missing)
 
 			out, err := runCLIExpectErr(t, "--config", m.cfgPath, "index", "docs")
@@ -158,7 +155,7 @@ func TestRestoreBringsBackALostFolder(t *testing.T) {
 // holds none of the volume's files is neither indexed nor restored into, and
 // neither refusal leads to the other.
 func TestFolderHoldingOtherFilesIsLeftAlone(t *testing.T) {
-	m := newSplitMachine(t, "packed")
+	m := newSplitMachine(t, "encrypted")
 	m.emptyDocs(t, false)
 	writeTestFile(t, filepath.Join(m.path("docs"), "a.txt.new"), "saved after the loss")
 
@@ -177,7 +174,7 @@ func TestFolderHoldingOtherFilesIsLeftAlone(t *testing.T) {
 // TestFailedRestoreLeavesALostFolderUnclaimed: a restore that places nothing
 // keeps index refusing the folder, and works once its cause is gone.
 func TestFailedRestoreLeavesALostFolderUnclaimed(t *testing.T) {
-	m := newSplitMachine(t, "packed")
+	m := newSplitMachine(t, "encrypted")
 	m.emptyDocs(t, true)
 	away := m.otherDest() + ".away"
 	if err := os.Rename(m.otherDest(), away); err != nil {
@@ -197,7 +194,7 @@ func TestFailedRestoreLeavesALostFolderUnclaimed(t *testing.T) {
 // TestIndexRefusalSaysBothWaysOut: the refusal of an emptied folder names the
 // disk to mount, and how to keep a deletion made on purpose.
 func TestIndexRefusalSaysBothWaysOut(t *testing.T) {
-	m := newSplitMachine(t, "packed")
+	m := newSplitMachine(t, "encrypted")
 	m.emptyDocs(t, false)
 
 	_, err := runCLIExpectErr(t, "--config", m.cfgPath, "index", "docs")
@@ -222,7 +219,7 @@ func TestIndexRefusalSaysBothWaysOut(t *testing.T) {
 // is interrupted says to run it again before indexing; a refused one and one
 // into another folder say nothing of the kind.
 func TestUnfinishedRestoreWarns(t *testing.T) {
-	m := newMachine(t, "layout = \"mirror\"\n", "docs")
+	m := newMachine(t, "format = \"mirror\"\n", "docs")
 	m.indexAndSync(t, "--init")
 	copyOnDest := filepath.Join(m.dest, "docs", "sub", "b.txt")
 	writeTestFile(t, copyOnDest, "damaged")
@@ -248,7 +245,7 @@ func TestUnfinishedRestoreWarns(t *testing.T) {
 // TestRestoreOfADamagedOnlyCopyCanBeClosed: the way out the warning names
 // records the file as missing, and the restore then ends.
 func TestRestoreOfADamagedOnlyCopyCanBeClosed(t *testing.T) {
-	m := newMachine(t, "layout = \"mirror\"\n", "docs")
+	m := newMachine(t, "format = \"mirror\"\n", "docs")
 	m.indexAndSync(t, "--init")
 	writeTestFile(t, filepath.Join(m.dest, "docs", "sub", "b.txt"), "damaged")
 	m.emptyDocs(t, true)
@@ -265,7 +262,7 @@ func TestRestoreOfADamagedOnlyCopyCanBeClosed(t *testing.T) {
 
 // TestInterruptedRestoreWarns: an interrupt part way says the same.
 func TestInterruptedRestoreWarns(t *testing.T) {
-	m := newMachine(t, "layout = \"mirror\"\n", "docs")
+	m := newMachine(t, "format = \"mirror\"\n", "docs")
 	m.indexAndSync(t, "--init")
 	m.emptyDocs(t, true)
 	isolateConfig(t)
@@ -286,7 +283,7 @@ func TestInterruptedRestoreWarns(t *testing.T) {
 // TestStatusFlagsAForeignMarker: a folder carrying another volume's marker
 // reads amber and says whose.
 func TestStatusFlagsAForeignMarker(t *testing.T) {
-	m := newMachine(t, "layout = \"mirror\"\n", "docs", "photos")
+	m := newMachine(t, "format = \"mirror\"\n", "docs", "photos")
 	m.indexAndSync(t, "--init")
 	marker, err := os.ReadFile(volmark.Path(m.path("photos")))
 	if err != nil {
@@ -306,7 +303,7 @@ func TestStatusFlagsAForeignMarker(t *testing.T) {
 func TestStatusFlagsALostFolder(t *testing.T) {
 	for state, missing := range folderStates {
 		t.Run(state, func(t *testing.T) {
-			m := newSplitMachine(t, "packed")
+			m := newSplitMachine(t, "encrypted")
 			healthy := runCLI(t, "--config", m.cfgPath, "status", "docs")
 			m.emptyDocs(t, missing)
 
@@ -330,7 +327,7 @@ func TestStatusFlagsALostFolder(t *testing.T) {
 // file the index records as deleted says so and how to get them back, and one
 // that brings files back stays quiet about deletions.
 func TestRestoreSaysWhyItBroughtNothingBack(t *testing.T) {
-	m := newMachine(t, "layout = \"packed\"\n", "docs")
+	m := newMachine(t, "format = \"encrypted\"\n", "docs")
 	m.indexAndSync(t, "--init")
 	restore := []string{"--config", m.cfgPath, "restore", "docs", "--in-place"}
 	remove := func(rel string) {
@@ -349,18 +346,18 @@ func TestRestoreSaysWhyItBroughtNothingBack(t *testing.T) {
 	remove("sub/b.txt")
 	m.indexAndSync(t)
 	out := runCLI(t, restore...)
-	if !strings.Contains(out, warning) || !strings.Contains(out, "`squirrel recover --from backup`") {
+	if !strings.Contains(out, warning) || !strings.Contains(out, "`squirrel restore --whole-computer --from backup`") {
 		t.Errorf("restore does not say why it brought nothing back:\n%s", out)
 	}
 
-	runCLI(t, "--config", m.cfgPath, "recover", "--from", "backup", "--snapshot", oldestSnapshot(t, m, "docs"), "--execute", "--yes")
+	runCLI(t, "--config", m.cfgPath, "restore", "--whole-computer", "--from", "backup", "--snapshot", oldestSnapshot(t, m, "docs"), "--execute", "--yes")
 	m.checkRestored(t, "docs")
 }
 
-// oldestSnapshot is the last index snapshot of the volume that `recover` lists.
+// oldestSnapshot is the last index snapshot of the volume that `restore --whole-computer` lists.
 func oldestSnapshot(t *testing.T, m lostMachine, volume string) string {
 	t.Helper()
-	plan := runCLI(t, "--config", m.cfgPath, "recover", "--from", "backup")
+	plan := runCLI(t, "--config", m.cfgPath, "restore", "--whole-computer", "--from", "backup")
 	listed := regexp.MustCompile(`(?m)^[> ] `+volume+`  (index-\S+\.db)`).FindAllStringSubmatch(plan, -1)
 	if len(listed) < 2 {
 		t.Fatalf("want an older and a newer snapshot:\n%s", plan)

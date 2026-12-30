@@ -24,7 +24,7 @@ import (
 
 const (
 	indexOpen          = "another squirrel process has this index open: stop the agent, close the dashboard and the terminal interface, wait for or end any other command, then run this command again"
-	indexBeingReplaced = "a db restore or a recover replaces this index: wait until it has ended, then run this command again"
+	indexBeingReplaced = "a db restore or a whole-computer restore replaces this index: wait until it has ended, then run this command again"
 )
 
 // heldOffload is an offload of the whole folder docs that stops at its first look at a
@@ -101,7 +101,7 @@ func (h *heldOffload) finish(t *testing.T, freed int) {
 // index copy to restore from.
 func syncedMachine(t *testing.T) (m lostMachine, db, snapshot string) {
 	t.Helper()
-	m = newMachine(t, "layout = \"mirror\"\n", "docs", "photos")
+	m = newMachine(t, "format = \"mirror\"\n", "docs", "photos")
 	m.indexAndSync(t, "--init")
 	db = filepath.Join(m.home, "index.db")
 	snapshot = filepath.Join(m.root, "snapshot.db")
@@ -130,8 +130,8 @@ func TestCommandsRefuseBesideAWorkingOffload(t *testing.T) {
 		indexOpen: {
 			{"db", "restore", snapshot},
 			{"db", "restore", snapshot, "--force"},
-			{"recover", "--from", "backup", "--execute", "--yes"},
-			{"recover", "--from", "backup", "--execute", "--yes", "--force"},
+			{"restore", "--whole-computer", "--from", "backup", "--execute", "--yes"},
+			{"restore", "--whole-computer", "--from", "backup", "--execute", "--yes", "--force"},
 		},
 	}
 	before := readFile(t, db)
@@ -179,8 +179,8 @@ func TestRestoreRefusesBesideAnOpenIndex(t *testing.T) {
 	for _, command := range [][]string{
 		{"db", "restore", snapshot},
 		{"db", "restore", snapshot, "--force"},
-		{"recover", "--from", "backup", "--execute", "--yes"},
-		{"recover", "--from", "backup", "--execute", "--yes", "--force"},
+		{"restore", "--whole-computer", "--from", "backup", "--execute", "--yes"},
+		{"restore", "--whole-computer", "--from", "backup", "--execute", "--yes", "--force"},
 	} {
 		out, err := runAnyway(append(config, command...))
 		if !errorEndsWith(err, indexOpen) {
@@ -288,7 +288,7 @@ func TestResetRefusesBesideARunningSync(t *testing.T) {
 // TestResetKeepsOutAnOffloadOfAFolderAddedSinceItStarted: the folder is not
 // among those the reset found, and the reset still clears its records.
 func TestResetKeepsOutAnOffloadOfAFolderAddedSinceItStarted(t *testing.T) {
-	m := newMachine(t, "layout = \"mirror\"\n", "docs", "late")
+	m := newMachine(t, "format = \"mirror\"\n", "docs", "late")
 	runCLI(t, "--config", m.cfgPath, "index", "docs")
 	s, err := store.Open(filepath.Join(m.home, "index.db"))
 	if err != nil {

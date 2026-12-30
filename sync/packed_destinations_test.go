@@ -16,7 +16,7 @@ import (
 )
 
 // packedDestinations is volume "pics" pushed to several packed destinations
-// on local disk, each with its own root and pack_threshold.
+// on local disk, each with its own root and pack threshold.
 type packedDestinations struct {
 	*nativeContentFixture
 	cfg   *config.Config
@@ -38,14 +38,17 @@ func setupPackedDestinations(t *testing.T, thresholds map[string]string) packedD
 		body += fmt.Sprintf("%q,", name)
 	}
 	body += "]\n"
-	for name, threshold := range thresholds {
+	for name := range thresholds {
 		p.roots[name] = filepath.Join(dir, name)
 		if err := os.Mkdir(p.roots[name], 0o755); err != nil {
 			t.Fatal(err)
 		}
-		body += fmt.Sprintf("\n[destinations.%s]\ntype = \"local\"\nroot = %q\nlayout = \"packed\"\npack_threshold = %q\n", name, p.roots[name], threshold)
+		body += fmt.Sprintf("\n[destinations.%s]\ntype = \"local\"\nroot = %q\nformat = \"encrypted\"\n", name, p.roots[name])
 	}
 	p.cfg = loadTestConfig(t, filepath.Join(dir, "config.toml"), body)
+	for name, threshold := range thresholds {
+		packsBelow(t, p.cfg.Destinations[name], threshold)
+	}
 	s, err := store.Open(filepath.Join(dir, "test.db"))
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
@@ -60,6 +63,7 @@ func loadTestConfig(t *testing.T, path, body string) *config.Config {
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	writeTestKey(t, path)
 	cfg, err := config.Load(path)
 	if err != nil {
 		t.Fatalf("config.Load: %v", err)
@@ -75,7 +79,7 @@ func (p packedDestinations) syncTo(t *testing.T, destination string) Report {
 func (p packedDestinations) push(t *testing.T, volume *config.Volume, destination string, opts Options) Report {
 	t.Helper()
 	pair := Pair{Volume: volume, Destination: p.cfg.Destinations[destination]}
-	rep, err := RunPair(context.Background(), p.store, nil, pair, opts)
+	rep, err := RunPair(context.Background(), p.store, pair, opts)
 	if err != nil || rep.Status != store.RunStatusSuccess {
 		t.Fatalf("sync %s to %s: status=%q err=%v warnings=%v", volume.Name, destination, rep.Status, err, rep.Warnings)
 	}
@@ -246,7 +250,7 @@ func TestPackedThresholdPerDestination(t *testing.T) {
 }
 
 // TestPackedRaisedThresholdKeepsObjects: content that landed as an object
-// stays one after pack_threshold is raised above its size.
+// stays one after the pack threshold is raised above its size.
 func TestPackedRaisedThresholdKeepsObjects(t *testing.T) {
 	p := setupPackedDestinations(t, map[string]string{"one": "1B"})
 	p.writeAndIndex(t, map[string]string{"a.txt": "alpha"})
@@ -254,7 +258,7 @@ func TestPackedRaisedThresholdKeepsObjects(t *testing.T) {
 	p.cfg.Destinations["one"].PackThreshold = 1 << 20
 	p.writeAndIndex(t, map[string]string{"copy.txt": "alpha"})
 	if rep := p.syncTo(t, "one"); rep.Transfer.Transferred != 0 || rep.Transfer.Checked != 1 {
-		t.Fatalf("sync after raising pack_threshold: transferred=%d checked=%d, want 0/1", rep.Transfer.Transferred, rep.Transfer.Checked)
+		t.Fatalf("sync after raising the pack threshold: transferred=%d checked=%d, want 0/1", rep.Transfer.Transferred, rep.Transfer.Checked)
 	}
 	p.requireRestore(t, "one", map[string]string{"a.txt": "alpha", "copy.txt": "alpha"})
 }
@@ -288,7 +292,7 @@ func TestRestoreAfterResetIgnoresAnotherDestinationsPacks(t *testing.T) {
 }
 
 // largeAndSmallFiles lands as one object and one pack on a destination with
-// a pack_threshold of 16B.
+// a pack threshold of 16B.
 var largeAndSmallFiles = map[string]string{
 	"big.bin":   strings.Repeat("B", 64),
 	"a.txt":     "alpha",

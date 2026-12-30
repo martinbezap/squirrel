@@ -209,7 +209,6 @@ func TestKilledCopyLeavesNoFile(t *testing.T) {
 	f.seedIndexedFile(t, ctx, "source.bin", content)
 	pipe := pipeAt(t, filepath.Join(f.vol.Path, "source.bin"))
 	sess := f.newSession()
-	sess.dedupStrategy = syncproto.DedupStrategyCopy
 	f.router.storeSession(sess)
 	planned := make(chan int, 1)
 	go func() {

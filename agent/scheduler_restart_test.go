@@ -21,7 +21,7 @@ func requiredDestinationFixture(t *testing.T) (*schedulerFixture, *atomic.Int32)
 	t.Helper()
 	f := newSchedulerFixture(t, &config.Volume{Name: "docs", OffloadRequires: []string{"disk"}})
 	next := *f.srv.live.Get()
-	next.Destinations = map[string]*config.Destination{"disk": {Name: "disk", Type: "local", Layout: config.LayoutMirror}}
+	next.Destinations = map[string]*config.Destination{"disk": {Name: "disk", Type: "local", Format: config.FormatMirror}}
 	f.srv.live.Store(&next)
 	return f, &atomic.Int32{}
 }
@@ -53,9 +53,9 @@ func recordVerify(t *testing.T, s *store.Store, status, counts string) {
 	}
 }
 
-// recordRecovery records a push of the fixture's volume to "disk", a copy
+// recordIndexRestore records a push of the fixture's volume to "disk", a copy
 // there, and then an install of the index from a snapshot.
-func recordRecovery(t *testing.T, s *store.Store) {
+func recordIndexRestore(t *testing.T, s *store.Store) {
 	t.Helper()
 	ctx := context.Background()
 	root := t.TempDir()
@@ -135,9 +135,9 @@ func TestSchedulerVerifyAfterARestart(t *testing.T) {
 		{"an incomplete check", func(t *testing.T, s *store.Store) {
 			recordVerify(t, s, store.RunStatusSuccess, "objects=2 verified=1 unchecked=1")
 		}, time.Hour, 1},
-		{"index recovered since the check", func(t *testing.T, s *store.Store) {
+		{"index restored since the check", func(t *testing.T, s *store.Store) {
 			clean(t, s)
-			recordRecovery(t, s)
+			recordIndexRestore(t, s)
 		}, time.Hour, 1},
 		{"reset since the check", func(t *testing.T, s *store.Store) {
 			clean(t, s)

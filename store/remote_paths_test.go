@@ -427,7 +427,7 @@ func TestDemoteFingerprintVerifiedVector(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.UpsertDestinationRunIDPulled(ctx, vID, "usb", nas.ID, runID, VerifyMethodFingerprint, nas.ID, NowNs(), false); err != nil {
+	if err := s.UpsertDestinationRunIDPulled(ctx, vID, "usb", nas.ID, runID, VerifyMethodFingerprint, nas.ID, NowNs()); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.DemoteFingerprintVerifiedVector(ctx, vID, "usb"); err != nil {

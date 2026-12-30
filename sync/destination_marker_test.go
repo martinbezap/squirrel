@@ -23,9 +23,7 @@ func TestMarkerMismatchAlwaysRefuses(t *testing.T) {
 		t.Run(b.name, func(t *testing.T) {
 			f := setupNativeContentFixture(t, b, "8B")
 			marker := f.atDestination("pics", volmark.MarkerName)
-			if err := volmark.Write(f.atDestination("pics"), volmark.Marker{Volume: "other"}); err != nil {
-				t.Fatal(err)
-			}
+			f.putMarker(t, "pics", volmark.Marker{Volume: "other"})
 			f.write(t, "a.txt", "alpha")
 			f.index(t)
 			for _, init := range []bool{false, true} {
@@ -34,11 +32,7 @@ func TestMarkerMismatchAlwaysRefuses(t *testing.T) {
 					t.Fatalf("init=%v: push = %v, want a mismatch refusal", init, err)
 				}
 			}
-			data, err := os.ReadFile(marker)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if m, _ := volmark.Parse(data); m.Volume != "other" {
+			if m, _ := volmark.Parse(f.decrypted(t, marker)); m.Volume != "other" {
 				t.Fatalf("mismatched marker was overwritten: now names %q", m.Volume)
 			}
 			f.wantRefusedRuns(t, 2)
@@ -93,9 +87,7 @@ func TestMarkerReadErrorRefusesWithoutWriting(t *testing.T) {
 // written it.
 func (f *nativeContentFixture) nodeMarker(t *testing.T, node string) {
 	t.Helper()
-	if err := volmark.Write(f.atDestination("pics"), volmark.Marker{Volume: "pics", Node: node}); err != nil {
-		t.Fatal(err)
-	}
+	f.putMarker(t, "pics", volmark.Marker{Volume: "pics", Node: node})
 }
 
 // TestPackedPushRefusesAnotherNodesVolume: one node pushes a volume to a
@@ -132,7 +124,7 @@ func TestPackedPushRefusesAnotherNodesVolume(t *testing.T) {
 				if run, err := f.store.GetRun(context.Background(), rep.RunID); err != nil || run.Status != store.RunStatusRefused {
 					t.Fatalf("init=%v: recorded run = %+v, %v; want it refused", init, run, err)
 				}
-				for _, part := range []string{`node "other-node"`, fmt.Sprintf("node %q", self.Name), "squirrel recover --from vault", "index snapshot", "root of its own"} {
+				for _, part := range []string{`node "other-node"`, fmt.Sprintf("node %q", self.Name), "squirrel restore --whole-computer --from vault", "index snapshot", "root of its own"} {
 					if !strings.Contains(err.Error(), part) {
 						t.Fatalf("refusal = %q, want it to hold %q", err, part)
 					}

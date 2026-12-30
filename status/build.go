@@ -293,8 +293,8 @@ func classifyStanding(lastTerminal *store.Run, hadSuccess bool) Standing {
 }
 
 // isBootstrapRefusal reports whether a refused run's error is a first-use
-// bootstrap refusal (a missing destination marker or an unconnected kopia
-// repository), both of which tell the operator to "re-run with --init".
+// bootstrap refusal (a missing destination marker), which tells the operator to
+// "re-run with --init".
 // The layout guard and the init-over-a-different-volume refusal carry no
 // "--init" hint, so they stay classified as plain refusals.
 func isBootstrapRefusal(errVal sql.NullString) bool {

@@ -2,7 +2,6 @@ package index
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -36,15 +35,9 @@ type Options struct {
 	Workers int
 	// QueueDepth: maximum pending entries between walker and workers. 0 means 4 * Workers.
 	QueueDepth int
-	// Kind selects the runs.kind label written for this invocation.
-	// Empty defaults to store.RunKindIndex. The agent's drift-detection
-	// scheduler (#17) sets store.RunKindAudit so out-of-band re-walks
-	// are distinguishable from regular indexing in `squirrel runs`.
-	Kind string
 	// OnRunID, if non-nil, is invoked once the runs row has been
-	// allocated by BeginRun. Desktop callers use it to bridge the
-	// "started a goroutine, want a runID" gap without polling the
-	// runs table. Never invoked in DryRun mode (no row is written).
+	// allocated by BeginRun. Never invoked in DryRun mode (no row is
+	// written).
 	OnRunID func(runID int64)
 	// Progress, if non-nil, receives in-flight progress events from
 	// the collector. The callback is invoked synchronously from the
@@ -64,7 +57,7 @@ type Report struct {
 	// to surface them; this package never writes to os.Stderr directly.
 	ErrorList []error
 	// RunID is the runs.id this invocation wrote to. Zero in DryRun mode
-	// (which never inserts a row). Exposed so audit callers can correlate
+	// (which never inserts a row). Exposed so callers can correlate
 	// the report with a runs row without a follow-up lookup.
 	RunID int64
 }
@@ -78,26 +71,19 @@ type Report struct {
 func (r Report) SawFiles() bool { return r.Added+r.Modified+r.Unchanged > 0 }
 
 // ErrAlreadyRunning is returned from Index when store.BeginIndexRunIfClear
-// refuses to start because another index- or audit-kind run is already in
-// flight against the same volume. Callers can errors.As against this type
-// to distinguish a polite refusal (the other run is still progressing —
-// don't log as error, don't synthesise a failed row) from a real failure.
-//
-// Kind is the kind we *tried* to start (the refused caller); Blocker.Kind
-// is the kind actually holding the gate (which may differ — index and
-// audit block each other). Diagnostic messages should name both so an
-// operator can tell "I tried to start an audit but an index is in
-// flight" from "I tried to start an index but another index is in
-// flight."
+// refuses to start because another index run, or an audit walk an older version
+// left running, is in flight against the same volume. Callers can errors.As
+// against this type to distinguish a polite refusal (the other run is still
+// progressing — don't log as error, don't synthesise a failed row) from a real
+// failure.
 type ErrAlreadyRunning struct {
-	Kind    string
 	Volume  string
 	Blocker store.Run
 }
 
 func (e *ErrAlreadyRunning) Error() string {
-	return fmt.Sprintf("%s of %s refused: %s already running (run=%d, started %s); if its process is gone, run `squirrel runs fail %d`",
-		e.Kind, e.Volume, e.Blocker.Kind, e.Blocker.ID,
+	return fmt.Sprintf("index of %s refused: %s already running (run=%d, started %s); if its process is gone, run `squirrel runs fail %d`",
+		e.Volume, e.Blocker.Kind, e.Blocker.ID,
 		time.Unix(0, e.Blocker.StartedAtNs).UTC().Format(time.RFC3339), e.Blocker.ID)
 }
 
@@ -228,7 +214,7 @@ func newIndexer(ctx context.Context, s *store.Store, root string, opts Options) 
 	}
 	var lock io.Closer
 	if !opts.DryRun {
-		if lock, err = lockVolume(ctx, s, vol, opts.kind()); err != nil {
+		if lock, err = lockVolume(ctx, s, vol); err != nil {
 			return nil, err
 		}
 		defer func() {
@@ -297,20 +283,15 @@ func (i *indexer) beginRun() error {
 	if i.opts.DryRun {
 		return nil
 	}
-	kind := i.opts.kind()
-	id, blocker, err := i.store.BeginIndexRunIfClear(i.ctx, kind, i.volumeID, i.opts.Shallow)
+	id, blocker, err := i.store.BeginIndexRunIfClear(i.ctx, i.volumeID, i.opts.Shallow)
 	if err != nil {
 		return fmt.Errorf("begin run: %w", err)
 	}
 	if blocker != nil {
-		return &ErrAlreadyRunning{Kind: kind, Volume: i.opts.Name, Blocker: *blocker}
+		return &ErrAlreadyRunning{Volume: i.opts.Name, Blocker: *blocker}
 	}
 	i.runID = id
 	return nil
-}
-
-func (o Options) kind() string {
-	return cmp.Or(o.Kind, store.RunKindIndex)
 }
 
 func (i *indexer) unlock() {
@@ -718,7 +699,7 @@ func refuseStrangeFolder(ctx context.Context, s *store.Store, volumeID int64, ab
 	}
 	return fmt.Errorf("volume %q at %s has no %s marker and holds none of the %d file(s) indexed for it. "+
 		"If it lies on a disk of its own, mount that disk first. "+
-		"Otherwise bring the files back with `squirrel restore %s`, or, if the index was recovered from another destination, with `squirrel recover` from this volume's own (move anything the folder holds elsewhere first). "+
+		"Otherwise bring the files back with `squirrel restore %s`, or, if the index came from another destination, with `squirrel restore --whole-computer --from <destination>`, naming this volume's own destination (move anything the folder holds elsewhere first). "+
 		"If you deleted them on purpose, restore, then delete the files again and keep %s",
 		volumeName, absRoot, volmark.MarkerName, len(present), volumeName, volmark.MarkerName)
 }

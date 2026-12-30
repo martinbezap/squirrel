@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	gosync "sync"
@@ -71,7 +72,7 @@ func TestAVerifyWhoseRunEndedStillRecordsALoss(t *testing.T) {
 			f.verifyLost(t, true)
 			artifact := f.objectPath("alpha")
 			if names := f.packFiles(t); len(names) == 1 {
-				artifact = f.atDestination(PacksDirName, names[0])
+				artifact = filepath.Join(f.dst, PacksDirName, names[0])
 			}
 			body, err := os.ReadFile(artifact)
 			if err != nil {

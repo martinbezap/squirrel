@@ -83,7 +83,7 @@ func (m *mixedRecords) fromAnotherMachine(name string, node, run int64) {
 	m.t.Helper()
 	writeFile(m.t, filepath.Join(m.root, name), name)
 	digest := blake3.Sum256([]byte(name))
-	receive, err := m.s.BeginIndexRun(context.Background(), store.RunKindIndex, m.volume.ID, false)
+	receive, err := m.s.BeginIndexRun(context.Background(), m.volume.ID, false)
 	if err != nil {
 		m.t.Fatal(err)
 	}
@@ -161,7 +161,7 @@ func TestBulkReadsRefuseWhatPerFileReadsRefuse(t *testing.T) {
 
 	require := []string{"packed", "mirror", "sealed", "nas"}
 	dests := destinationsNamed("packed", "mirror", "sealed")
-	dests["sealed"].Encrypted = true
+	dests["sealed"].Format = config.FormatEncrypted
 	refusal := func(needed []string) (string, string) {
 		if slices.Equal(needed, []string{"held"}) {
 			return "", ""

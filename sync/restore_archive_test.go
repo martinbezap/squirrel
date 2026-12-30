@@ -11,8 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zeebo/blake3"
-
 	"github.com/mbertschler/squirrel/offload"
 	"github.com/mbertschler/squirrel/store"
 )
@@ -124,7 +122,7 @@ func TestPackedRestoreBringsBackOffloadedFiles(t *testing.T) {
 			t.Run(fmt.Sprintf("%s in place=%t", shape.name, inPlace), func(t *testing.T) {
 				ctx := context.Background()
 				f, _ := pushed(t, "8B", map[string]string{"cold.txt": shape.first})
-				res, err := offload.Offload(ctx, f.store, f.src, offload.Options{
+				res, err := offload.Offload(ctx, f.store, f.src, offload.Options{KeyRefusal: everyKeyChecked,
 					Name: "pics", Paths: []string{"."}, Require: []string{"vault"}, RequireDests: declared(f.pair.Destination), Looks: looking(declared(f.pair.Destination), f.src),
 				})
 				if err != nil || res.Offloaded != 1 {
@@ -220,18 +218,14 @@ func TestPackedRestoreVerifyOnExtractMember(t *testing.T) {
 	// pack back. The pack key no longer matches the tampered bytes, but restore
 	// verifies per member, not per pack — so only s2.txt's re-hash must fail.
 	packPath := f.atDestination(PacksDirName, corrupt.Pack)
-	packBytes, err := os.ReadFile(packPath)
-	if err != nil {
-		t.Fatalf("read pack: %v", err)
-	}
-	tarBytes := decompress(t, packBytes)
+	tarBytes := decompress(t, f.decrypted(t, packPath))
 	if corrupt.Offset+corrupt.Length > int64(len(tarBytes)) {
 		t.Fatalf("placement offset/length exceed the decompressed tar")
 	}
 	for i := corrupt.Offset; i < corrupt.Offset+corrupt.Length; i++ {
 		tarBytes[i] ^= 0xff
 	}
-	if err := os.WriteFile(packPath, compress(t, tarBytes), 0o644); err != nil {
+	if err := os.WriteFile(packPath, f.sealedFor(t, compress(t, tarBytes)), 0o644); err != nil {
 		t.Fatalf("rewrite tampered pack: %v", err)
 	}
 
@@ -404,8 +398,7 @@ func TestArchiveRestoreLeavesCorrectFiles(t *testing.T) {
 			if err := os.Chtimes(filepath.Join(f.src, "a.txt"), stamp, stamp); err != nil {
 				t.Fatal(err)
 			}
-			big := blake3.Sum256([]byte("a larger file"))
-			if err := os.Remove(filepath.Join(f.dst, ObjectsDirName, namer{}.object(big[:]))); err != nil {
+			if err := os.Remove(f.objectPath("a larger file")); err != nil {
 				t.Fatal(err)
 			}
 			restore := func(dryRun bool, transferred, correct int64) Report {

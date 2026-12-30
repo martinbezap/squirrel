@@ -118,7 +118,7 @@ func TestSFTPMirrorProvesItsFilesOnTheServer(t *testing.T) {
 		t.Fatalf("push: fingerprints=%d warnings=%v, want both hashed", rep.Fingerprints, rep.Warnings)
 	}
 	f.checkAlgo(t, store.ChecksumAlgoSHA256)
-	if comps := volumeComponents(t, f.store, "pics", "usb"); len(comps) != 1 || comps[0].VerifyMethod != store.VerifyMethodFingerprint {
+	if comps := volumeComponents(t, f.store, "usb"); len(comps) != 1 || comps[0].VerifyMethod != store.VerifyMethodFingerprint {
 		t.Fatalf("vector = %+v, want fingerprint-verified", comps)
 	}
 	if rep := f.verify(t); !rep.Clean() || rep.PathsHashed != 2 || rep.PathsReread != 0 {
@@ -391,7 +391,7 @@ func TestSFTPMirrorProvesWhatAPushLeftUnproven(t *testing.T) {
 		t.Fatalf("rep = %+v, want both copies read back", first)
 	}
 	f.checkAlgo(t, store.ChecksumAlgoSHA256)
-	if comps := volumeComponents(t, f.store, "pics", "usb"); len(comps) != 1 || comps[0].VerifyMethod != store.VerifyMethodFingerprint {
+	if comps := volumeComponents(t, f.store, "usb"); len(comps) != 1 || comps[0].VerifyMethod != store.VerifyMethodFingerprint {
 		t.Fatalf("vector = %+v, want fingerprint-verified", comps)
 	}
 	if second := f.verify(t); second.PathsHashed != 2 || second.PathsReread != 0 {

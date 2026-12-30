@@ -21,8 +21,7 @@ func untargetedAlarms(cfg *config.Config, alarms []store.DestinationAlarm) []sto
 	}
 	var out []store.DestinationAlarm
 	for _, a := range alarms {
-		d := cfg.Destinations[a.Destination]
-		if (d != nil && d.Verifiable() || cfg.Nodes[a.Destination] != nil) && !targeted(a.Destination) {
+		if (cfg.Destinations[a.Destination] != nil || cfg.Nodes[a.Destination] != nil) && !targeted(a.Destination) {
 			out = append(out, a)
 		}
 	}

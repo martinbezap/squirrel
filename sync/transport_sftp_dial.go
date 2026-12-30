@@ -1,7 +1,6 @@
 package sync
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -17,7 +16,6 @@ import (
 	"golang.org/x/crypto/ssh/agent"
 
 	"github.com/mbertschler/squirrel/config"
-	"github.com/mbertschler/squirrel/store"
 )
 
 // sftpConnectTimeout bounds the TCP connect and the ssh handshake of one
@@ -51,7 +49,6 @@ func dialSFTP(ctx context.Context, dest *config.Destination) (*sftpTransport, er
 	}
 	tr.root = dest.Root
 	tr.realRoot = sync.OnceValues(tr.resolveRoot)
-	tr.hashAlgo = cmp.Or(dest.HashAlgo, store.ChecksumAlgoSHA256)
 	return tr, nil
 }
 

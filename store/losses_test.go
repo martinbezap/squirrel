@@ -8,7 +8,7 @@ import (
 
 // TestAStampLeavesALossRecordedSinceItsRecordWasListed: a verify pass reads a
 // copy, a push finds it gone, and only then does the pass stamp what it read.
-// The loss stays, also for a record that held no proof, as after a recovery.
+// The loss stays, also for a record that held no proof, as after an index restore.
 func TestAStampLeavesALossRecordedSinceItsRecordWasListed(t *testing.T) {
 	s := openTestStore(t)
 	ctx := context.Background()

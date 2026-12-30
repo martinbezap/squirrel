@@ -91,8 +91,7 @@ func printNextCheck(ctx context.Context, out io.Writer, s *store.Store, cfg *con
 	if err != nil {
 		return err
 	}
-	destination := cfg.Destinations[destName]
-	runs := cfg.Nodes[destName] != nil || destination != nil && destination.Verifiable()
+	runs := cfg.Nodes[destName] != nil || cfg.Destinations[destName] != nil
 	if _, failed := history.Standing[destName]; !failed || !runs {
 		return nil
 	}

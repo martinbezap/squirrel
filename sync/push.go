@@ -83,7 +83,7 @@ type pushTarget struct {
 // A dry run checks the records without withdrawing, stops after translate and
 // reports the operations' preview; it writes no runs row.
 func pushThrough[O operations](ctx context.Context, t pushTarget, l layout[O], opts Options) (rep Report, err error) {
-	rep = Report{Volume: t.vol.Name, Destination: t.dest.Name, Layout: t.dest.Layout}
+	rep = Report{Volume: t.vol.Name, Destination: t.dest.Name, Format: t.dest.Format}
 	defer func() {
 		if err != nil && rep.Transfer.Errors == 0 {
 			rep.Transfer.FatalError = true

@@ -2,6 +2,15 @@
 
 *Built.* Where this document and the program differ, the program wins.
 
+**Two formats.** A `local` or `sftp` destination says `format = "mirror"` or
+`format = "encrypted"`, with no default, and an encrypted one is always packed.
+The setting replaces `layout` and `encrypted`, and the packed layout without
+encryption is gone. A choice between two things a person cares about, a tree
+anyone can open or files only squirrel opens, is one setting; the combinations
+the two keys allowed served nobody. A root that holds packed files that aren't
+encrypted is refused and left as it is. Decisions 5 and 6 and section 1 read
+accordingly.
+
 This is step 3 of replacing rclone with squirrel's own code, after #210, #211
 and [native-mirror.md](native-mirror.md) (#217). It deletes rclone and encrypts
 packed destinations on `local` and `sftp` with squirrel's own code.
@@ -18,8 +27,8 @@ packed destinations on `local` and `sftp` with squirrel's own code.
    encrypted straight to that key, and the destination holds no key.
 4. **A key is replaced by adding one,** without a new upload. The old key
    stays in the key file and keeps opening old files.
-5. **Encryption only on the packed layout,** on `local` and `sftp`.
-6. **Every sftp destination says whether it is encrypted.** s3, b2 and gcs
+5. **The encrypted format is packed,** on `local` and `sftp`.
+6. **Every `local` and `sftp` destination says its format.** s3, b2 and gcs
    destinations are refused until squirrel has its own cloud transport.
 7. **rclone is deleted,** first, with the content-addressed layout, the
    `crypt` block and the code that only buckets used.
@@ -33,38 +42,35 @@ packed destinations on `local` and `sftp` with squirrel's own code.
     has no setting, and no peer is told of it. What the last check lists does
     count: `offload` frees a file only when the keys it needs are in the key
     file and in that check (section 3).
-13. **One machine pushes per volume and packed destination.**
+13. **One machine pushes per volume and encrypted destination.**
 
 ## 1. What the operator does and sees
 
 ```toml
 [destinations.cloudbox]
-type      = "sftp"      # host, user and root as today
-layout    = "packed"
-encrypted = true
+type   = "sftp"      # host, user and root as today
+format = "encrypted"
 ```
 
 The key file is always `key.txt` beside the config file. Config load refuses:
 
-- an `sftp` destination without `encrypted`. On `local` the key is optional
-  and defaults to `false`. On `kopia`, which encrypts itself, it is refused;
-- `encrypted = true` on any layout but `packed`, naming that layout;
+- a `local` or `sftp` destination without `format`;
+- `layout` and `encrypted`, saying what to write instead;
 - `type = "s3"`, `"b2"` or `"gcs"`, naming the cloud transport they wait for;
-- `layout = "content-addressed"`, `crypt`, `checkers` and `force_path_style`.
+- `crypt`, `checkers` and `force_path_style`.
 
 **Every push looks for the key file first.** When the `key.txt` beside the
 config holds a key and lies inside the pushed volume, once symlinks are
 resolved, the push is refused and recorded as a refused run: the volume would
-copy the key to the target, a `local`, `sftp` or `kopia` destination or another
+copy the key to the target, a `local` or `sftp` destination or another
 machine. It looks at each push, so the agent's next one is stopped too. A
 volume around an inner one that holds the key file is refused as well, and so
 is one in which the index holds an exact copy of the key file under any name,
 which the refusal names. A copy that differs in any byte, white space
-included, goes unnoticed, and `kopia`, which reads the folder itself, can copy
-a kit that was saved since the last index. `--config` or `SQUIRREL_CONFIG` moves the config, and the
-key file with it. If the volume was synced while the key lay in it, the old key
+included, goes unnoticed. `--config` or `SQUIRREL_CONFIG` moves the config, and
+the key file with it. If the volume was synced while the key lay in it, the old key
 opens what is there: delete those copies, make a new key and start a new root.
-Every other command works in that state, `restore` and `recover` included.
+Every other command works in that state, `restore` included.
 `key new` refuses to write a key into a volume, with or without an encrypted
 destination, since the first setup makes the key first.
 
@@ -104,7 +110,7 @@ No key is ever a command-line argument, and no command repeats one it was
 given. A match, in either command, is recorded as an `audit` run whose
 `kit-check` note lists the *key fingerprint* of every key in order: 16 hex
 digits of the BLAKE3 hash of its public half as age prints it. The newest note
-is what squirrel expects to find. It is part of the index, so a recovered
+is what squirrel expects to find. It is part of the index, so a restored
 machine still has it:
 
 - **The key file lacks a recorded key:** `status`, `key new` and a `key check`
@@ -120,14 +126,14 @@ machine still has it:
 
 | What happened | What to do |
 |---|---|
-| First setup | `squirrel key new`, store the kit, set `encrypted = true`, then `squirrel sync <volume> --to <destination> --init`. |
+| First setup | `squirrel key new`, store the kit, set `format = "encrypted"`, then `squirrel sync <volume> --to <destination> --init`. |
 | Replace a key | `squirrel key new`, and store the new kit as a new entry, keeping the entries you have. The next push encrypts to the new key. Nothing is uploaded again. |
 | `key new` was stopped | Before it wrote the key file, at most a new kit holds a key that is not used. After that, the key is in the key file and `status` asks for a kit check. |
 | The kit is lost, the machine lives | Copy the key file into the password manager again, then `squirrel key check`. |
-| The machine is lost | On a new machine: restore the config, the server login and the host key line, and set every `env` secret. Save the kit as `key.txt` beside the config, readable only by you. Then `squirrel recover --from <destination> --execute`. |
+| The machine is lost | On a new machine: restore the config, the server login and the host key line, and set every `env` secret. Save the kit as `key.txt` beside the config, readable only by you. Then `squirrel restore --whole-computer --from <destination> --execute`. |
 | The key file and the kit are both lost | Nothing written so far opens. There is no back door. `squirrel key check` in a terminal, with no key file and nothing pasted, records an empty key list. Then `squirrel key new` works again, for an empty root. A pipe that gives nothing records nothing, since the tool that feeds it may have failed. |
 | The wrong key file is in place | Every push, restore and verify of that destination is refused before it reads or writes a file (section 2). |
-| A pack or an object on the destination is damaged or gone | `verify` raises the alarm, as does a push that finds one gone or at another size, but no push sends it again. Where no file here needs the lost bytes, `verify clear-alarm` ends the alarm (section 4). Cure on a packed destination: index, restore the offloaded files and index again, so that no later edit is replaced; then `squirrel destination reset <destination> --yes`, which refuses while such files are only there, and a sync, which sends every present file again. On `local` and `sftp`, move a damaged file away first and keep it, since a damaged pack may hold a file that did not restore; a sync fails by name on a damaged file it would write again. |
+| A pack or an object on the destination is damaged or gone | `verify` raises the alarm, as does a push that finds one gone or at another size, but no push sends it again. Where no file here needs the lost bytes, `verify clear-alarm` ends the alarm (section 4). Cure on an encrypted destination: index, restore the offloaded files and index again, so that no later edit is replaced; then `squirrel destination reset <destination> --yes`, which refuses while such files are only there, and a sync, which sends every present file again. On `local` and `sftp`, move a damaged file away first and keep it, since a damaged pack may hold a file that did not restore; a sync fails by name on a damaged file it would write again. |
 
 **Keep beside the kit** what that row needs: the config file, the server login
 (the SSH key or password), the host key line and the value of every `{ env = …
@@ -200,8 +206,8 @@ it every time it opens an encrypted destination:
 - **No key opens it:** a push is refused. The key file belongs to another
   destination or lacks a key, or the marker is damaged, and the message says
   so. A marker that can't be read at all fails a push and counts the same for
-  everything else. Restore,
-  recover and verify go on when a volume's own marker opens, which proves the
+  everything else. Restore
+  and verify go on when a volume's own marker opens, which proves the
   key file. To push again, move the marker away and run `--init`. When no
   volume marker opens either, move the root marker away and restore again.
 - **A volume marker is damaged:** move it away, keeping it, and run `--init`,
@@ -211,28 +217,27 @@ it every time it opens an encrypted destination:
   message names its line and fingerprint and says to move it above the others.
 - **Missing, and the root holds files outside `.squirrel-staging`:** a push is
   refused. `--init` writes it back only if this volume's directory exists and
-  its volume marker opens. Restore, recover and verify go on, since a file
+  its volume marker opens. Restore and verify go on, since a file
   opens or it doesn't.
-- **To encrypt what a clear destination holds,** declare a new destination
+- **To encrypt what a mirror holds,** declare a new destination
   under a new name with a new root, and restore offloaded files before the old
   one goes. The refusals a destination changed in place can end in say so, and
   none of them leads to a reset for it: a reset forgets the offloaded files,
   which only the old root holds.
-- **The config and the root disagree** on whether it is encrypted: refused. A
-  destination without `encrypted = true`, on either layout, refuses a root
-  that holds `.squirrel-naming`.
+- **The config and the root disagree** on the format: refused. A mirror refuses
+  a root that holds `.squirrel-naming`.
 
-**One pusher.** On the packed layout, encrypted or not, a push refuses a
+**One pusher.** On an encrypted destination a push refuses a
 volume marker that names another node. The refusal names both nodes and the
-way out: recover the index, or give this one a root of its own. A marker
+way out: restore the index, or give this one a root of its own. A marker
 without a node name passes. Two machines would mix their run numbers in one
-volume and rotate each other's index snapshots away. A recovered index keeps
+volume and rotate each other's index snapshots away. A restored index keeps
 its node name, so a rebuilt machine pushes on.
 
 Two machines that each push their own volumes may share a root; a root per
 machine is simpler. Both count runs from 1, so a push can meet the other's
 placement map and passes once its number is free. One index knows one machine's
-volumes, so `recover` ends with an error that names each volume the installed
+volumes, so `restore --whole-computer` ends with an error that names each volume the installed
 index got nothing back for, unless it records a successful sync of the volume
 and no file of it. The error offers another of that volume's own index copies.
 
@@ -261,7 +266,7 @@ real size, where a reader stops. Only objects are padded, with no setting.
 The encryption layer is a transport that wraps the local or sftp transport.
 Opening a destination root gives two views of it, both behind the name guard
 and the stall watcher. The *clear view* encrypts on a write and decrypts on a
-read: markers, index snapshots, maps, segments, restore and recover use it. The
+read: markers, index snapshots, maps, segments and restore use it. The
 *stored view* shows the bytes as they lie on the destination: the landing uses
 it for the size, the read-back and the server hash, and `verify` for its
 hashes. The landing sends an artifact through the layer and gets back the size
@@ -279,8 +284,8 @@ object, and the layer encrypts and sends.
 - **Verification decrypts no content.** It compares the stored bytes with
   the recorded fingerprint, so an sftp server with a hash command never sends a
   whole file. It needs the key file for the names and the marker. The check
-  that a stored file's BLAKE3 equals its content hash or pack key applies to
-  plain destinations only.
+  that a stored file's BLAKE3 equals its content hash applies to mirrors
+  only.
 - **A file whose key the key file lacks is a finding.** Each upload record
   names the fingerprints of the root's first key, which names the file, and of
   the key that opens it. The pass compares the records with the key file before
@@ -324,6 +329,10 @@ equal it.
 
 - **The default `pack_size` is 128 MiB.** A restore of one small file reads
   its whole pack: about 11 seconds at 100 Mbit/s, not 43 (calculated).
+- **Files under 4 MiB are packed, and it is not a setting.** Pushes over SFTP of
+  360 MB in 446 files took about 3 seconds from a threshold of 1 MiB up, best at
+  4 MiB, and 20 seconds with every file an object. This was measured on a local
+  connection, where a round trip costs almost nothing.
 - **The pack key stays the BLAKE3 of the compressed bytes before encryption,**
   so a pack has one key on every destination, as #221 needs.
 - **Each pack is recorded as it lands.** Right after its landing is confirmed,
@@ -339,12 +348,12 @@ equal it.
   deleted or changed before the retry, and when the failed push sent it beyond
   the changes: a row committed under a lower run id than a finished push, as a
   peer's push can do, is in no later run's changes. No table changes.
-- **A reset destination starts over,** on both layouts. A volume's last
+- **A reset destination starts over,** in both formats. A volume's last
   success from before the destination's last reset counts as none. Without
   this, every volume but the first is refused over a wiped root, so is the
   retry of a first push that died, and a mirror tree left in place gets only
   the changes (all tested).
-- **A push relies only on what the root holds.** Before a packed push leaves
+- **A push relies only on what the root holds.** Before a push to an encrypted destination leaves
   a content out, it looks for every recorded object and pack, by name and
   size. Each one the root lacks loses its verified mark, so offload stops
   trusting it, and the push is refused when the volume's present files need
@@ -359,7 +368,7 @@ equal it.
   here holds the content. A push counts a recorded object or pack as sent, so
   once that file is deleted a later push succeeds, and only the alarm keeps the
   destination red (tested). The alarm needs no verified mark to take, since a
-  recovery or a restore of the index takes every mark (tested).
+  restore of the index takes every mark (tested).
 - **A loss carries its run and its acknowledgement.** `lost_run_id` on an
   upload record names the run that found the copy gone or changed,
   `loss_acknowledged_at_ns` when an operator acknowledged that. An acknowledged
@@ -375,7 +384,7 @@ equal it.
     (tested). A loss takes the run that finds it. A pass also puts its run on a
     loss no finished pass reported, since it is about to name it; a push leaves
     that loss with the pass that may still be running (tested).
-  - `recover` and `db restore` keep every loss, drop every acknowledgement and
+  - `restore --whole-computer` and `db restore` keep every loss, drop every acknowledgement and
     put their own run on each, so `verify clear-alarm` waits for a `verify` to report it again:
     a copy can have come back and been lost again after the snapshot (tested).
   - A pass looks at the file of a record with a loss once more right before it
@@ -399,12 +408,12 @@ equal it.
   leaves the alarm of before a reset. The statement that clears judges all
   three (tested).
 
-## 5. Restore and recovery
+## 5. Restore
 
 Restore reads through the layer and takes the first `size_bytes` bytes of an
 object. Every restored file must hash to its BLAKE3, as today. A pack that
-breaks off or stops decrypting still yields the members ahead of the damage. `recover
---from` needs what section 1 lists for a lost machine.
+breaks off or stops decrypting still yields the members ahead of the damage. `restore
+--whole-computer` needs what section 1 lists for a lost machine.
 
 **Without squirrel,** with the server login, age v1.3 or newer, sqlite3,
 zstd, tar and Python's `blake3` package. The
@@ -450,7 +459,7 @@ the file is an object.
 - **A kit that is out of date.** The paste in `key new` proves a copy, not a
   save. If the machine dies before a new key reaches the password manager,
   files written to that key are lost, and after `cloud_keep` pushes `squirrel
-  recover` finds no snapshot it can open; the older files come back only by the
+  restore --whole-computer` finds no snapshot it can open; the older files come back only by the
   replay of section 5. Only the kit check guards against it: it reminds, and
   until it lists the new key `offload` frees no file that needs that key.
 - **An older key file still pushes.** A key file that lacks a later key passes
@@ -459,7 +468,7 @@ the file is an object.
 - **An index restored from an old snapshot** numbers its runs below runs
   already on the destination. The replay of section 5 can then show an older
   state, and a push is refused when its number meets an older map (both
-  tested). `squirrel recover` takes the newest snapshot.
+  tested). `squirrel restore --whole-computer` takes the newest snapshot.
 - **No repair of a damaged destination.** A pack or object that `verify`
   reports is not sent again; the cure is the full upload of section 1.
 - **What a stolen destination shows:** how many volumes and files there are,
@@ -468,8 +477,7 @@ the file is an object.
   of one new photo makes a pack that shows the photo's size. An index snapshot
   on an *unencrypted* destination still lists every volume's paths (#219).
 - **Reading one small file without its pack,** encrypted mirrors, the
-  content-addressed layout (`pack_threshold = "1"` stores every non-empty file
-  as an object), and every s3, b2 and gcs destination until squirrel has its
+  content-addressed layout, and every s3, b2 and gcs destination until squirrel has its
   own cloud transport.
 - **Proof of who wrote a file.** age does not sign. A server can swap or
   replay segments, maps and snapshots; content must still hash to its BLAKE3.
@@ -482,9 +490,9 @@ the file is an object.
 
 - **A lost machine.** Push two volumes to an encrypted destination, then
   delete the index database, the sources and the key file. With only the kit
-  saved as `key.txt`, the config and the destination, `recover --execute`
-  brings back every file byte for byte, and the recovered index pushes on.
-  The same test recovers one file by the snapshot way of section 5, with the
+  saved as `key.txt`, the config and the destination, `restore --whole-computer --execute`
+  brings back every file byte for byte, and the restored index pushes on.
+  The same test reads one file by the snapshot way of section 5, with the
   age library and SQLite.
 - **Ciphertext everywhere.** After pushes of objects and packs, an index
   snapshot and a failed push, a walk of the encrypted root, with no list of
@@ -511,7 +519,7 @@ the file is an object.
   the retry, `verify` covers the landed ones, and the retry's map lists them,
   also when their files are gone by then. After a reset with a wiped root,
   every volume syncs again, in any order.
-- **One pusher.** A push from a second node to a packed volume is refused and
+- **One pusher.** A push from a second node to an encrypted volume is refused and
   names both nodes. A marker without a node name passes.
 - **Padding.** An object's stored size is its Padmé size plus age's overhead,
   and an object that isn't cut to its real size fails its BLAKE3.
@@ -522,5 +530,5 @@ the file is an object.
   no key file and empty input from a terminal it records an empty list, and
   `key new` works again; an empty pipe and a terminal that closes record
   nothing. The status lines appear and clear.
-- **No rclone.** The crash and model suites from #217 run over encrypted and
-  plain packed destinations on both transports, with no rclone on `PATH`.
+- **No rclone.** The crash and model suites from #217 run over encrypted
+  destinations on both transports, with no rclone on `PATH`.

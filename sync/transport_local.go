@@ -9,7 +9,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -233,7 +232,7 @@ func (t *localTransport) FindAbove(context.Context, string, string, map[string]b
 // checkName refuses a name that is not a clean path below the root, or
 // whose parent chain crosses a symlink or a non-directory.
 func (t *localTransport) checkName(name string) error {
-	if !validName(name) || (runtime.GOOS == "windows" && strings.ContainsRune(name, '\\')) {
+	if !validName(name) {
 		return fmt.Errorf("%w: %q", errInvalidName, name)
 	}
 	return checkParents(name, t.lstat)

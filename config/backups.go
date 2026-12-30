@@ -2,20 +2,12 @@ package config
 
 import "fmt"
 
-// Backups is the resolved `[backups]` configuration governing the
-// snapshot-on-sync feature (#75): after a successful sync, squirrel takes
-// a VACUUM INTO snapshot of the index to a local tier and — for
-// destination syncs — rides a copy along to the destination so the
-// catalog inherits the same redundancy as the data it describes.
-//
-// Defense-in-depth is the default: an absent `[backups]` table means
-// "enabled with the defaults below", and individual keys override only
-// what they name. Setting Enabled=false disables both halves; Cloud=false
-// keeps the local snapshot but skips the ride-along upload.
+// Backups is the resolved `[backups]` configuration: after a successful sync,
+// squirrel takes a VACUUM INTO snapshot of the index to a local folder and, for
+// destination syncs, rides a copy along to the destination so the catalog has
+// the same redundancy as the data it describes. The keys say where and how many
+// copies are kept.
 type Backups struct {
-	// Enabled gates the whole feature — the local snapshot-on-sync and,
-	// transitively, the cloud ride-along.
-	Enabled bool
 	// Dir is the local snapshot directory. Empty means the consumer
 	// resolves it to "<dirname(db)>/backups" (the same sibling directory
 	// the pre-migration and `db backup` snapshots use); the dependency on
@@ -28,29 +20,22 @@ type Backups struct {
 	// exempt from this sync-time rotation — only an explicit `db backup
 	// --keep` retention removes them.
 	Keep int
-	// Cloud gates the destination ride-along. Ignored when Enabled is
-	// false (no snapshot is taken to upload).
-	Cloud bool
 	// CloudKeep bounds each destination's per-volume .squirrel-index/
 	// directory. Zero means no rotation.
 	CloudKeep int
 }
 
-// DefaultBackups returns the zero-config defaults: both halves on, seven
-// snapshots kept on each tier, local directory resolved by the consumer.
+// DefaultBackups returns the zero-config defaults: seven snapshots kept on each
+// tier, local directory resolved by the consumer.
 func DefaultBackups() Backups {
-	return Backups{Enabled: true, Dir: "", Keep: 7, Cloud: true, CloudKeep: 7}
+	return Backups{Keep: 7, CloudKeep: 7}
 }
 
-// rawBackups is the on-disk shape of the `[backups]` table. Every field is
-// a pointer (or, for Dir, distinguished by emptiness) so resolveBackups
-// can tell "key omitted" from "key set to the zero value" — without that,
-// `enabled = false` would be indistinguishable from a missing key.
+// rawBackups is the on-disk shape of the `[backups]` table. The counts are
+// pointers so resolveBackups can tell "key omitted" from "key set to zero".
 type rawBackups struct {
-	Enabled   *bool  `toml:"enabled"`
 	Dir       string `toml:"dir"`
 	Keep      *int   `toml:"keep"`
-	Cloud     *bool  `toml:"cloud"`
 	CloudKeep *int   `toml:"cloud_keep"`
 }
 
@@ -61,9 +46,6 @@ func resolveBackups(raw *rawBackups) (Backups, error) {
 	b := DefaultBackups()
 	if raw == nil {
 		return b, nil
-	}
-	if raw.Enabled != nil {
-		b.Enabled = *raw.Enabled
 	}
 	if raw.Dir != "" {
 		dir, err := expandPath(raw.Dir)
@@ -77,9 +59,6 @@ func resolveBackups(raw *rawBackups) (Backups, error) {
 			return Backups{}, fmt.Errorf("keep must be non-negative, got %d", *raw.Keep)
 		}
 		b.Keep = *raw.Keep
-	}
-	if raw.Cloud != nil {
-		b.Cloud = *raw.Cloud
 	}
 	if raw.CloudKeep != nil {
 		if *raw.CloudKeep < 0 {

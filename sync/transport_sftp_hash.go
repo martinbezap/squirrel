@@ -3,19 +3,15 @@ package sync
 import (
 	"bytes"
 	"context"
-	"crypto/md5"
-	"crypto/sha1"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"hash"
 	"io"
 	"path"
 	"regexp"
 	"strings"
 
-	"github.com/zeebo/blake3"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -29,30 +25,12 @@ var errNoServerHash = errors.New("the destination offers no hash of its own")
 // may not carry. The server may well hash other files.
 var errNameNotCarried = fmt.Errorf("%w for this name", errNoServerHash)
 
-// serverHashCommands are the commands an sftp server runs for each
-// hash_algo squirrel's own transport supports.
-var serverHashCommands = map[string]string{
-	"md5":    "md5sum",
-	"sha1":   "sha1sum",
-	"sha256": "sha256sum",
-	"blake3": "b3sum",
-}
-
-// newArtifactHash is the hash algo names, computed on this machine: what
-// the server's command must agree with.
-func newArtifactHash(algo string) hash.Hash {
-	switch algo {
-	case "md5":
-		return md5.New()
-	case "sha1":
-		return sha1.New()
-	case "sha256":
-		return sha256.New()
-	case "blake3":
-		return blake3.New()
-	}
-	return nil
-}
+// serverHashAlgo is the checksum an sftp server is asked for, computed there
+// by serverHashCommand.
+const (
+	serverHashAlgo    = "sha256"
+	serverHashCommand = "sha256sum"
+)
 
 // commandSafe matches what a server command line may carry unquoted.
 var commandSafe = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
@@ -63,7 +41,7 @@ const serverHashProbe = "squirrel server hash probe\n"
 // maxHashOutput bounds what squirrel reads from one hash command.
 const maxHashOutput = 4 << 10
 
-// ServerHash runs the destination's hash command on the server over the file
+// ServerHash runs serverHashCommand on the server over the file
 // at name. The command line is built from the destination root and name
 // alone, and only when both hold nothing but letters, digits, '.', '_', '-'
 // and '/' and name ends in a lowercase hex artifact name — never from a
@@ -84,23 +62,20 @@ func (t *sftpTransport) ServerHash(ctx context.Context, name string) (remoteChec
 	if err := t.probeServerHash(ctx); err != nil {
 		return remoteChecksum{}, err
 	}
-	out, err := t.runCommand(ctx, serverHashCommands[t.hashAlgo]+" "+target, nil, maxHashOutput)
+	out, err := t.runCommand(ctx, serverHashCommand+" "+target, nil, maxHashOutput)
 	if err != nil {
 		return remoteChecksum{}, err
 	}
-	sum, err := parseHashOutput(out, newArtifactHash(t.hashAlgo).Size())
+	sum, err := parseHashOutput(out, sha256.Size)
 	if err != nil {
 		return remoteChecksum{}, fmt.Errorf("hash %s on the server: %w", name, err)
 	}
-	return remoteChecksum{Algo: t.hashAlgo, Value: sum}, nil
+	return remoteChecksum{Algo: serverHashAlgo, Value: sum}, nil
 }
 
 // hashTarget is the command-line argument naming name on the server, or
 // errNameNotCarried when the command line may not carry it.
 func (t *sftpTransport) hashTarget(name string) (string, error) {
-	if _, ok := serverHashCommands[t.hashAlgo]; !ok {
-		return "", fmt.Errorf("%w: no hash_algo names a command squirrel runs", errNoServerHash)
-	}
 	full := path.Join(t.root, name)
 	if !commandSafe.MatchString(full) || !isStagingKey(path.Base(name)) {
 		return "", fmt.Errorf("%w: %s holds characters squirrel never puts on a server command line", errNameNotCarried, full)
@@ -122,17 +97,15 @@ func (t *sftpTransport) probeServerHash(ctx context.Context) error {
 }
 
 func (t *sftpTransport) runProbe(ctx context.Context) (bool, error) {
-	h := newArtifactHash(t.hashAlgo)
-	h.Write([]byte(serverHashProbe))
-	command := serverHashCommands[t.hashAlgo]
-	out, err := t.runCommand(ctx, command, strings.NewReader(serverHashProbe), maxHashOutput)
+	want := sha256.Sum256([]byte(serverHashProbe))
+	out, err := t.runCommand(ctx, serverHashCommand, strings.NewReader(serverHashProbe), maxHashOutput)
 	if err != nil {
 		_, answered := errors.AsType[*ssh.ExitError](err)
 		return answered, fmt.Errorf("%w: %w", errNoServerHash, err)
 	}
-	sum, err := parseHashOutput(out, h.Size())
-	if err != nil || sum != hex.EncodeToString(h.Sum(nil)) {
-		return true, fmt.Errorf("%w: %s on the server does not compute %s", errNoServerHash, command, t.hashAlgo)
+	sum, err := parseHashOutput(out, len(want))
+	if err != nil || sum != hex.EncodeToString(want[:]) {
+		return true, fmt.Errorf("%w: %s on the server does not compute %s", errNoServerHash, serverHashCommand, serverHashAlgo)
 	}
 	return true, nil
 }

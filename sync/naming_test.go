@@ -2,23 +2,10 @@ package sync
 
 import (
 	"encoding/hex"
-	"os"
 	"testing"
 
 	"github.com/mbertschler/squirrel/keys"
 )
-
-// TestPlainDestinationKeepsContentHashNames: an unencrypted destination names
-// its artifacts by content hash.
-func TestPlainDestinationKeepsContentHashNames(t *testing.T) {
-	f := setupNativeContentFixture(t, localContent, "1B")
-	f.write(t, "a.txt", "alpha")
-	f.index(t)
-	f.mustPush(t)
-	if _, err := os.Stat(f.objectPath("alpha")); err != nil {
-		t.Fatalf("object not at its content-hash name: %v", err)
-	}
-}
 
 // TestKeyedNamesGolden pins the names of the key file whose naming key and
 // object name the keys package pins, as the blake3 Python package computes

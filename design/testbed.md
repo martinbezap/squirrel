@@ -15,7 +15,6 @@ machines are five processes on loopback ports.
 | cloudbox (an SFTP storage box that also runs `sha256sum`) | OpenSSH `sshd`, run by the current user on `127.0.0.1:2222`, serving a folder ([recipe](#cloudbox-an-sshd-of-your-own)) | A real SFTP server with a real host key, so the `known_hosts_file` UX is exercised too |
 | s3archive | none until squirrel has its own cloud transport | — |
 | the household's password manager | a copy of `nas/key.txt` kept outside `nas/`, deleted with the testbed | The key and its kit are throwaway |
-| kopia-mirror | `kopia` binary + a repo directory | Same as production: squirrel drives the CLI |
 | usb disk | a plain directory; "unplugging" = renaming it. On macOS, an exFAT disk image (`hdiutil create -fs ExFAT -type SPARSE`, attached with `-mountpoint`) is closer: it folds case and gets macOS's `._` companion files; "unplugging" = `hdiutil detach` | `local` destination + marker semantics don't care about hardware |
 
 Deliberately not simulated: Synology/QNAP packaging (below squirrel) and real
@@ -70,7 +69,7 @@ recovery kit and waits for you to paste it back, here from your own screen.
 ```sh
 N=$PWD/.testbed/nas
 mkdir -p $N/volumes/photos/2024
-head -c 3000000 /dev/urandom > $N/volumes/photos/2024/raw.raw
+head -c 5000000 /dev/urandom > $N/volumes/photos/2024/raw.raw
 for i in 1 2 3 4 5; do head -c 20000 /dev/urandom > $N/volumes/photos/2024/img-$i.jpg; done
 
 cat > $N/config.toml <<EOF
@@ -90,9 +89,7 @@ user             = "$(id -un)"
 key_file         = "$C/client_key"
 known_hosts_file = "$C/known_hosts"
 root             = "$C/data"
-encrypted        = true
-layout           = "packed"
-pack_threshold   = "1MiB"
+format           = "encrypted"
 
 [destinations.cloudbox-nohash]
 type             = "sftp"
@@ -102,9 +99,7 @@ user             = "$(id -un)"
 key_file         = "$C/client_key"
 known_hosts_file = "$C/known_hosts"
 root             = "$C/nohash"
-encrypted        = true
-layout           = "packed"
-pack_threshold   = "1MiB"
+format           = "encrypted"
 EOF
 
 sq() { go run ./cmd/squirrel --config $N/config.toml "$@"; }
@@ -135,7 +130,7 @@ what is left.
 ```sh
 mv $N/volumes $N/lost && rm $N/index.db* $N/key.txt
 cp $PWD/.testbed/recovery-kit.txt $N/key.txt && chmod 600 $N/key.txt
-sq recover --from cloudbox --execute --yes
+sq restore --whole-computer --from cloudbox --execute --yes
 diff -r -x .squirrel-volume $N/lost/photos $N/volumes/photos
 ```
 
@@ -143,15 +138,6 @@ Stop the servers when done:
 
 ```sh
 kill $(cat $C/sshd.pid) $(cat $C/sshd-nohash.pid)
-```
-
-## Binaries via mise
-
-kopia installs like the repo's own tools in `mise.toml`, from the mise registry:
-
-```toml
-[tools]
-kopia = "latest"
 ```
 
 ## Layout on disk
@@ -165,20 +151,19 @@ Everything under a git-ignored `.testbed/` at the repo root:
   homepc/   config.toml  index.db  volumes/{photos,docs}/  usb/
   htpc/     config.toml  index.db  volumes/{media,photos}/
   cloudbox/ data/  nohash/         # sftp roots, beside the servers' keys and configs
-  kopia/    repo/
   certs/    …                      # self-signed per agent + pinned fingerprints
 ```
 
 Plus a small, seeded data generator: photo trees by year (a few large
-"RAW" files above `pack_threshold`, many small JPEGs below it — so the
-packed layout exercises both streams), docs, and a couple of
+"RAW" files above 4 MiB, many small JPEGs below it — so the
+encrypted format exercises both streams), docs, and a couple of
 multi-GiB-shaped media files (sparse or truncated sizes where the test
 only needs metadata realism).
 
 ## Time compression
 
 Reference cadences are hours; the testbed cannot wait. Same config
-keys, smaller values: `sync_every = "30s"`, `scan_interval = "2m"`,
+keys, smaller values: `sync_every = "30s"`, `full_index_every = "2m"`,
 `offload_max_evidence_age = "5m"`. Everything accepts a
 `time.Duration`, so nothing needs code changes — and if a cadence
 turns out to have an undocumented floor, that's a finding.
@@ -193,7 +178,7 @@ purpose — the friction there is data), then let the agents run,
 watching through `squirrel tui` on each node. Every rough edge goes
 into a friction log with severity; failure injection (kill cloudbox's
 `sshd` for a "month", corrupt an object in `cloudbox/data`, rename the usb
-dir, delete `nas/` but for its config and secrets and recover it from cloudbox
+dir, delete `nas/` but for its config and secrets and restore it from cloudbox
 with the kit, edit the same doc on two nodes between cadences) covers
 checkpoints 6–8.
 

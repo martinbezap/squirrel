@@ -48,6 +48,7 @@ offload_requires = ["disk"]
 
 [destinations.disk]
 type = "local"
+format = "mirror"
 root = %q
 
 [nodes.peer]
@@ -56,7 +57,7 @@ endpoint = "http://127.0.0.1:1"
 bearer = "x"
 
 [agent]
-scan_interval = "24h"
+full_index_every = "24h"
 `, t.TempDir(), t.TempDir())
 	path := filepath.Join(dir, "config.toml")
 	writeTestFile(t, path, body)
@@ -79,24 +80,20 @@ func TestNamedConfigWithoutDBIsRefused(t *testing.T) {
 		{"verify", "clear-alarm", "disk"},
 		{"offload", "docs", "."},
 		{"restore", "docs", "--from", "disk"},
-		{"audit"},
 		{"query", "abc"},
 		{"runs"},
 		{"runs", "fail", "1"},
 		{"volumes"},
-		{"hooks"},
 		{"conflicts"},
 		{"conflicts", "resolve", "docs", "a.txt"},
 		{"destination", "reset", "disk"},
 		{"key", "check"},
-		{"peer-sync", "history", "docs", "peer"},
-		{"peer-sync", "pull-durability", "docs", "peer"},
 		{"agent"},
 		{"db", "backup"},
 		{"db", "check"},
 		{"db", "restore", "snapshot.db"},
 		{"db", "schema"},
-		{"recover", "--from", "disk"},
+		{"restore", "--whole-computer", "--from", "disk"},
 		{"config", "check"},
 	}
 	for _, command := range commands {
@@ -193,7 +190,7 @@ func TestConfigFromTheEnvironmentIsNamed(t *testing.T) {
 	}
 }
 
-func TestRecoverRefusesAConfigWithoutDBBeforeItAsks(t *testing.T) {
+func TestWholeRestoreRefusesAConfigWithoutDBBeforeItAsks(t *testing.T) {
 	f := writeSyncFixture(t)
 	writeTestFile(t, filepath.Join(f.volumeDir, "a.txt"), "alpha")
 	runCLI(t, "--config", f.configPath, "index", f.volumeName)
@@ -206,14 +203,14 @@ func TestRecoverRefusesAConfigWithoutDBBeforeItAsks(t *testing.T) {
 	writeTestFile(t, f.configPath, string(bytes.Replace(body, []byte(withDB), nil, 1)))
 	home := isolateHome(t)
 
-	out, err := runFor(time.Minute, "y\ny\n", "--config", f.configPath, "recover", "--from", "scratch", "--execute")
+	out, err := runFor(time.Minute, "y\ny\n", "--config", f.configPath, "restore", "--whole-computer", "--from", "scratch", "--execute")
 
 	if err == nil || !strings.Contains(err.Error(), "sets no `db`") {
 		t.Fatalf("err = %v\n%s", err, out)
 	}
 	for _, early := range []string{"index snapshots found", "[y/N]", "fetching"} {
 		if strings.Contains(out, early) {
-			t.Errorf("recover went as far as %q:\n%s", early, out)
+			t.Errorf("the restore went as far as %q:\n%s", early, out)
 		}
 	}
 	wantNoDefaultIndex(t, home)

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"sync"
@@ -35,17 +34,6 @@ const (
 	idleTimeout       = 60 * time.Second
 )
 
-// ListenAndServe opens a TCP listener on Config.Listen and serves it.
-// Returns when ctx is cancelled (after a graceful shutdown) or when the
-// underlying http.Server fails to start.
-func (s *Server) ListenAndServe(ctx context.Context) error {
-	ln, err := net.Listen("tcp", s.cfg.Listen)
-	if err != nil {
-		return fmt.Errorf("listen %s: %w", s.cfg.Listen, err)
-	}
-	return s.Serve(ctx, ln)
-}
-
 // Serve runs the HTTP server on the supplied listener. The caller owns ln
 // only up to this call; Serve closes it on shutdown (via http.Server.Shutdown).
 //
@@ -54,12 +42,9 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 // :0, observe the resolved port via ln.Addr(), and drive the agent
 // end-to-end without binding a fixed port.
 //
-// When Config.ScanInterval is non-zero the drift-detection scheduler
-// (#17) runs in a sibling goroutine off the same context; when any
-// volume declares a sync_every / index_every cadence the cadence
-// scheduler (#39) runs in another sibling; and when the agent knows its
-// config file the config-drift monitor (#191) runs in a third. Cancelling
-// ctx stops all of them.
+// When the config gives the scheduler work it runs in a sibling goroutine off
+// the same context, and when the agent knows its config file the config-drift
+// monitor (#191) runs in another. Cancelling ctx stops all of them.
 func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	s.removeLeftoverIncoming(ctx)
 	httpSrv := &http.Server{
@@ -75,7 +60,6 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	loopCtx, cancelLoops := context.WithCancel(ctx)
 	defer cancelLoops()
 	var loopWG sync.WaitGroup
-	s.startScanLoop(loopCtx, &loopWG, s.scanLogger())
 	s.startSchedulerLoop(loopCtx, &loopWG)
 	s.startConfigDriftLoop(loopCtx, &loopWG)
 	s.startSessionSweepLoop(loopCtx, &loopWG)
@@ -96,13 +80,13 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	}
 }
 
-// RunSchedulers runs the background scan + cadence loops without binding
+// RunSchedulers runs the cadence scheduler without binding
 // an HTTP listener — the listener-less agent mode (F35) for cadence-only
 // machines that never receive peer syncs. It blocks until ctx is
 // cancelled, then waits for an in-flight loop tick to finish its volume,
 // mirroring Serve's shutdown discipline minus the HTTP server. The loops
-// are gated exactly as under Serve (scan only when ScanInterval is set;
-// scheduler only when a volume declares a cadence; config-drift monitor
+// are gated exactly as under Serve (scheduler only when there is scheduled
+// work; config-drift monitor
 // only when the agent knows its config file), so an agent with nothing
 // scheduled and no config path runs no goroutines and simply waits for
 // cancellation.
@@ -110,7 +94,6 @@ func (s *Server) RunSchedulers(ctx context.Context) error {
 	loopCtx, cancelLoops := context.WithCancel(ctx)
 	defer cancelLoops()
 	var loopWG sync.WaitGroup
-	s.startScanLoop(loopCtx, &loopWG, s.scanLogger())
 	s.startSchedulerLoop(loopCtx, &loopWG)
 	s.startConfigDriftLoop(loopCtx, &loopWG)
 	<-ctx.Done()
@@ -119,26 +102,11 @@ func (s *Server) RunSchedulers(ctx context.Context) error {
 	return nil
 }
 
-// startScanLoop spins up the drift-detection scheduler in a sibling
-// goroutine, but only when ScanInterval is set. The WaitGroup lets
-// Serve block on the loop's clean exit during shutdown so a tick
-// already-in-flight finishes its volume before the function returns.
-func (s *Server) startScanLoop(ctx context.Context, wg *sync.WaitGroup, logger io.Writer) {
-	if s.cfg.ScanInterval <= 0 {
-		return
-	}
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		s.runScanLoop(ctx, logger)
-	}()
-}
-
 // startSchedulerLoop spins up the cadence scheduler (#39) in a sibling
 // goroutine, but only when there is scheduled work: a volume sync_every /
 // index_every cadence, a destination verify cadence (F32), or a peer
-// durability-pull cadence (F33). The WaitGroup parallel to startScanLoop's
-// usage lets Serve block on a clean exit during shutdown.
+// durability-pull cadence (F33). The WaitGroup lets Serve block on a clean
+// exit during shutdown.
 //
 // An agent that can reload its config (#204) starts the loop regardless:
 // the cadence an operator adds an hour from now needs a scheduler already
@@ -173,16 +141,6 @@ func (s *Server) startConfigDriftLoop(ctx context.Context, wg *sync.WaitGroup) {
 		defer wg.Done()
 		monitor.run(ctx)
 	}()
-}
-
-// scanLogger picks the destination for the scan loop's one-line
-// updates. The Config field wins; nil falls back to io.Discard so
-// the loop never panics for callers that left it unset.
-func (s *Server) scanLogger() io.Writer {
-	if s.cfg.ScanLogger != nil {
-		return s.cfg.ScanLogger
-	}
-	return io.Discard
 }
 
 // runServer dispatches to ServeTLS when a cert/key pair is set, plain

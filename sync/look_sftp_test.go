@@ -199,6 +199,7 @@ func TestSFTPOffloadKeepsObjectsBehindASymlinkIntoTheFolder(t *testing.T) {
 
 	rep, err := offload.Offload(context.Background(), f.store, f.src, offload.Options{
 		Name: "pics", Paths: []string{"."}, Require: []string{"vault"}, RequireDests: dests, Looks: looking(dests, f.src),
+		KeyRefusal: everyKeyChecked,
 	})
 
 	if err != nil || rep.Offloaded != 0 || rep.NotDurable != 1 {
@@ -249,10 +250,10 @@ func TestSFTPLookFailsWhereItCannotSearch(t *testing.T) {
 	}
 }
 
-// TestOffloadOfAPackedDestinationInsideTheFolder: a packed root inside the
-// folder is refused, and one above it frees, since objects and packs are files
-// of their own outside the folder, as on a local disk.
-func TestOffloadOfAPackedDestinationInsideTheFolder(t *testing.T) {
+// TestOffloadOfAnEncryptedDestinationInsideTheFolder: an encrypted root inside
+// the folder is refused, and one above it frees, since objects and packs are
+// files of their own outside the folder, as on a local disk.
+func TestOffloadOfAnEncryptedDestinationInsideTheFolder(t *testing.T) {
 	cases := map[string]struct {
 		root  func(src string) string
 		freed int
@@ -289,6 +290,7 @@ func TestOffloadOfAPackedDestinationInsideTheFolder(t *testing.T) {
 
 				rep, err := offload.Offload(context.Background(), f.store, f.src, offload.Options{
 					Name: "pics", Paths: []string{"."}, Require: []string{"vault"}, RequireDests: dests, Looks: looking(dests, f.src),
+					KeyRefusal: everyKeyChecked,
 				})
 
 				if err != nil || rep.Offloaded != c.freed {

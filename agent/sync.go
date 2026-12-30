@@ -107,11 +107,6 @@ type peerSession struct {
 	// comparison is skipped.
 	initiatorNodeName string
 	correlatedRunID   int64
-	// dedupStrategy is the initiator-supplied preference applied by
-	// classify: "copy" enables the CopyFromExisting branch, "off"
-	// disables it (every missing path stays a Transfer). Validated at
-	// /begin so an unknown value never reaches the classifier.
-	dedupStrategy string
 	// protocolVersion is the negotiated plan-exchange version for this
 	// session, set once during /begin and consulted by /plan-folders to
 	// refuse calls from sessions still on ProtocolVersionFlat. The flat
@@ -388,10 +383,6 @@ func (r *peerSyncRouter) beginSession(ctx context.Context, body syncproto.BeginR
 	if callerNode != "" && callerNode != body.InitiatorNodeName {
 		return syncproto.BeginResponse{}, http.StatusForbidden, fmt.Errorf("authenticated node %q may not open a session as %q", callerNode, body.InitiatorNodeName)
 	}
-	strategy, err := normalizeDedupStrategy(body.DedupStrategy)
-	if err != nil {
-		return syncproto.BeginResponse{}, http.StatusBadRequest, err
-	}
 	vol, ok := r.srv.live.Get().Volumes[body.Volume]
 	if !ok {
 		return syncproto.BeginResponse{}, http.StatusNotFound, fmt.Errorf("volume %q is not declared on this node", body.Volume)
@@ -410,7 +401,7 @@ func (r *peerSyncRouter) beginSession(ctx context.Context, body syncproto.BeginR
 	if stale != nil {
 		r.endSession(context.WithoutCancel(ctx), stale, body.InitiatorNodeName+" started a new sync")
 	}
-	resp, status, err := r.finishBegin(ctx, body, vol, v, strategy)
+	resp, status, err := r.finishBegin(ctx, body, vol, v)
 	if err != nil {
 		r.releaseVolumeLock(v.ID)
 	}
@@ -432,22 +423,6 @@ func (r *peerSyncRouter) refuseUsedRunNumber(ctx context.Context, volumeID int64
 		"on the sender was replaced by an older one: run `squirrel db backup --to <file>` and `squirrel db restore <file>` "+
 		"there (on a rebuilt machine, `squirrel restore` every folder first). Or two machines use this node name",
 		runID, state.LastSharedRunID.Int64, node))
-}
-
-// normalizeDedupStrategy resolves the wire field to a canonical value
-// or returns an error for an unknown literal. The empty string maps to
-// "copy" so older initiators (and tests that don't set the field) keep
-// the default-on behaviour without dragging back-compat plumbing
-// elsewhere.
-func normalizeDedupStrategy(raw string) (string, error) {
-	switch raw {
-	case "", syncproto.DedupStrategyCopy:
-		return syncproto.DedupStrategyCopy, nil
-	case syncproto.DedupStrategyOff:
-		return syncproto.DedupStrategyOff, nil
-	}
-	return "", fmt.Errorf("dedup_strategy %q is invalid (allowed: %q, %q)",
-		raw, syncproto.DedupStrategyCopy, syncproto.DedupStrategyOff)
 }
 
 // ensureVolumeRow looks up the volume by name on the receiver side
@@ -472,7 +447,7 @@ func (r *peerSyncRouter) ensureVolumeRow(ctx context.Context, name, absPath stri
 // finishBegin runs the post-lock steps: peer/self lookup, runs-row
 // insertion, in-memory session registration. The caller releases the
 // volume lock on any non-nil error.
-func (r *peerSyncRouter) finishBegin(ctx context.Context, body syncproto.BeginRequest, vol *config.Volume, v store.Volume, dedupStrategy string) (syncproto.BeginResponse, int, error) {
+func (r *peerSyncRouter) finishBegin(ctx context.Context, body syncproto.BeginRequest, vol *config.Volume, v store.Volume) (syncproto.BeginResponse, int, error) {
 	peer, err := r.srv.store.GetOrCreatePeerNode(ctx, body.InitiatorNodeName, peerEndpoint(body), false)
 	if err != nil {
 		return syncproto.BeginResponse{}, http.StatusConflict, err
@@ -497,7 +472,6 @@ func (r *peerSyncRouter) finishBegin(ctx context.Context, body syncproto.BeginRe
 		peerNodeID:        peer.ID,
 		initiatorNodeName: body.InitiatorNodeName,
 		correlatedRunID:   body.InitiatorRunID,
-		dedupStrategy:     dedupStrategy,
 		protocolVersion:   protocol,
 		dispositions:      make(map[string]*sessionEntry),
 	})
@@ -526,18 +500,16 @@ func negotiateProtocol(requested int) int {
 	return requested
 }
 
-// collectDriftWarnings produces one PendingWarnings line per audit run
-// against (volumeID) since the last successful sync with peerNodeID
-// that detected non-zero drift. Drift is the sum of `modified`
-// (content changed in place — supersede chain) and `missing` (file
-// vanished from disk — MarkMissing flip). The watermark is read from
-// peer_sync_state.last_synced_at; no row yet means "first contact"
-// and surfaces every audit run on the volume.
+// collectDriftWarnings produces one PendingWarnings line per full index of the
+// volume since the last successful sync with peerNodeID that detected non-zero
+// drift. Drift is the sum of `modified` (content changed in place — supersede
+// chain) and `missing` (file vanished from disk — MarkMissing flip). The
+// watermark is read from peer_sync_state.last_synced_at; no row yet means
+// "first contact" and surfaces every such run on the volume.
 //
-// Both counts are derived from the existing files table; no
-// audit-specific schema column carries them. Clean audits (zero
-// modified + zero missing) are omitted so the initiator's CLI doesn't
-// spam empty lines on every sync.
+// Both counts are derived from the existing files table. Clean runs (zero
+// modified + zero missing) are omitted so the initiator's CLI doesn't spam
+// empty lines on every sync.
 func (r *peerSyncRouter) collectDriftWarnings(ctx context.Context, volumeName string, volumeID, peerNodeID int64) ([]string, error) {
 	state, err := r.srv.store.GetPeerSyncState(ctx, volumeID, peerNodeID)
 	var sinceNs int64
@@ -546,12 +518,12 @@ func (r *peerSyncRouter) collectDriftWarnings(ctx context.Context, volumeName st
 	} else if !store.IsNotFound(err) {
 		return nil, fmt.Errorf("peer_sync_state: %w", err)
 	}
-	audits, err := r.srv.store.ListAuditRunsSince(ctx, volumeID, sinceNs)
+	runs, err := r.srv.store.ListDriftRunsSince(ctx, volumeID, sinceNs)
 	if err != nil {
 		return nil, err
 	}
 	var out []string
-	for _, run := range audits {
+	for _, run := range runs {
 		modified, err := r.srv.store.CountModifiedFilesByRun(ctx, run.ID)
 		if err != nil {
 			return nil, err
@@ -563,8 +535,8 @@ func (r *peerSyncRouter) collectDriftWarnings(ctx context.Context, volumeName st
 		if modified == 0 && missing == 0 {
 			continue
 		}
-		out = append(out, fmt.Sprintf("audit run %d on volume %s: %d modified, %d missing",
-			run.ID, volumeName, modified, missing))
+		out = append(out, fmt.Sprintf("%s run %d on volume %s: %d modified, %d missing",
+			run.Kind, run.ID, volumeName, modified, missing))
 	}
 	return out, nil
 }
@@ -1061,12 +1033,8 @@ func (r *peerSyncRouter) contestedRefusal(ctx context.Context, sess *peerSession
 
 // classifyMissingPath is the no-live-row branch of classify: try to
 // satisfy the path from existing content elsewhere in the volume
-// (CopyFromExisting), or fall back to Transfer. Strategy "off" skips
-// the lookup entirely.
+// (CopyFromExisting), or fall back to Transfer.
 func (r *peerSyncRouter) classifyMissingPath(ctx context.Context, sess *peerSession, entry *sessionEntry) (string, error) {
-	if sess.dedupStrategy != syncproto.DedupStrategyCopy {
-		return syncproto.DispositionTransfer, nil
-	}
 	source, err := r.srv.store.GetPresentByBlake3InVolume(ctx, sess.volumeID, entry.blake3)
 	if err != nil {
 		if store.IsNotFound(err) {
@@ -1761,7 +1729,7 @@ func (r *peerSyncRouter) closeSession(ctx context.Context, sess *peerSession, st
 		return committed, fmt.Errorf("finish run: %w", err)
 	}
 	if status == store.RunStatusSuccess {
-		if err := r.srv.store.UpsertPeerSyncState(ctx, sess.volumeID, sess.peerNodeID, sess.correlatedRunID, false); err != nil {
+		if err := r.srv.store.UpsertPeerSyncState(ctx, sess.volumeID, sess.peerNodeID, sess.correlatedRunID); err != nil {
 			return committed, fmt.Errorf("advance peer_sync_state: %w", err)
 		}
 	}

@@ -26,6 +26,9 @@ func writeCheckConfig(t *testing.T, body string) string {
 	if err := os.WriteFile(configPath, []byte(body), 0o600); err != nil {
 		t.Fatalf("write config: %v", err)
 	}
+	if declaresEncrypted(body) {
+		writeTestKey(t, configPath)
+	}
 	return configPath
 }
 
@@ -44,7 +47,7 @@ func TestCLIConfigCheckAffirmative(t *testing.T) {
 	body := "" +
 		"node_name = \"thisnode\"\n\n" +
 		"[volumes.photos]\npath = \"" + photos + "\"\nsync_to = [\"scratch\"]\n\n" +
-		"[destinations.scratch]\ntype = \"local\"\nroot = \"" + dest + "\"\n\n" +
+		"[destinations.scratch]\ntype = \"local\"\nformat = \"mirror\"\nroot = \"" + dest + "\"\n\n" +
 		"[nodes.peer]\nendpoint = \"https://peer.home:8443\"\n" +
 		"[nodes.peer.auth]\nbearer = \"tok\"\n"
 	cfgPath := writeCheckConfig(t, dbLine(t)+body)
@@ -99,7 +102,7 @@ func TestCLIConfigCheckOffloadSFTPMirror(t *testing.T) {
 	writeTestFile(t, filepath.Join(docs, "d.txt"), "x")
 	body := dbLine(t) +
 		"[volumes.docs]\npath = \"" + docs + "\"\nsync_to = [\"cloudbox\"]\noffload_requires = [\"cloudbox\"]\n\n" +
-		"[destinations.cloudbox]\ntype = \"sftp\"\nhost = \"h\"\nuser = \"u\"\npassword = \"p\"\nroot = \"/data\"\nencrypted = false\n"
+		"[destinations.cloudbox]\ntype = \"sftp\"\nhost = \"h\"\nuser = \"u\"\npassword = \"p\"\nroot = \"/data\"\nformat = \"mirror\"\n"
 
 	out := runCLI(t, "--config", writeCheckConfig(t, body), "config", "check")
 	if strings.Contains(out, "offload evidence") || !strings.Contains(out, "docs → cloudbox") {
@@ -117,7 +120,7 @@ func TestCLIConfigCheckOffloadTargetOutsideSyncToWarns(t *testing.T) {
 	)
 	for name, declared := range map[string]string{
 		"undeclared":  "",
-		"destination": "[destinations.elsewhere]\ntype = \"local\"\nroot = \"/tmp\"\n",
+		"destination": "[destinations.elsewhere]\ntype = \"local\"\nformat = \"mirror\"\nroot = \"/tmp\"\n",
 		"node":        "node_name = \"here\"\n[nodes.elsewhere]\nendpoint = \"https://elsewhere:8443\"\n[nodes.elsewhere.auth]\nbearer = \"tok\"\n",
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -146,7 +149,7 @@ func TestCLIConfigCheckOffloadTargetInSyncToIsOK(t *testing.T) {
 	docs := t.TempDir()
 	writeTestFile(t, filepath.Join(docs, "d.txt"), "x")
 	body := "[volumes.docs]\npath = \"" + docs + "\"\nsync_to = [\"usb\"]\noffload_requires = [\"usb\"]\n" +
-		"[destinations.usb]\ntype = \"local\"\nroot = \"" + t.TempDir() + "\"\n"
+		"[destinations.usb]\ntype = \"local\"\nformat = \"mirror\"\nroot = \"" + t.TempDir() + "\"\n"
 	out := runCLI(t, "--config", writeCheckConfig(t, dbLine(t)+body), "config", "check")
 	if !strings.Contains(out, "ok    docs → usb") || !strings.Contains(out, "all resolvable") {
 		t.Fatalf("expected usb ok:\n%s", out)
@@ -214,7 +217,7 @@ func TestCLIConfigCheckWarnAfterShorterThanTheCadence(t *testing.T) {
 	config := func(requires, keys, agent string) string {
 		return "db = \"" + filepath.Join(dir, "index.db") + "\"\n\n" +
 			"[volumes.docs]\npath = \"" + docs + "\"\nsync_to = [\"usb\"]\n" + requires + "\n" +
-			"[destinations.usb]\ntype = \"local\"\nroot = \"" + filepath.Join(dir, "usb") + "\"\n" + keys + agent
+			"[destinations.usb]\ntype = \"local\"\nformat = \"mirror\"\nroot = \"" + filepath.Join(dir, "usb") + "\"\n" + keys + agent
 	}
 	const offloads = "offload_requires = [\"usb\"]\n"
 	const warning = "warn  usb  local mirror  verify_warn_after (48h0m0s) is shorter than the 168h0m0s between two checks, " +

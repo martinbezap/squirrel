@@ -147,7 +147,7 @@ func VerifyFailureLabel(f VerifyFailure) string {
 	if f.Overdue {
 		return overdueLabel(f)
 	}
-	if f.Recovered {
+	if f.IndexRestored {
 		return fmt.Sprintf("%s: not checked since the index was restored from a snapshot %s ago: run `squirrel verify %s`",
 			f.Destination, HumanAge(f.Ago), f.Destination)
 	}

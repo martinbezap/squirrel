@@ -16,10 +16,9 @@ import (
 // cadence — those are policy the agent consults on its next tick, and it can
 // start consulting different policy between two ticks without disturbing
 // anything in flight. Its listen address, its bearer tokens, its TLS pair,
-// its database handle, its node identity, and the scan loop's period are the
-// shape of the process itself: rebinding a listener under live peer syncs,
-// or re-arming the audit loop's ticker mid-pass, is a different and far more
-// delicate problem than swapping a map. Those wait for a restart, and the
+// its database handle, and its node identity are the shape of the process
+// itself: rebinding a listener under live peer syncs, say, is a different and
+// far more delicate problem than swapping a map. Those wait for a restart, and the
 // latch says so by name.
 const (
 	keyVolumes         = "volumes"
@@ -35,8 +34,7 @@ const (
 	keyAgentTLS        = "agent.tls"
 	keyAgentToken      = "agent.auth.token"
 	keyAgentPeers      = "agent.auth.peers"
-	keyAgentScanEvery  = "agent.scan_interval"
-	keyAgentScanPolicy = "agent.scan_strategy"
+	keyAgentFullIndex  = "agent.full_index_every"
 )
 
 // configChanges classifies every difference the file on disk introduces:
@@ -68,6 +66,9 @@ func configChanges(running, booted, next *config.Config) (applied, pending []str
 	}
 	if running.Backups != next.Backups {
 		applied = append(applied, keyBackups)
+	}
+	if agentBlock(running).FullIndexEvery != agentBlock(next).FullIndexEvery {
+		applied = append(applied, keyAgentFullIndex)
 	}
 	if agentBlock(running).VerifyEvery != agentBlock(next).VerifyEvery {
 		applied = append(applied, keyAgentVerify)
@@ -103,12 +104,6 @@ func agentProcessChanges(before, after config.Agent) []string {
 	}
 	if !maps.Equal(before.PeerTokens, after.PeerTokens) {
 		pending = append(pending, keyAgentPeers)
-	}
-	if before.ScanInterval != after.ScanInterval {
-		pending = append(pending, keyAgentScanEvery)
-	}
-	if before.ScanStrategy != after.ScanStrategy {
-		pending = append(pending, keyAgentScanPolicy)
 	}
 	return pending
 }

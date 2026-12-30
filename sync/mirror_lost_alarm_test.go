@@ -511,7 +511,7 @@ func TestAFileThatLeftWhileTheAckRanRaisesTheAlarm(t *testing.T) {
 	}
 	f.verifyNames(t, "pics/a.txt")
 	f.remove(t, f.source("a.txt"))
-	run, err := f.store.BeginIndexRun(ctx, store.RunKindIndex, f.volumeID(t), false)
+	run, err := f.store.BeginIndexRun(ctx, f.volumeID(t), false)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -101,7 +101,7 @@ func TestPushAtATakenRunNumberSaysToRunAgain(t *testing.T) {
 func TestADamagedSnapshotIsToldAboutOtherSnapshots(t *testing.T) {
 	encryptedContent(t, func(t *testing.T, _ contentBackend, f *nativeContentFixture) {
 		ctx := context.Background()
-		sn := NewSnapshotter(f.store, SnapshotConfig{Dir: t.TempDir(), Keep: 7, Cloud: true, CloudKeep: 7})
+		sn := NewSnapshotter(f.store, SnapshotConfig{Dir: t.TempDir(), Keep: 7, CloudKeep: 7})
 		if rep, err := f.push(t, Options{Init: true, Snapshot: sn}); err != nil || rep.SnapshotErr != nil {
 			t.Fatalf("push: err=%v snapshot=%v", err, rep.SnapshotErr)
 		}

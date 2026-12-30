@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/store"
 )
 
@@ -68,6 +67,7 @@ func TestVerifyRemoteMismatchLatchesAlarmThenClears(t *testing.T) {
 	f, _ := pushed(t, "1B", map[string]string{"a.txt": "alpha"})
 	ctx := context.Background()
 
+	landed := readArtifact(t, f.objectPath("alpha"))
 	f.overwriteObject(t, "alpha", "BRAVO")
 	dirty := f.verify(t)
 	if !dirty.AlarmRaised {
@@ -84,7 +84,7 @@ func TestVerifyRemoteMismatchLatchesAlarmThenClears(t *testing.T) {
 		t.Fatalf("alarm-raise audit count = %d, want 1", n)
 	}
 
-	f.overwriteObject(t, "alpha", "alpha")
+	f.overwriteObject(t, "alpha", string(landed))
 	clean := f.verify(t)
 	if !clean.Clean() || !clean.AlarmCleared {
 		t.Fatalf("clean pass did not auto-clear the alarm: %+v", clean)
@@ -208,16 +208,5 @@ func TestVerifyRemoteNoRecordedObjects(t *testing.T) {
 	rep := f.verify(t)
 	if rep.Objects != 0 || rep.RunID != 0 {
 		t.Fatalf("rep = %+v, want no objects and no run", rep)
-	}
-}
-
-// TestVerifyRemoteRefusesKopia: squirrel keeps no records of what kopia
-// stored, so a pass has nothing to re-check and records no run.
-func TestVerifyRemoteRefusesKopia(t *testing.T) {
-	f := setupNativeContentFixture(t, localContent, "8B")
-	dest := &config.Destination{Name: "vault", Type: "kopia", Root: t.TempDir()}
-	rep, err := VerifyRemote(context.Background(), f.store, dest)
-	if err == nil || !strings.Contains(err.Error(), "kopia repository") || rep.RunID != 0 {
-		t.Fatalf("VerifyRemote = run %d, %v; want a kopia refusal and no run", rep.RunID, err)
 	}
 }

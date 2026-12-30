@@ -1,6 +1,6 @@
 ---
 title: Index snapshots
-description: After every successful sync, squirrel snapshots the whole index to a local tier and rides a copy along to the destination. On by default, zero-config.
+description: After every successful sync, squirrel snapshots the whole index to a local tier and rides a copy along to the destination.
 ---
 
 The catalog should be as redundant as the data it describes. After every
@@ -11,22 +11,17 @@ under each synced volume's `.squirrel-index/`.
 
 The destination then holds the data *and* the index that explains it.
 
-## On by default
+## Where and how many
 
-This is **on by default, zero-config** — an absent `[backups]` table means it is
-enabled with the defaults below.
+It always happens, with nothing to set up. The `[backups]` table says where and
+how many copies are kept:
 
 ```toml
 [backups]
-enabled    = true   # local snapshot-on-sync (default true)
 dir        = ""     # local snapshot directory (default: <dir of db>/backups)
 keep       = 7      # local snapshots kept (rotation; 0 = keep all)
-cloud      = true   # ride a copy along to the destination (default true)
 cloud_keep = 7      # snapshots kept per <dest>/<volume>/.squirrel-index/ (0 = keep all)
 ```
-
-- `enabled = false` disables **both** halves.
-- `cloud = false` keeps the local snapshot but uploads nothing.
 
 ## Naming and behavior
 
@@ -46,9 +41,8 @@ The ride-along payload is the *full global* `index.db` — paths and BLAKE3 hash
 for **all** volumes (never file contents), so every destination a volume syncs
 to holds the catalog of every other volume too. On an
 [encrypted](/squirrel/layouts/encrypted/) destination it is encrypted like every
-other file. On any other `local` or `sftp` destination it is stored in clear.
-Set `cloud = false` to keep your paths off your destinations, at the price of
-having no index there to [recover](/squirrel/guides/recovery/) from.
+other file. On a mirror it is stored in clear, so
+use encrypted destinations where nobody else may read your paths.
 :::
 
 A snapshot on an encrypted destination is encrypted to your newest key. After

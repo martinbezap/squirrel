@@ -46,7 +46,7 @@ func testContent(size int) []byte {
 
 func sealBytes(t *testing.T, f *keys.File, content []byte) []byte {
 	t.Helper()
-	s, err := seal(bytes.NewReader(content), f.Recipient(), f.Identities(), "")
+	s, err := seal(bytes.NewReader(content), f.Recipient(), f.Identities(), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +73,7 @@ func TestSealRoundTrip(t *testing.T) {
 	f, _ := testKeyFile(t, 1)
 	for _, size := range sealSizes {
 		content := testContent(size)
-		s, err := seal(bytes.NewReader(content), f.Recipient(), f.Identities(), "sha256")
+		s, err := seal(bytes.NewReader(content), f.Recipient(), f.Identities(), true)
 		if err != nil {
 			t.Fatalf("seal %d bytes: %v", size, err)
 		}
@@ -112,7 +112,7 @@ func assertStored(t *testing.T, s *sealer, sealed []byte) {
 func TestSealOneByteAtATime(t *testing.T) {
 	f, _ := testKeyFile(t, 1)
 	content := testContent(sealChunkSize + 3)
-	s, err := seal(iotest.OneByteReader(bytes.NewReader(content)), f.Recipient(), f.Identities(), "")
+	s, err := seal(iotest.OneByteReader(bytes.NewReader(content)), f.Recipient(), f.Identities(), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +132,7 @@ func TestSealOneByteAtATime(t *testing.T) {
 func TestSealHoldsAFewChunks(t *testing.T) {
 	f, _ := testKeyFile(t, 1)
 	const size = 32 << 20
-	s, err := seal(io.LimitReader(rand.NewChaCha8([32]byte{}), size), f.Recipient(), f.Identities(), "")
+	s, err := seal(io.LimitReader(rand.NewChaCha8([32]byte{}), size), f.Recipient(), f.Identities(), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +157,7 @@ func TestSealHoldsAFewChunks(t *testing.T) {
 func TestSealRefusesARecipientOutsideTheKeys(t *testing.T) {
 	f, _ := testKeyFile(t, 2)
 	outside, _ := testKeyFile(t, 1)
-	s, err := seal(bytes.NewReader(testContent(10)), outside.Recipient(), f.Identities(), "")
+	s, err := seal(bytes.NewReader(testContent(10)), outside.Recipient(), f.Identities(), false)
 	var noMatch *age.NoIdentityMatchError
 	if s != nil || !errors.As(err, &noMatch) {
 		t.Fatalf("seal to an outside recipient = %v, %v, want *age.NoIdentityMatchError", s, err)
@@ -170,7 +170,7 @@ func TestSealFailsWhenTheOutputDiffers(t *testing.T) {
 		"a changed byte":    func(s *sealer) { s.unchecked.Bytes()[0] ^= 1 },
 		"content left over": func(s *sealer) { s.unchecked.WriteByte(0) },
 	} {
-		s, err := seal(bytes.NewReader(testContent(3*sealChunkSize)), f.Recipient(), f.Identities(), "")
+		s, err := seal(bytes.NewReader(testContent(3*sealChunkSize)), f.Recipient(), f.Identities(), false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -209,7 +209,7 @@ func TestSealFailsWhenContentIsLeftAtTheEnd(t *testing.T) {
 	f, _ := testKeyFile(t, 1)
 	var s *sealer
 	src := atEndOfSource{r: bytes.NewReader(testContent(3 * sealChunkSize)), do: func() { s.unchecked.WriteByte(0) }}
-	s, err := seal(src, f.Recipient(), f.Identities(), "")
+	s, err := seal(src, f.Recipient(), f.Identities(), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,7 +224,7 @@ func TestSealReportsTheSourceFailure(t *testing.T) {
 	for _, failure := range []error{broken, io.ErrUnexpectedEOF} {
 		for _, after := range []int{0, 1, sealChunkSize, sealChunkSize + 1, 3 * sealChunkSize} {
 			src := io.MultiReader(bytes.NewReader(testContent(after)), iotest.ErrReader(failure))
-			s, err := seal(src, f.Recipient(), f.Identities(), "")
+			s, err := seal(src, f.Recipient(), f.Identities(), false)
 			if err == nil {
 				_, err = io.ReadAll(s)
 				if _, serr := s.stored(); !errors.Is(serr, errSealUnfinished) {
@@ -240,7 +240,7 @@ func TestSealReportsTheSourceFailure(t *testing.T) {
 
 func TestSealedReadAfterClose(t *testing.T) {
 	f, _ := testKeyFile(t, 1)
-	s, err := seal(bytes.NewReader(testContent(1<<20)), f.Recipient(), f.Identities(), "")
+	s, err := seal(bytes.NewReader(testContent(1<<20)), f.Recipient(), f.Identities(), false)
 	if err != nil {
 		t.Fatal(err)
 	}

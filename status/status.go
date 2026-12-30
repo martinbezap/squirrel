@@ -345,7 +345,7 @@ type TargetStatus struct {
 	// separately in Durability.
 	SyncLevel Level
 	// VerifyFailed or Unverified is set when the volume's VerifyFailures name
-	// this target: Unverified for a Recovered or an Overdue one, VerifyFailed
+	// this target: Unverified for an IndexRestored or an Overdue one, VerifyFailed
 	// otherwise.
 	VerifyFailed, Unverified bool
 	// Durability is how safe the volume's files are on this target, or nil
@@ -455,9 +455,7 @@ type FleetPlace struct {
 	// when no exchange has ever landed.
 	LastChangeAgo *time.Duration
 	// LastVerifiedAgo is, on a destination `verify` runs on, the age of the
-	// last successful check. On a kopia repository, which checks
-	// itself on every push, it is the age of the *oldest* verification among
-	// the place's durability components. Nil on a machine and a relayed
+	// last successful check. Nil on a machine and a relayed
 	// destination, and where there is no such check.
 	LastVerifiedAgo *time.Duration
 	// NeverVerified is set on a destination `verify` runs on that has no
@@ -501,9 +499,8 @@ type Durability struct {
 	// target it answers whether the target lacks no present file and the
 	// durability vector covers this node's highest local origin run.
 	Durable Durable
-	// Method is the verify method behind the covering component (blake3,
-	// peer-blake3, kopia-verify, presence+size, size+mtime), or "" when
-	// there is no component.
+	// Method is the verify method behind the covering component, one of the
+	// store.VerifyMethod values, or "" when there is no component.
 	Method string
 	// EvidenceAge is how long ago the covering component was last verified,
 	// or nil when unknown (no component, or a component that never carried

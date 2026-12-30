@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"syscall"
 	"time"
 
@@ -142,11 +141,8 @@ func checkKeeps(next *File, current []byte) error {
 var flushFolder = syncDir
 
 // syncDir flushes a folder, so a name moved into it survives a power cut.
-// Windows has no way to flush one, and some filesystems refuse.
+// Some filesystems refuse, which is no error.
 func syncDir(dir *os.File) error {
-	if runtime.GOOS == "windows" {
-		return nil
-	}
 	if err := dir.Sync(); err != nil && !errors.Is(err, syscall.EINVAL) && !errors.Is(err, syscall.ENOTSUP) {
 		return fmt.Errorf("sync %s: %w", dir.Name(), err)
 	}

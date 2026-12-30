@@ -290,7 +290,7 @@ func TestNodeSyncResolvesConflictOnLocalWriteOnReceiver(t *testing.T) {
 	if err != nil {
 		t.Fatalf("seed receiver volume: %v", err)
 	}
-	runID, err := f.recvStore.BeginIndexRun(ctx, store.RunKindIndex, v.ID, false)
+	runID, err := f.recvStore.BeginIndexRun(ctx, v.ID, false)
 	if err != nil {
 		t.Fatalf("BeginRun on receiver: %v", err)
 	}
@@ -455,7 +455,7 @@ func TestNodeSyncContestedFreezeEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("seed receiver volume: %v", err)
 	}
-	runID, err := f.recvStore.BeginIndexRun(ctx, store.RunKindIndex, v.ID, false)
+	runID, err := f.recvStore.BeginIndexRun(ctx, v.ID, false)
 	if err != nil {
 		t.Fatalf("BeginIndexRun: %v", err)
 	}
@@ -580,7 +580,7 @@ func seedDivergedDoc(t *testing.T) *nodeFixture {
 	if err != nil {
 		t.Fatalf("seed receiver volume: %v", err)
 	}
-	runID, err := f.recvStore.BeginIndexRun(ctx, store.RunKindIndex, v.ID, false)
+	runID, err := f.recvStore.BeginIndexRun(ctx, v.ID, false)
 	if err != nil {
 		t.Fatalf("BeginIndexRun: %v", err)
 	}
@@ -830,7 +830,7 @@ func TestPlanResponseContainsAllDispositions(t *testing.T) {
 	_ = f.recvStore.FinishRun(ctx, priorRun, store.RunStatusSuccess, "", 1)
 	// A receiver-local index run: rows first seen by it have no peer
 	// linkage, which is what makes local.txt a conflict.
-	localRun, err := f.recvStore.BeginIndexRun(ctx, store.RunKindIndex, v.ID, false)
+	localRun, err := f.recvStore.BeginIndexRun(ctx, v.ID, false)
 	if err != nil {
 		t.Fatalf("BeginIndexRun: %v", err)
 	}
@@ -869,7 +869,7 @@ func TestPlanResponseContainsAllDispositions(t *testing.T) {
 
 	// peer_sync_state watermark (in initiator-id space) high enough
 	// to cover the prior row's correlated id.
-	if err := f.recvStore.UpsertPeerSyncState(ctx, v.ID, peer.ID, priorInitiatorRunID+10, false); err != nil {
+	if err := f.recvStore.UpsertPeerSyncState(ctx, v.ID, peer.ID, priorInitiatorRunID+10); err != nil {
 		t.Fatalf("UpsertPeerSyncState: %v", err)
 	}
 
@@ -1143,7 +1143,7 @@ func TestCollectIndexEntriesSkipsReservedDirs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateVolume: %v", err)
 	}
-	runID, err := f.initStore.BeginIndexRun(ctx, store.RunKindIndex, v.ID, false)
+	runID, err := f.initStore.BeginIndexRun(ctx, v.ID, false)
 	if err != nil {
 		t.Fatalf("BeginRun: %v", err)
 	}
@@ -1190,12 +1190,12 @@ func TestCollectIndexEntriesSkipsReservedDirs(t *testing.T) {
 	}
 }
 
-// TestBeginPendingWarningsSurfaceAuditDrift drives the issue #17
-// acceptance path: the receiver runs an audit against an out-of-band
+// TestBeginPendingWarningsSurfaceDrift drives the issue #17
+// acceptance path: the receiver reads every file after an out-of-band
 // file modification, then a subsequent /v1/sync/begin returns a
 // PendingWarnings line. Exercised via the nodeClient directly so the
 // agent→syncproto→client→Report propagation is pinned on its own.
-func TestBeginPendingWarningsSurfaceAuditDrift(t *testing.T) {
+func TestBeginPendingWarningsSurfaceDrift(t *testing.T) {
 	f := setupNodeFixture(t)
 	ctx := context.Background()
 
@@ -1223,27 +1223,26 @@ func TestBeginPendingWarningsSurfaceAuditDrift(t *testing.T) {
 	}
 	// peer_sync_state must exist so the audit-since watermark is set;
 	// it doesn't matter what the last_shared_run_id is here.
-	if err := f.recvStore.UpsertPeerSyncState(ctx, v.ID, peer.ID, 5, false); err != nil {
+	if err := f.recvStore.UpsertPeerSyncState(ctx, v.ID, peer.ID, 5); err != nil {
 		t.Fatalf("UpsertPeerSyncState: %v", err)
 	}
 
-	// Drift: the file is modified out-of-band on disk, then an audit
-	// catches it. The audit's index.Index call supersedes the prior
+	// Drift: the file is modified out-of-band on disk, then a full index
+	// catches it. The index.Index call supersedes the prior
 	// row and inserts a new present row, counted as 1 modified.
 	if err := os.WriteFile(filepath.Join(f.recvVol.Path, "doc.md"), []byte("drifted"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	rep, err := index.Index(ctx, f.recvStore, f.recvVol.Path, index.Options{
 		Name: f.recvVol.Name,
-		Kind: store.RunKindAudit,
 	})
 	if err != nil {
-		t.Fatalf("receiver audit: %v", err)
+		t.Fatalf("receiver index: %v", err)
 	}
 	if rep.Modified != 1 {
-		t.Fatalf("audit modified count = %d, want 1", rep.Modified)
+		t.Fatalf("modified count = %d, want 1", rep.Modified)
 	}
-	auditRunID := rep.RunID
+	indexRunID := rep.RunID
 
 	// New /begin call surfaces the drift via PendingWarnings.
 	client := newNodeClient(f.node)
@@ -1264,7 +1263,7 @@ func TestBeginPendingWarningsSurfaceAuditDrift(t *testing.T) {
 	if len(resp.PendingWarnings) == 0 {
 		t.Fatalf("PendingWarnings empty; want one line for the drifted doc.md")
 	}
-	wantSubstr := fmt.Sprintf("audit run %d on volume %s", auditRunID, f.recvVol.Name)
+	wantSubstr := fmt.Sprintf("index run %d on volume %s", indexRunID, f.recvVol.Name)
 	if !strings.Contains(resp.PendingWarnings[0], wantSubstr) {
 		t.Fatalf("PendingWarnings[0] = %q, want substring %q", resp.PendingWarnings[0], wantSubstr)
 	}
@@ -1277,7 +1276,7 @@ func TestBeginPendingWarningsSurfaceAuditDrift(t *testing.T) {
 }
 
 // TestBeginPendingWarningsSurfaceMissing covers the other half of
-// drift: a file vanishes from disk between syncs, the audit marks it
+// drift: a file vanishes from disk between syncs, a full index marks it
 // missing via the schema's MarkMissing flip, and the next handshake
 // surfaces the missing count in PendingWarnings. Originally the
 // receiver only counted modifications and silently dropped pure
@@ -1302,7 +1301,7 @@ func TestBeginPendingWarningsSurfaceMissing(t *testing.T) {
 	_ = f.recvStore.FinishRun(ctx, priorRun, store.RunStatusSuccess, "", 1)
 
 	// Place the file on disk so the row's last_seen_run_id is the
-	// prior sync run, then "delete" it before the audit.
+	// prior sync run, then "delete" it before the index.
 	doc := filepath.Join(f.recvVol.Path, "gone.md")
 	if err := os.WriteFile(doc, []byte("baseline"), 0o644); err != nil {
 		t.Fatal(err)
@@ -1314,7 +1313,7 @@ func TestBeginPendingWarningsSurfaceMissing(t *testing.T) {
 	}, &store.Provenance{NodeID: peer.ID, RunID: priorRun}); err != nil {
 		t.Fatalf("seed receiver row: %v", err)
 	}
-	if err := f.recvStore.UpsertPeerSyncState(ctx, v.ID, peer.ID, 5, false); err != nil {
+	if err := f.recvStore.UpsertPeerSyncState(ctx, v.ID, peer.ID, 5); err != nil {
 		t.Fatalf("UpsertPeerSyncState: %v", err)
 	}
 	if err := os.Remove(doc); err != nil {
@@ -1323,15 +1322,14 @@ func TestBeginPendingWarningsSurfaceMissing(t *testing.T) {
 
 	rep, err := index.Index(ctx, f.recvStore, f.recvVol.Path, index.Options{
 		Name: f.recvVol.Name,
-		Kind: store.RunKindAudit,
 	})
 	if err != nil {
-		t.Fatalf("receiver audit: %v", err)
+		t.Fatalf("receiver index: %v", err)
 	}
 	if rep.Missing != 1 {
-		t.Fatalf("audit missing count = %d, want 1", rep.Missing)
+		t.Fatalf("missing count = %d, want 1", rep.Missing)
 	}
-	auditRunID := rep.RunID
+	indexRunID := rep.RunID
 
 	client := newNodeClient(f.node)
 	resp, err := client.begin(ctx, syncproto.BeginRequest{
@@ -1348,7 +1346,7 @@ func TestBeginPendingWarningsSurfaceMissing(t *testing.T) {
 			Status:        store.RunStatusFailed,
 		})
 	})
-	wantSubstr := fmt.Sprintf("audit run %d on volume %s", auditRunID, f.recvVol.Name)
+	wantSubstr := fmt.Sprintf("index run %d on volume %s", indexRunID, f.recvVol.Name)
 	if len(resp.PendingWarnings) == 0 || !strings.Contains(resp.PendingWarnings[0], wantSubstr) {
 		t.Fatalf("PendingWarnings = %v, want a line for %q", resp.PendingWarnings, wantSubstr)
 	}
@@ -1357,7 +1355,7 @@ func TestBeginPendingWarningsSurfaceMissing(t *testing.T) {
 	}
 }
 
-// TestBeginPendingWarningsEmptyAfterWatermark checks that audit runs
+// TestBeginPendingWarningsEmptyAfterWatermark checks that runs
 // preceding peer_sync_state.last_synced_at are NOT replayed —
 // drift surfaced on one round shouldn't re-fire on the next. The
 // watermark advances on the receiver via UpsertPeerSyncState, which
@@ -1392,15 +1390,14 @@ func TestBeginPendingWarningsEmptyAfterWatermark(t *testing.T) {
 	}
 	if _, err := index.Index(ctx, f.recvStore, f.recvVol.Path, index.Options{
 		Name: f.recvVol.Name,
-		Kind: store.RunKindAudit,
 	}); err != nil {
-		t.Fatalf("receiver audit: %v", err)
+		t.Fatalf("receiver index: %v", err)
 	}
 
-	// Advance the watermark past the audit timestamp so the
+	// Advance the watermark past the run's timestamp so the
 	// post-watermark /begin sees no drift to surface. The audit row's
 	// started_at_ns is the truth; we use NowNs() which is >= it.
-	if err := f.recvStore.UpsertPeerSyncState(ctx, v.ID, peer.ID, 99, false); err != nil {
+	if err := f.recvStore.UpsertPeerSyncState(ctx, v.ID, peer.ID, 99); err != nil {
 		t.Fatalf("UpsertPeerSyncState: %v", err)
 	}
 
@@ -1420,7 +1417,7 @@ func TestBeginPendingWarningsEmptyAfterWatermark(t *testing.T) {
 		})
 	})
 	if len(resp.PendingWarnings) != 0 {
-		t.Fatalf("PendingWarnings = %v, want empty (audit predates watermark)", resp.PendingWarnings)
+		t.Fatalf("PendingWarnings = %v, want empty (the run predates the watermark)", resp.PendingWarnings)
 	}
 }
 
@@ -1560,7 +1557,7 @@ func TestPlanCopyFromExistingDirectAPI(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetOrCreateVolume: %v", err)
 	}
-	runID, err := f.recvStore.BeginIndexRun(ctx, store.RunKindIndex, v.ID, false)
+	runID, err := f.recvStore.BeginIndexRun(ctx, v.ID, false)
 	if err != nil {
 		t.Fatalf("BeginRun: %v", err)
 	}
@@ -1638,79 +1635,6 @@ func TestPlanCopyFromExistingDirectAPI(t *testing.T) {
 	}
 }
 
-// TestPlanDedupStrategyOff asserts that an initiator opting out of
-// dedup (BeginRequest.DedupStrategy = "off") gets the plain Transfer
-// disposition even when the receiver holds the same blake3 at another
-// path. No pre-stage copy must happen; the initiator's upload is the only
-// path that will deliver the bytes.
-func TestPlanDedupStrategyOff(t *testing.T) {
-	f := setupNodeFixture(t)
-	ctx := context.Background()
-
-	body := []byte("dedup-disabled")
-	existingAbs := filepath.Join(f.recvVol.Path, "existing.jpg")
-	if err := os.WriteFile(existingAbs, body, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	existingDigest := hashFile(t, existingAbs)
-
-	v, err := f.recvStore.GetOrCreateVolume(ctx, f.recvVol.Path)
-	if err != nil {
-		t.Fatalf("GetOrCreateVolume: %v", err)
-	}
-	runID, err := f.recvStore.BeginIndexRun(ctx, store.RunKindIndex, v.ID, false)
-	if err != nil {
-		t.Fatalf("BeginRun: %v", err)
-	}
-	if err := f.recvStore.Upsert(ctx, store.FileRow{
-		VolumeID: v.ID, Path: "existing.jpg", Blake3: existingDigest,
-		SizeBytes: int64(len(body)), MtimeNs: 1, Status: store.StatusPresent,
-		FirstSeenRunID: runID, LastSeenRunID: runID, IndexedAtNs: 1,
-	}, nil); err != nil {
-		t.Fatalf("seed existing row: %v", err)
-	}
-
-	initSelf, _ := f.initStore.GetSelfNode(ctx)
-	client := newNodeClient(f.node)
-	begin, err := client.begin(ctx, syncproto.BeginRequest{
-		Volume:            f.recvVol.Name,
-		InitiatorNodeName: initSelf.Name,
-		InitiatorRunID:    1,
-		DedupStrategy:     syncproto.DedupStrategyOff,
-	})
-	if err != nil {
-		t.Fatalf("/begin: %v", err)
-	}
-	t.Cleanup(func() {
-		_ = client.close(ctx, syncproto.CloseRequest{
-			ReceiverRunID: begin.ReceiverRunID,
-			Status:        store.RunStatusFailed,
-		})
-	})
-
-	plan, err := client.plan(ctx, syncproto.PlanRequest{
-		ReceiverRunID: begin.ReceiverRunID,
-		Entries: []syncproto.IndexEntry{
-			{Path: "pets/new.jpg", Blake3Hex: hex.EncodeToString(existingDigest), SizeBytes: int64(len(body)), MtimeNs: 1},
-		},
-	})
-	if err != nil {
-		t.Fatalf("/plan: %v", err)
-	}
-	if d := plan.Dispositions[0]; d.Disposition != syncproto.DispositionTransfer {
-		t.Fatalf("Disposition = %q, want %q (dedup off)", d.Disposition, syncproto.DispositionTransfer)
-	}
-	if plan.Dispositions[0].CopyFromPath != "" {
-		t.Fatalf("CopyFromPath = %q, want empty (dedup off)", plan.Dispositions[0].CopyFromPath)
-	}
-
-	// Pre-stage did not materialise anything at the new path.
-	newAbs := filepath.Join(f.recvVol.Path, "pets", "new.jpg")
-	if _, err := os.Stat(newAbs); !os.IsNotExist(err) {
-		t.Fatalf("stat %s: err = %v, want IsNotExist (no pre-stage copy under dedup=off)", newAbs, err)
-	}
-}
-
 // TestPlanSupersedeWinsOverDedup proves the classifier consults the
 // by-path lookup before the blake3-wide lookup: an existing live row
 // at the target path takes precedence (Supersede or Conflict) even if
@@ -1769,7 +1693,7 @@ func TestPlanSupersedeWinsOverDedup(t *testing.T) {
 	}, &store.Provenance{NodeID: peer.ID, RunID: priorRunID}); err != nil {
 		t.Fatalf("seed source row: %v", err)
 	}
-	if err := f.recvStore.UpsertPeerSyncState(ctx, v.ID, peer.ID, 1, false); err != nil {
+	if err := f.recvStore.UpsertPeerSyncState(ctx, v.ID, peer.ID, 1); err != nil {
 		t.Fatalf("UpsertPeerSyncState: %v", err)
 	}
 	if err := f.recvStore.FinishRun(ctx, priorRunID, store.RunStatusSuccess, "", 2); err != nil {
@@ -1806,26 +1730,6 @@ func TestPlanSupersedeWinsOverDedup(t *testing.T) {
 	}
 	if plan.Dispositions[0].CopyFromPath != "" {
 		t.Fatalf("CopyFromPath = %q, want empty (no dedup for non-missing path)", plan.Dispositions[0].CopyFromPath)
-	}
-}
-
-// TestBeginRejectsUnknownDedupStrategy guards the wire-level
-// validation: a typo'd strategy must surface at /begin (400), not as
-// silently-applied wrong behaviour during classify.
-func TestBeginRejectsUnknownDedupStrategy(t *testing.T) {
-	f := setupNodeFixture(t)
-	ctx := context.Background()
-
-	initSelf, _ := f.initStore.GetSelfNode(ctx)
-	client := newNodeClient(f.node)
-	_, err := client.begin(ctx, syncproto.BeginRequest{
-		Volume:            f.recvVol.Name,
-		InitiatorNodeName: initSelf.Name,
-		InitiatorRunID:    1,
-		DedupStrategy:     "hardlink", // deliberately rejected
-	})
-	if err == nil || !strings.Contains(err.Error(), "dedup_strategy") {
-		t.Fatalf("err = %v, want substring 'dedup_strategy'", err)
 	}
 }
 

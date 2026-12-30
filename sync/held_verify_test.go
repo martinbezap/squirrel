@@ -162,15 +162,15 @@ func TestVerifyMachineCountsAFileThatOnlyMovedAsHeld(t *testing.T) {
 	}
 }
 
-// TestVerifyMachineSeesDamageAfterADeepAudit: before nas has read the content
+// TestVerifyMachineSeesDamageAfterAFullIndex: before nas has read the content
 // again, its size and time are all the answer rests on.
-func TestVerifyMachineSeesDamageAfterADeepAudit(t *testing.T) {
+func TestVerifyMachineSeesDamageAfterAFullIndex(t *testing.T) {
 	p := freedOnNas(t)
 	nasDamages(t, p)
 
 	p.requireHeld(t)
 
-	if _, err := index.Index(context.Background(), p.nas, p.nasVol.Path, index.Options{Name: "pics", Kind: store.RunKindAudit}); err != nil {
+	if _, err := index.Index(context.Background(), p.nas, p.nasVol.Path, index.Options{Name: "pics"}); err != nil {
 		t.Fatal(err)
 	}
 	p.requireLost(t, "it has other content at this path")
@@ -433,7 +433,7 @@ func freedOnOwnBackup(t *testing.T, p *peerWord, rel string) {
 	writeFile(t, filepath.Join(p.lapVol.Path, rel), "an old photo")
 	_, own := loadOffsite(t, p.lapVol.Path, filepath.Join(t.TempDir(), "backup"))
 	pushOffsite(t, p.lap, p.lapVol, own)
-	rep, err := offload.Offload(context.Background(), p.lap, p.lapVol.Path, offload.Options{
+	rep, err := offload.Offload(context.Background(), p.lap, p.lapVol.Path, offload.Options{KeyRefusal: everyKeyChecked,
 		Name: "pics", Paths: []string{rel}, Require: []string{own.Name}, RequireDests: declared(own), Looks: looking(declared(own), p.lapVol.Path),
 	})
 	if err != nil || rep.Offloaded != 1 {

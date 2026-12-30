@@ -98,7 +98,6 @@ func TestBuildVerifyFailure(t *testing.T) {
 func TestBuildVerifyFailureNeedsAVerifiableDestination(t *testing.T) {
 	cases := map[string]*config.Destination{
 		"not in the config": nil,
-		"kopia":             {Name: "dest", Type: "kopia"},
 	}
 	for name, destination := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -234,7 +233,7 @@ func TestBuildVerifyFailureCarriesTheLossAndTheLayout(t *testing.T) {
 		t.Fatalf("FinishRun: %v", err)
 	}
 	cfg := cfgFor("docs", root, []string{"dest"}, nil, []string{"dest"}, nil)
-	cfg.Destinations["dest"].Layout = config.LayoutMirror
+	cfg.Destinations["dest"].Format = config.FormatMirror
 
 	rep, err := Build(ctx, s, cfg)
 	if err != nil {

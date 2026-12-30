@@ -63,7 +63,7 @@ func overlapChecks(t *testing.T, s *store.Store, dest *config.Destination, store
 // offloadKeeps offloads the whole volume and fails when a.txt left the disk.
 func offloadKeeps(t *testing.T, s *store.Store, src string, dest *config.Destination) {
 	t.Helper()
-	rep, err := offload.Offload(context.Background(), s, src, offload.Options{
+	rep, err := offload.Offload(context.Background(), s, src, offload.Options{KeyRefusal: everyKeyChecked,
 		Name: "pics", Paths: []string{"."}, Require: []string{dest.Name}, RequireDests: declared(dest), Looks: takenAsRecorded(declared(dest)),
 	})
 	if err != nil {

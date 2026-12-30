@@ -130,7 +130,10 @@ func (s *sighting) record(ctx context.Context, p store.Proof) (unseen, err error
 		}
 		return s.stat(ctx, storedCopyName(*c), func(e entry) bool { return matchesRecord(e, c.RemotePath) })
 	}
-	name, size := rootFile(s.names, s.dest.Encrypted, p.Pack, p.Key, p.Size)
+	if !s.dest.Encrypted() {
+		return fmt.Errorf("it is recorded as a packed file, which a mirror does not hold: %w", store.ErrNotAsRecorded), nil
+	}
+	name, size := rootFile(s.names, p.Pack, p.Key, p.Size)
 	return s.stat(ctx, name, func(e entry) bool { return e.kind == kindFile && e.size == size })
 }
 

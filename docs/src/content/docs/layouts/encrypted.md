@@ -1,30 +1,29 @@
 ---
 title: Encryption
-description: Encrypt a packed local or sftp destination with a key that stays on the machine that pushes, and get files back with squirrel or without it.
+description: Encrypt a local or sftp destination with a key that stays on the machine that pushes, and get files back with squirrel or without it.
 ---
 
-Squirrel encrypts a [packed](/squirrel/layouts/packed/) destination, on `local`
-or `sftp`, that says so:
+A `local` or `sftp` destination with `format = "encrypted"` holds nothing that
+can be read without your key:
 
 ```toml
 [destinations.cloudbox]
-type      = "sftp"
-host      = "cloudbox.example"
-user      = "backup"
-root      = "/srv/squirrel"
-layout    = "packed"
-encrypted = true
+type   = "sftp"
+host   = "cloudbox.example"
+user   = "backup"
+root   = "/srv/squirrel"
+format = "encrypted"
 ```
 
 Every file squirrel writes there is an [age](https://c2sp.org/age) file,
 encrypted to a post-quantum key: file contents, packs, manifests, placement maps,
 [index snapshots](/squirrel/configuration/index-snapshots/) and markers. File and
 volume names are keyed hashes, which show neither a path nor a content hash. The
-destination holds no key.
+destination holds no key. It stores the files as
+[packs and objects](/squirrel/layouts/packed/).
 
-`encrypted` is required on `sftp`. On `local` it is optional and defaults to
-`false`. A [mirror](/squirrel/layouts/mirror/) can't be encrypted. On `kopia`
-the key is refused, because kopia encrypts its repository itself.
+Every `local` and `sftp` destination names its `format`. The other one is a
+[mirror](/squirrel/layouts/mirror/), whose files are readable.
 
 ## What the destination still shows
 
@@ -38,7 +37,7 @@ push of one new small photo makes a pack that shows about how large it is.
 1. Run [`squirrel key new`](/squirrel/reference/cli/#squirrel-key). It writes the
    key file `key.txt` beside the config file, after you have saved a copy of it,
    the **recovery kit**, in your password manager and pasted it back.
-2. Declare the destination with `encrypted = true`, on an empty root: on a disk
+2. Declare the destination with `format = "encrypted"`, on an empty root: on a disk
    that already holds files, system files included, use a new folder on it.
 3. Run `squirrel index <volume>`, then
    `squirrel sync <volume> --to <destination> --init`.
@@ -48,11 +47,11 @@ destinations. Every push looks first and refuses a volume that holds it, or an
 exact copy of it under any name. A copy that differs in any byte goes unnoticed,
 so keep the kit in your password manager and in no synced folder.
 
-A root holds either clear or encrypted files. Squirrel refuses a root that holds
-clear files for an encrypted destination, and an encrypted root for a destination
-without `encrypted = true`. To encrypt what a clear destination holds, declare a
-new destination under a new name, with a new root, and sync to it. Restore
-offloaded files, removed here to free up space, before you remove the old
+A root holds one format. Squirrel refuses a root that holds a mirror's files for
+an encrypted destination, and an encrypted root for a mirror. To encrypt what a
+mirror holds, declare a new destination under a new name, with a new root, and
+sync to it.
+Restore offloaded files, removed here to free up space, before you remove the old
 destination: only it holds them. Do not change the old one in place, and do not
 reset it.
 
@@ -105,13 +104,13 @@ it.
 | there is no key file | A new or rebuilt machine. | Save your kit as `key.txt` beside the config file, readable only by you. |
 | the key file lies in a volume | The `key.txt` beside the config holds a key, and a push of that volume would copy it. | Move the config and the key file out of every volume and name the config with `--config` or `SQUIRREL_CONFIG`; if the key file is a link, move the file it points to. If the volume was synced meanwhile, delete those copies, make a new key and start a new root. |
 | a file in a volume is a copy of the key file | A kit was saved, or the config folder copied, into a synced folder. | Delete that copy or move it out, then run `squirrel index <volume>`. If the volume was synced meanwhile, delete those copies at the destinations, make a new key and start a new root. |
-| no key in `key.txt` opens `.squirrel-naming` | The key file belongs to another destination or lacks a key, which `squirrel status` then names, or that file in the root is damaged. | Put the right key file in place. When it is the right one, restore, recover and verify still work; to push again, move `.squirrel-naming` away, keeping it, and run `squirrel sync <volume> --to <destination> --init`. |
-| the key file does not hold the key this index snapshot was written with | `recover` with a kit saved before the newest key was added, or a damaged snapshot. | Use the newest kit. Without one, install an older snapshot the message names, with `--snapshot`; files written with the newest key stay closed, and `recover` says so when it ends. With the newer key at hand, run `recover` again before you sync. |
-| `.squirrel-naming` could not be read | That file in the root can't be read, or the destination stopped answering. | Restore, recover and verify still work. If the file is damaged, move it away, keeping it, and sync with `--init`. |
+| no key in `key.txt` opens `.squirrel-naming` | The key file belongs to another destination or lacks a key, which `squirrel status` then names, or that file in the root is damaged. | Put the right key file in place. When it is the right one, restore and verify still work; to push again, move `.squirrel-naming` away, keeping it, and run `squirrel sync <volume> --to <destination> --init`. |
+| the key file does not hold the key this index snapshot was written with | `restore --whole-computer` with a kit saved before the newest key was added, or a damaged snapshot. | Use the newest kit. Without one, install an older snapshot the message names, with `--snapshot`; files written with the newest key stay closed, and the restore says so when it ends. With the newer key at hand, run it again before you sync. |
+| `.squirrel-naming` could not be read | That file in the root can't be read, or the destination stopped answering. | Restore and verify still work. If the file is damaged, move it away, keeping it, and sync with `--init`. |
 | no volume marker opens either | The key file is the wrong one, or `.squirrel-naming` and the volume markers are all damaged. | With the right key file in place, move `.squirrel-naming` away, keeping it, and run the command again. |
 | `.squirrel-volume`: if the file is damaged, move it away | A volume's marker in the root can't be read or opened. | Move that file away, keeping it, and sync with `--init`, which writes it again. |
 | the first key in `key.txt` is not the one that named the files | The first key names every file, and the key file has another one at its top. | When the message names a line of the file, move that line above the other keys. Otherwise put the key file of this root back, from your kit. |
-| the root holds files and no `.squirrel-naming` | Something removed the file. | Restore, recover and verify still work. `--init` on a volume that was pushed there writes it back. |
+| the root holds files and no `.squirrel-naming` | Something removed the file. | Restore and verify still work. `--init` on a volume that was pushed there writes it back. |
 | the last successful sync left no pack placement map | The map is missing: the root was wiped or damaged, or is another one. | Put the right root or the map back and sync again. Otherwise `squirrel destination reset <destination> --yes`, which names the offloaded files to restore first, with the commands; then sync each volume with `--init`. |
 | the root lacks files squirrel records uploading there | A file under the root was deleted or cut short, or the config points at another root. | Put the right root or the missing files back, then run `squirrel verify <destination>`. Otherwise `squirrel destination reset <destination> --yes`, which names the offloaded files to restore first, with the commands; then move away a file the message names, keeping it, and sync each volume with `--init`. |
 | the name carries the run number | The index is older than the destination, as after copying an old index file back by hand, or two machines count their runs in one root. | Run the sync again, until a number is free. |
@@ -120,8 +119,8 @@ it.
 
 `squirrel restore` works as for any destination. When the machine is lost,
 restore the config file on a new one, save the kit as `key.txt` beside it, and
-run `squirrel recover --from <destination> --execute`. See
-[Recovery](/squirrel/guides/recovery/).
+run `squirrel restore --whole-computer --from <destination> --execute`. See
+[Disaster runbooks](/squirrel/guides/disasters/).
 
 ## Getting files back without squirrel
 
@@ -248,9 +247,3 @@ for map in $(ls "$root/packs" | grep '^map-' | sort -t - -k 2 -n); do
   age -d -i key.txt "$root/packs/$map"
 done
 ```
-
-## Kopia
-
-A [kopia destination](/squirrel/layouts/kopia/) is an encrypted repository on a
-local path, protected by the password you give it. Keep that password safe:
-without it the repository can't be read.

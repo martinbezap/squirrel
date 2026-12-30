@@ -40,7 +40,7 @@ func encryptedContent(t *testing.T, run func(t *testing.T, b contentBackend, f *
 	t.Helper()
 	for _, b := range contentBackends {
 		t.Run(b.name, func(t *testing.T) {
-			f := setupNativeContentFixture(t, b, encryptedThreshold).encrypt(t)
+			f := setupNativeContentFixture(t, b, encryptedThreshold).emptyRoot(t)
 			writeEncryptedContent(t, f)
 			run(t, b, f)
 		})
@@ -150,7 +150,7 @@ func TestEncryptedPushRecordsTheStoredBytes(t *testing.T) {
 func TestEncryptedFirstPushCrashAtEveryCall(t *testing.T) {
 	for _, b := range contentBackends {
 		setup := func(t *testing.T) *nativeContentFixture {
-			f := setupNativeContentFixture(t, b, encryptedThreshold).encrypt(t)
+			f := setupNativeContentFixture(t, b, encryptedThreshold).emptyRoot(t)
 			writeEncryptedContent(t, f)
 			f.oneAtATime()
 			return f
@@ -269,7 +269,7 @@ func TestEncryptedPushNeverReplacesAForeignFile(t *testing.T) {
 	}
 	for name, file := range foreign {
 		t.Run(name, func(t *testing.T) {
-			f := setupNativeContentFixture(t, localContent, encryptedThreshold).encrypt(t)
+			f := setupNativeContentFixture(t, localContent, encryptedThreshold).emptyRoot(t)
 			writeEncryptedContent(t, f)
 			path := f.sealedObjectPath(t, lone)
 			there := file(t, f)
@@ -481,7 +481,7 @@ func TestEncryptedRestoreAcrossAnAddedKey(t *testing.T) {
 // An object damaged past the encrypted chunk its content ends in still
 // restores. From 4 MiB up, the padding can fill chunks of its own.
 func TestEncryptedRestoreSurvivesDamagedPadding(t *testing.T) {
-	f := setupNativeContentFixture(t, localContent, "1B").encrypt(t)
+	f := setupNativeContentFixture(t, localContent, "1B").emptyRoot(t)
 	body := string(testContent(4<<20 + 1))
 	f.write(t, "big.bin", body)
 	f.index(t)
@@ -492,7 +492,7 @@ func TestEncryptedRestoreSurvivesDamagedPadding(t *testing.T) {
 
 // A damaged pack still yields the members ahead of the damage.
 func TestEncryptedRestoreFromADamagedPack(t *testing.T) {
-	f := setupNativeContentFixture(t, localContent, "1MB").encrypt(t)
+	f := setupNativeContentFixture(t, localContent, "1MB").emptyRoot(t)
 	bodies := map[string]string{}
 	random := testContent(600_000)
 	for i, name := range []string{"one.bin", "two.bin", "three.bin"} {

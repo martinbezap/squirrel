@@ -37,5 +37,5 @@ document; never quietly diverge from it.
 The feature set is considered adequate; the present effort is user
 experience. The method: walk the reference setup through its whole
 lifecycle on the testbed — bootstrap, steady state, the scary moments,
-recovery — with real commands, and log every point of friction. Fixes
+restore day — with real commands, and log every point of friction. Fixes
 are prioritized from that log, not from intuition.

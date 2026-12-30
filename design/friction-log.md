@@ -22,6 +22,11 @@ rclone 1.74.1, SeaweedFS 3.80, kopia 0.21.1, testbed of 2026-07-23.
 layout. Entries about them stay as the walk found them, and a note under each
 says so. Buckets return with squirrel's own cloud transport.*
 
+*`squirrel recover` is now `squirrel restore --whole-computer`, and the guide
+`recovery.md` is now
+[disasters.md](../docs/src/content/docs/guides/disasters.md). Entries that name
+them stay as written.*
+
 ---
 
 ## Checkpoint 1 — bootstrap day

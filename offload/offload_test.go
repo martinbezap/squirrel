@@ -694,7 +694,7 @@ func TestOffloadRefusedWhileRunInFlight(t *testing.T) {
 	idx := indexVolume(t, s, root)
 	v := testVolume(t, s)
 	seedVector(t, s, v.ID, "t1", selfNode(t, s).ID, idx.RunID)
-	stuckID, err := s.BeginIndexRun(ctx, store.RunKindIndex, v.ID, false)
+	stuckID, err := s.BeginIndexRun(ctx, v.ID, false)
 	if err != nil {
 		t.Fatalf("BeginIndexRun: %v", err)
 	}

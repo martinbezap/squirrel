@@ -77,7 +77,7 @@ func thenIndexed(lose func(*testing.T, *peerWord)) func(*testing.T, *peerWord) {
 func nasFrees(t *testing.T, p *peerWord) {
 	t.Helper()
 	p.nasPushes(t)
-	rep, err := offload.Offload(context.Background(), p.nas, p.nasVol.Path, offload.Options{
+	rep, err := offload.Offload(context.Background(), p.nas, p.nasVol.Path, offload.Options{KeyRefusal: everyKeyChecked,
 		Name: "pics", Paths: []string{"a.txt"}, Require: []string{"offsite"}, RequireDests: declared(p.offsite), Looks: looking(declared(p.offsite), p.nasVol.Path),
 	})
 	if err != nil || rep.Offloaded != 1 {
@@ -161,7 +161,7 @@ func TestOffloadKeepsACopyWhenTwoMachinesRequireEachOther(t *testing.T) {
 		if err != nil {
 			return nil, err
 		}
-		onNas, err = offload.Offload(ctx, p.nas, p.nasVol.Path, offload.Options{
+		onNas, err = offload.Offload(ctx, p.nas, p.nasVol.Path, offload.Options{KeyRefusal: everyKeyChecked,
 			Name: "pics", Paths: []string{"a.txt"}, Require: []string{"lap"},
 			Machines: map[string]offload.AskHeld{"lap": HeldAsker(lapNode)},
 		})
@@ -268,7 +268,7 @@ func TestOffloadDryRunAsksAndWritesNothing(t *testing.T) {
 	}
 	lapRuns, nasRuns := runs(p.lap), runs(p.nas)
 
-	rep, err := offload.Offload(ctx, p.lap, p.lapVol.Path, offload.Options{
+	rep, err := offload.Offload(ctx, p.lap, p.lapVol.Path, offload.Options{KeyRefusal: everyKeyChecked,
 		Name: "pics", Paths: []string{"."}, Require: p.lapVol.OffloadRequires, Machines: p.machines, DryRun: true,
 	})
 	if err != nil || rep.NotDurable != 1 || rep.Offloaded != 0 {

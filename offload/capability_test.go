@@ -3,67 +3,26 @@ package offload
 import (
 	"context"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/store"
 )
 
-// TestOffloadIncapableTargetAbortsUpFront: a required target that can never
-// satisfy the gate (a kopia repository, which expires old snapshots) aborts
-// the whole offload before any run row opens or any candidate is walked, with
-// a message naming the target and the reason.
-// This is the fail-fast surface: without it every file would report
-// not-durable forever with no hint the policy itself is the problem.
-func TestOffloadIncapableTargetAbortsUpFront(t *testing.T) {
-	root := t.TempDir()
-	writeFile(t, filepath.Join(root, "a.txt"), "alpha")
-	s := setupStore(t)
-	indexVolume(t, s, root)
-	runsBefore := countRuns(t, s)
-
-	dests := map[string]*config.Destination{
-		"backup": {Name: "backup", Type: "kopia"},
-	}
-	rep, err := Offload(context.Background(), s, root, Options{
-		Name: volName, Paths: []string{"."}, Require: []string{"backup"}, RequireDests: dests, Looks: asRecorded("backup"),
-	})
-	if err == nil {
-		t.Fatalf("Offload succeeded, want fail-fast; report = %+v", rep)
-	}
-	if !strings.Contains(err.Error(), `offload_requires target "backup" can never satisfy the durability gate`) {
-		t.Fatalf("err = %v, want it to name target backup and the gate", err)
-	}
-	if !strings.Contains(err.Error(), "kopia") {
-		t.Fatalf("err = %v, want it to name kopia as the reason", err)
-	}
-	if len(rep.Results) != 0 || rep.RunID != 0 {
-		t.Fatalf("report = %+v, want empty (no candidates walked, no run opened)", rep)
-	}
-	if got := countRuns(t, s); got != runsBefore {
-		t.Fatalf("runs = %d, want unchanged %d (no offload run opened)", got, runsBefore)
-	}
-	mustExist(t, filepath.Join(root, "a.txt"))
-}
-
-// TestCheckTargetsCanGateSkipsNilAndAbsent: a nil value in the dests map
+// TestCheckTargetsDeclaredSkipsNilAndAbsent: a nil value in the dests map
 // (a partially-constructed map) is treated like an absent key, a node that the
 // per-file gate judges, never a preflight nil-dereference crash.
-func TestCheckTargetsCanGateSkipsNilAndAbsent(t *testing.T) {
+func TestCheckTargetsDeclaredSkipsNilAndAbsent(t *testing.T) {
 	dests := map[string]*config.Destination{"backup": nil}
-	if err := checkTargetsCanGate([]string{"backup", "missing"}, dests, holdsAll("backup", "missing")); err != nil {
-		t.Fatalf("checkTargetsCanGate with nil/absent entries = %v, want nil (skipped)", err)
+	if err := checkTargetsDeclared([]string{"backup", "missing"}, dests, holdsAll("backup", "missing")); err != nil {
+		t.Fatalf("checkTargetsDeclared with nil/absent entries = %v, want nil (skipped)", err)
 	}
 }
 
-// TestOffloadCapableTargetPendingStillWalks: a required target that is
-// structurally capable (a packed destination) but whose durability
-// evidence is not yet recorded must NOT fail fast — supplying its config to
-// the pre-check does not turn a genuinely-pending state into an abort. The
-// offload walks per file and reports OutcomeNotDurable, exactly as before
-// this feature.
-func TestOffloadCapableTargetPendingStillWalks(t *testing.T) {
+// TestOffloadDeclaredTargetPendingStillWalks: a declared destination whose
+// durability evidence is not yet recorded is walked: the offload reports each
+// file OutcomeNotDurable.
+func TestOffloadDeclaredTargetPendingStillWalks(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "a.txt"), "alpha")
 	s := setupStore(t)
@@ -71,7 +30,7 @@ func TestOffloadCapableTargetPendingStillWalks(t *testing.T) {
 	v := testVolume(t, s)
 
 	dests := map[string]*config.Destination{
-		"t1": {Name: "t1", Type: "sftp", Layout: config.LayoutPacked},
+		"t1": {Name: "t1", Type: "sftp", Format: config.FormatEncrypted},
 	}
 	rep, err := Offload(context.Background(), s, root, Options{
 		Name: volName, Paths: []string{"."}, Require: []string{"t1"}, RequireDests: dests, Looks: asRecorded("t1"),

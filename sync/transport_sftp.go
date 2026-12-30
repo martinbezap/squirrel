@@ -28,10 +28,7 @@ type sftpTransport struct {
 	root   string // the destination root on the server
 	// fsync is whether the server offers fsync@openssh.com, which Put
 	// uses to flush a file to stable storage before it returns.
-	fsync bool
-	// hashAlgo is the destination's hash_algo: the hash command
-	// ServerHash runs, probed once (probed, probeErr).
-	hashAlgo string
+	fsync    bool
 	probeMu  sync.Mutex
 	probed   bool
 	probeErr error

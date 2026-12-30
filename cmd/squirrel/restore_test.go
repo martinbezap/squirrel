@@ -21,7 +21,7 @@ func TestCLIRestoreRoundTrip(t *testing.T) {
 	runCLI(t, "--config", f.configPath, "sync", "pics")
 
 	// Wipe the local volume so the restore has work to do. The marker
-	// is re-written by hand: the documented recovery flow is "create
+	// is re-written by hand: the documented restore flow is "create
 	// the volume directory and put a marker in it" (or re-run index)
 	// before restore. Without it the marker check refuses.
 	if err := os.RemoveAll(f.volumeDir); err != nil {
@@ -146,8 +146,8 @@ func TestCLIRestoreNeedsExplicitFromWhenAmbiguous(t *testing.T) {
 	dbPath := filepath.Join(root, "index.db")
 	body := "" +
 		"db = \"" + dbPath + "\"\n\n" +
-		"[destinations.a]\ntype = \"local\"\nroot = \"" + filepath.Join(root, "a") + "\"\n\n" +
-		"[destinations.b]\ntype = \"local\"\nroot = \"" + filepath.Join(root, "b") + "\"\n\n" +
+		"[destinations.a]\ntype = \"local\"\nformat = \"mirror\"\nroot = \"" + filepath.Join(root, "a") + "\"\n\n" +
+		"[destinations.b]\ntype = \"local\"\nformat = \"mirror\"\nroot = \"" + filepath.Join(root, "b") + "\"\n\n" +
 		"[volumes.pics]\npath = \"" + volumeDir + "\"\nsync_to = [\"a\", \"b\"]\n"
 	if err := os.WriteFile(cfgPath, []byte(body), 0o600); err != nil {
 		t.Fatal(err)

@@ -54,12 +54,12 @@ whether this machine wrote them or a pull brought them in. The next sync to the
 target writes the record again. So does a `squirrel verify` of a destination
 that checks everything and finds every file of the volume fingerprinted.
 
-[`squirrel recover`](/squirrel/guides/recovery/#renew-the-proof-before-you-offload)
+[`squirrel restore --whole-computer`](/squirrel/guides/disasters/#renew-the-proof-before-you-offload)
 removes that time from every record in the index it installs, and so does
 `squirrel db restore`, so renew them before you offload.
 
-What a peer reports about its destinations arrives with the
-[peer durability pull](/squirrel/guides/peer-sync/#pull-durability), shows in
+What a peer reports about its destinations arrives after a sync to it and on
+[its own cadence](/squirrel/guides/peer-sync/#what-the-other-machine-holds), shows in
 [`squirrel status`](/squirrel/reference/cli/#squirrel-status), and frees
 nothing. A target this machine has never synced the volume to refuses every
 file, and `status` shows it amber. Sync the volume there from this machine, or
@@ -71,25 +71,18 @@ machine's records go: its
 those records have `offload` refuse a file of the folder there. Only `offload`
 looks at a destination and asks a machine what it still has.
 
-:::caution[An unsatisfiable requirement is a config error, not a closed gate]
-A target that can *never* produce evidence the gate accepts is rejected when the
-config loads, rather than leaving a gate that silently never opens. That is every
-[kopia destination](/squirrel/layouts/kopia/). To get the config loading again,
-take the name out of `offload_requires`, or name a destination that can prove
-files: a [mirror](/squirrel/layouts/mirror/), a
-[packed](/squirrel/layouts/packed/) destination or a peer node.
-
-A name that the config declares neither as a destination nor as a node also
-loads. `offload` then stops with an error that says so, until you declare the name
-or take it out of `offload_requires`.
-
-A refusal you see therefore means **not yet**, with one exception. A packed
-destination can hold files that landed without a fingerprint, because its sftp
-server
+:::caution[A refusal means **not yet**, with one exception]
+Every destination can come to prove a file. The exception is an encrypted
+destination that holds files which landed without a fingerprint, because its
+sftp server
 [ran no hash command](/squirrel/guides/verification/#servers-without-a-hash-command):
 squirrel only finds that out when it pushes there. A mirror on such a server
 only waits for a `verify`, which
 [reads its copies back](/squirrel/guides/verification/#a-mirror-on-sftp).
+
+A name that the config declares neither as a destination nor as a node also
+loads. `offload` then stops with an error that says so, until you declare the name
+or take it out of `offload_requires`.
 :::
 
 ## The copies of offloaded files are checked
@@ -114,6 +107,7 @@ destination:
 [destinations.usb]
 type              = "local"
 root              = "/media/usb-backup"
+format            = "mirror"
 verify_every      = "72h"   # time between two checks
 verify_warn_after = "336h"  # amber after this long without a successful one
 ```
@@ -135,7 +129,7 @@ was read. A pass over a
 modification time. An sftp server with `sha256sum` and `xargs` then hashes every
 copy with a fingerprint. Otherwise the pass reads about a tenth of the bytes, on
 a local disk and over sftp alike, so damage that keeps size and time can take
-about ten checks to show. A packed destination is hashed in full, where the
+about ten checks to show. An encrypted destination is hashed in full, where the
 server can hash.
 
 The time counts from the last successful check, or from the folder's first
@@ -147,13 +141,6 @@ the full time before anything turns amber. The line shows with or without the ag
 destination that only another machine pushes to** is checked there. The weekly
 default covers what that machine's own config names in `offload_requires`, so set
 `verify_every` there for any other one, such as the offsite behind a hub.
-
-## Kopia destinations
-
-A [kopia destination](/squirrel/layouts/kopia/) belongs in `sync_to`: it never
-frees your disk, and over time it loses every file that is gone from the disk,
-offloaded ones included. [What it proves](/squirrel/layouts/kopia/#what-it-proves)
-says why.
 
 ## The durability gate
 
@@ -190,7 +177,7 @@ and succeeded. The next sync sends the file.
 
 ### How a component becomes content-verified
 
-A packed push advances its component as `fingerprint-verified` when every object
+A push to an encrypted destination advances its component as `fingerprint-verified` when every object
 and pack behind the volume has a verified
 [fingerprint](/squirrel/guides/verification/#fingerprints): always on a local
 disk, on sftp when the server runs its hash command. While one has none, the
@@ -218,7 +205,7 @@ for what this machine's records say is there, about 200 files at a time:
 
 - for a [mirror](/squirrel/layouts/mirror/) copy, a file at the recorded place
   with the recorded size and modification time;
-- for an object or a pack on a [packed](/squirrel/layouts/packed/) destination, a
+- for an object or a pack on an [encrypted](/squirrel/layouts/packed/) destination, a
   file at its name with the size it has there;
 - in both, the folder's `.squirrel-volume`
   [marker](/squirrel/guides/syncing/#first-use-and-the-squirrel-volume-marker) on the destination.
@@ -271,14 +258,14 @@ Over sftp there are limits to what a look and a `verify` can tell:
 - A server without the `fsync@openssh.com` extension can't be told to write a
   file to its disk. The hash may then come from its memory, and a power loss
   there soon after can take bytes that offload has counted. A later `verify`
-  finds that. Packed destinations on sftp share this.
+  finds that. Encrypted destinations on sftp share this.
 - The search for the folder itself sees what the server shows. A server that
   shows only part of a disk hides what lies above that part, and one that answers
   from an old list of a directory can miss the empty folder.
 
 The look only reads: it changes nothing in the index and raises no alarm. The
 refusal says what to do, which is usually `squirrel verify <destination>`. On a
-mirror the next sync then sends the file again. A packed destination refuses that
+mirror the next sync then sends the file again. An encrypted destination refuses that
 sync until you have put the missing files back, or started it over with
 [`squirrel destination reset`](/squirrel/reference/cli/#squirrel-destination-reset).
 Once the files are back, run `squirrel verify` again: until it has read them,
@@ -314,7 +301,8 @@ The node answers from its index and its disk. It has a file when its index lists
 that content at that path and a file of the same size and time is there. When
 only the time differs, it reads the file and compares the content. It reads no
 other file, so damage that keeps size and time is for
-[`squirrel audit`](/squirrel/reference/cli/#squirrel-audit) there to find. A
+[a full index](/squirrel/guides/indexing/#reading-every-file-on-a-schedule) there
+to find. A
 file that the node has only under another path, or has offloaded itself, counts
 as gone. The answer covers the node's own disk and holds for the moment it is
 given. A node that doesn't require this machine can start its own offload at any
@@ -463,12 +451,12 @@ the process is killed, every file is on disk or recorded `offloaded`, and
 [`restore`](/squirrel/guides/restore/) brings the deleted ones back.
 
 The run stays open as long as the offload's process works, and keeps
-`index`, `audit` and `sync` out of the folder. A starting agent leaves it alone,
+`index` and `sync` out of the folder. A starting agent leaves it alone,
 and [`squirrel runs fail`](/squirrel/reference/cli/#squirrel-runs-fail) refuses
 to end it. So to stop an offload that hangs, end its process.
 [`destination reset`](/squirrel/reference/cli/#squirrel-destination-reset),
 [`db restore`](/squirrel/reference/cli/#squirrel-db-restore) and
-[`recover`](/squirrel/reference/cli/#squirrel-recover) refuse as well until it
+[`restore --whole-computer`](/squirrel/reference/cli/#restoring-a-whole-computer) refuse as well until it
 ends, with `--force` too, so that no file it deletes drops out of the index.
 The last two refuse beside any other command that has the index open.
 

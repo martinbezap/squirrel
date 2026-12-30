@@ -142,7 +142,7 @@ func (f *nativeContentFixture) newPeer(t *testing.T, rels ...string) *peerNode {
 func (p *peerNode) methods(t *testing.T) []string {
 	t.Helper()
 	ctx := context.Background()
-	if _, err := PullDurability(ctx, p.store, p.vol, p.node, false); err != nil {
+	if _, err := PullDurability(ctx, p.store, p.vol, p.node); err != nil {
 		t.Fatalf("PullDurability: %v", err)
 	}
 	components, err := p.store.ListDestinationRunIDs(ctx, p.volID, "vault")

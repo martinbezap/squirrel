@@ -94,8 +94,8 @@ const (
 	// the cleared counts, the runs CHECK keeping destination NULL on the row.
 	TransitionResetDestination = "reset-destination"
 	// TransitionRecoverIndex records an install of the index from a snapshot,
-	// by `squirrel recover` or `squirrel db restore`, against its kind='audit'
-	// run: which snapshot, and for a recovery from which destination and how
+	// by `squirrel restore --whole-computer` or `squirrel db restore`, against its kind='audit'
+	// run: which snapshot, and for a whole-computer restore from which destination and how
 	// old. It is written into the index being installed, the database whose
 	// audit trail is read from then on. VerifyHistory reads it too.
 	TransitionRecoverIndex = "recover-index"

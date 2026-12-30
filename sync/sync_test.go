@@ -56,7 +56,7 @@ func setupFixture(t *testing.T) *syncFixture {
 	t.Cleanup(func() { s.Close() })
 
 	cfgPath := filepath.Join(root, "config.toml")
-	cfgBody := "[destinations.scratch]\ntype = \"local\"\nroot = \"" + destPath + "\"\n\n" +
+	cfgBody := "[destinations.scratch]\ntype = \"local\"\nroot = \"" + destPath + "\"\nformat = \"mirror\"\n\n" +
 		"[volumes.pics]\npath = \"" + volPath + "\"\nsync_to = [\"scratch\"]\n"
 	if err := os.WriteFile(cfgPath, []byte(cfgBody), 0o600); err != nil {
 		t.Fatalf("write config: %v", err)
@@ -75,7 +75,7 @@ func setupFixture(t *testing.T) *syncFixture {
 }
 
 func (f *syncFixture) sync(opts Options) (Report, error) {
-	return RunPair(context.Background(), f.store, nil, Pair{Volume: f.vol, Destination: f.dest}, opts)
+	return RunPair(context.Background(), f.store, Pair{Volume: f.vol, Destination: f.dest}, opts)
 }
 
 func (f *syncFixture) restore(opts RestoreOptions) (Report, error) {
@@ -327,9 +327,6 @@ func TestSyncDryRunPath(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(f.dest.Root, f.vol.Name, "a.txt")); err == nil {
 		t.Fatalf("dry-run wrote to destination; want no-op")
 	}
-	if rep.Verification.Verified() {
-		t.Fatalf("dry-run must report an unverified result; got %+v", rep.Verification)
-	}
 }
 
 // TestSyncWarnsAboutHistoryDirInSource exercises the advisory path: a
@@ -393,7 +390,7 @@ func TestRunPairRefusesWhenAnotherIsRunning(t *testing.T) {
 
 	beforeRuns, _ := f.store.ListRuns(context.Background(), store.ListRunsOpts{})
 	p := Pair{Volume: f.vol, Destination: f.dest}
-	rep, err := RunPair(context.Background(), f.store, nil, p, Options{})
+	rep, err := RunPair(context.Background(), f.store, p, Options{})
 	if err == nil {
 		t.Fatalf("expected refusal while a run is in flight; got rep=%+v", rep)
 	}
@@ -415,7 +412,7 @@ func TestRunPairRefusesWhenAnotherIsRunning(t *testing.T) {
 	if err := f.store.FinishRun(context.Background(), stuckID, store.RunStatusFailed, "test cleanup", 0); err != nil {
 		t.Fatalf("FinishRun: %v", err)
 	}
-	if _, err := RunPair(context.Background(), f.store, nil, p, Options{}); err != nil {
+	if _, err := RunPair(context.Background(), f.store, p, Options{}); err != nil {
 		t.Fatalf("RunPair after clearing stuck row: %v", err)
 	}
 }
@@ -450,7 +447,7 @@ func TestRunPairRefusesConcurrentInvocations(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			_, err := RunPair(context.Background(), f.store, nil, p, Options{})
+			_, err := RunPair(context.Background(), f.store, p, Options{})
 			mu.Lock()
 			defer mu.Unlock()
 			switch {
@@ -522,10 +519,12 @@ func TestPairsForFiltering(t *testing.T) {
 	cfgBody := `
 [destinations.a]
 type = "local"
+format = "mirror"
 root = "/a"
 
 [destinations.b]
 type = "local"
+format = "mirror"
 root = "/b"
 
 [volumes.one]

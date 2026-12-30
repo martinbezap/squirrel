@@ -1,10 +1,10 @@
 ---
 title: The agent
-description: Run squirrel unattended — an HTTP server with scheduled audits and cadence-driven index/sync, plus hook firing.
+description: Run squirrel unattended — an HTTP server for peer syncs and cadence-driven index and sync.
 ---
 
-`squirrel agent` runs squirrel unattended: an HTTP server with scheduled audits
-and cadence-driven index/sync. It is how you keep an index fresh and backups
+`squirrel agent` runs squirrel unattended: an HTTP server for peer syncs and
+cadence-driven index and sync. It is how you keep an index fresh and backups
 flowing without running commands by hand.
 To start it with the computer, see [Let it run](/squirrel/start/hub-and-laptop/#5-let-it-run).
 
@@ -19,9 +19,10 @@ The agent requires an `[agent]` block in config.
 - **Cadence-driven index/sync** — runs [`index`](/squirrel/guides/indexing/) and
   [`sync`](/squirrel/guides/syncing/) on the configured cadence
   (`index_every` / `sync_every`).
-- **Scheduled audits** — runs [`audit`](/squirrel/guides/auditing/) passes on a
-  schedule.
-- **Scheduled verify** — re-checks each packed destination's recorded objects
+- **Full index** — with `[agent] full_index_every`, indexes every folder
+  [reading every file](/squirrel/guides/indexing/#reading-every-file-on-a-schedule),
+  which finds what a disk damaged.
+- **Scheduled verify** — re-checks each encrypted destination's recorded objects
   and packs against their fingerprints, and each mirror's recorded copies, on its
   `verify_every` cadence (per-destination, or
   an `[agent]` default) — the same pass as
@@ -34,7 +35,7 @@ The agent requires an `[agent]` block in config.
   Offloaded files are the ones removed here to free up space. The cadence counts
   from the last successful check, whether the agent ran it or you did with `squirrel verify`,
   and it carries over a restart. A newly started agent checks a destination right
-  away if a check of it has failed, or the index was recovered, since its last
+  away if a check of it has failed, or the index was restored, since its last
   successful check. A check of the agent's that fails, on a disk not plugged in say, is tried again after 24
   hours, or after the cadence where that is shorter. Offsite bitrot
   detection stops depending on anyone typing it. One check runs at a time,
@@ -46,10 +47,8 @@ The agent requires an `[agent]` block in config.
   destinations on its `pull_durability_every` cadence, independent of any sync,
   so [`status`](/squirrel/reference/cli/#squirrel-status) on a receive-only node
   stays current unattended.
-- **Hook firing** — fires per-volume [hooks](/squirrel/guides/hooks/) on change
-  (after each successful index run) and on their `interval`.
 - **HTTP server** — exposes a health endpoint, serves peer syncs, and drives
-  the state the [TUI](/squirrel/guides/tui/) and desktop app read. Only when
+  the state the [TUI](/squirrel/guides/tui/) reads. Only when
   `[agent] listen` is set (see below).
 - **Config reload** — notices when the config file on disk stops matching the
   one it is running, applies what it can without a restart, and says on every
@@ -71,7 +70,7 @@ A pair that is already syncing when its cadence comes round again is skipped and
 logged, not queued up behind itself.
 
 A sync that can't start, because the volume's `path` in the config differs from
-the one in the index or `kopia` is not installed, say, is recorded as a
+the one in the index, say, is recorded as a
 [`refused`](/squirrel/concepts/runs/#run-statuses) run.
 [`status`](/squirrel/reference/cli/#squirrel-status) shows it, and the agent
 tries again after the cadence.
@@ -101,11 +100,11 @@ The line is between what the agent *does* and what the agent *is*.
 
 | Config | Effect of a reload |
 |---|---|
-| `[volumes.*]` | Added, removed, repathed; new `sync_every` / `index_every` / `hook` cadences arm on the next scheduler tick, and the peer-sync endpoints host a new volume immediately |
+| `[volumes.*]` | Added, removed, repathed; new `sync_every` / `index_every` cadences arm on the next scheduler tick, and the peer-sync endpoints host a new volume immediately |
 | `[destinations.*]` | Added, removed, retuned |
 | `[nodes.*]` | Added, removed, re-addressed; a new `pull_durability_every` arms on the next tick |
 | `[backups]` | Applies to the next snapshot-on-sync |
-| `[agent] verify_every`, `verify_warn_after` | The fleet-wide default cadence is re-resolved per tick; `status` reads the limit from the file itself |
+| `[agent] full_index_every`, `verify_every`, `verify_warn_after` | The cadences are re-resolved per tick; `status` reads the limit from the file itself |
 
 **Restart required** — the shape of the process itself, which cannot change
 under a running listener or an armed loop:
@@ -114,7 +113,6 @@ under a running listener or an armed loop:
 |---|---|
 | `[agent] listen`, `[agent.tls]` | Rebinding the HTTP surface under live peer syncs |
 | `[agent.auth] token`, `[agent.auth.peers.*]` | Swapping the credentials in-flight requests are being authenticated against |
-| `[agent] scan_interval`, `scan_strategy` | Re-arming the audit loop mid-pass |
 | `db`, `[agent] db`, `node_name` | The index handle is open and this node's identity is already recorded in it |
 
 When an edit touches both halves, the agent applies the first half and latches a
@@ -183,7 +181,7 @@ working [`squirrel offload`](/squirrel/guides/offloading/) alone, and logs that.
 
 A machine that only *originates* content — a roaming laptop that pushes to a
 hub and never receives peer syncs — has no reason to run an HTTP listener. Omit
-`[agent] listen` and the agent runs its schedulers (index/sync/audit cadences)
+`[agent] listen` and the agent runs its schedulers (index and sync cadences)
 **without binding a listener**; with no listener there is nothing to
 authenticate, so `[agent.auth]` is optional too.
 
@@ -199,7 +197,7 @@ sync_every = "1h"
 
 When `listen` *is* set, behaviour is unchanged: the agent runs the schedulers
 **and** the HTTP server (and then a bearer token is required). A listener-less
-agent with no cadence and no `scan_interval` has nothing to do and refuses to
+agent with no cadence has nothing to do and refuses to
 start, rather than idling silently.
 
 ## Database path precedence

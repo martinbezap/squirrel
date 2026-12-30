@@ -94,7 +94,7 @@ func newUpgradeMachine(t *testing.T) upgradeMachine {
 		volumeDir: filepath.Join(root, "pics"), destDir: filepath.Join(root, "arch"),
 	}
 	m.cfgPath = writeCheckConfig(t, fmt.Sprintf(
-		"db = %q\n\n[volumes.pics]\npath = %q\nsync_to = [\"arch\"]\n\n[destinations.arch]\ntype = \"local\"\nroot = %q\n",
+		"db = %q\n\n[volumes.pics]\npath = %q\nsync_to = [\"arch\"]\n\n[destinations.arch]\ntype = \"local\"\nformat = \"mirror\"\nroot = %q\n",
 		m.dbPath, m.volumeDir, m.destDir))
 	return m
 }
@@ -226,16 +226,16 @@ func (m upgradeMachine) olderMirror(t *testing.T) string {
 	return snapshot
 }
 
-// TestRecoverFromAnOlderIndexCopy: a lost machine recovers from the copy an
+// TestWholeRestoreFromAnOlderIndexCopy: a lost machine restores from the copy an
 // older version left, which stays on the destination as it was.
-func TestRecoverFromAnOlderIndexCopy(t *testing.T) {
+func TestWholeRestoreFromAnOlderIndexCopy(t *testing.T) {
 	m := newUpgradeMachine(t)
 	snapshot := m.olderMirror(t)
 	before := readTestFile(t, snapshot)
 
-	out := runCLI(t, m.args("recover", "--from", "arch", "--execute", "--yes")...)
+	out := runCLI(t, m.args("restore", "--whole-computer", "--from", "arch", "--execute", "--yes")...)
 
-	wantContains(t, out, "recovery complete", goOnWithTheGuide)
+	wantContains(t, out, "restore complete", goOnWithTheGuide)
 	if strings.Count(out, renewEach) != 1 {
 		t.Errorf("want the renewal in the plan alone:\n%s", out)
 	}
@@ -246,16 +246,16 @@ func TestRecoverFromAnOlderIndexCopy(t *testing.T) {
 		t.Errorf("installed index is at v%d, want v%d", got, store.SchemaVersion)
 	}
 	if !bytes.Equal(readTestFile(t, snapshot), before) {
-		t.Error("recover changed the index copy on the destination")
+		t.Error("the restore changed the index copy on the destination")
 	}
 	if got := filesIn(t, filepath.Dir(snapshot)); len(got) != 1 {
 		t.Errorf("beside the index copy: %v", got)
 	}
 }
 
-// TestRecoverKeepsTheFreedFilesOfAnOlderLiveIndex: the live index is still an
+// TestWholeRestoreKeepsTheFreedFilesOfAnOlderLiveIndex: the live index is still an
 // older one and knows an offloaded file the copy doesn't.
-func TestRecoverKeepsTheFreedFilesOfAnOlderLiveIndex(t *testing.T) {
+func TestWholeRestoreKeepsTheFreedFilesOfAnOlderLiveIndex(t *testing.T) {
 	m := newUpgradeMachine(t)
 	m.olderMirror(t)
 	if err := os.MkdirAll(filepath.Dir(m.dbPath), 0o755); err != nil {
@@ -267,10 +267,10 @@ func TestRecoverKeepsTheFreedFilesOfAnOlderLiveIndex(t *testing.T) {
 	writeOlderIndex(t, m.dbPath, m.volumeDir, store.StatusOffloaded, map[string]string{"freed.txt": "a freed file"})
 	live := readTestFile(t, m.dbPath)
 
-	_, err := runCLIExpectErr(t, m.args("recover", "--from", "arch", "--execute", "--yes")...)
+	_, err := runCLIExpectErr(t, m.args("restore", "--whole-computer", "--from", "arch", "--execute", "--yes")...)
 
 	wantContains(t, err.Error(), "freed.txt", "--force")
 	if !bytes.Equal(readTestFile(t, m.dbPath), live) {
-		t.Error("the refused recovery changed the live index")
+		t.Error("the refused restore changed the live index")
 	}
 }

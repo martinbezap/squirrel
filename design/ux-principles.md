@@ -6,8 +6,7 @@ A prosumer who is adequately technical: knows what SSH and S3 storage
 are, may run a NAS for themselves or their family, is comfortable
 editing a TOML file and reading a terminal. Several of their machines
 have no graphical environment at all (NAS, home server, HTPC), so the
-terminal — CLI and TUI — is the primary surface. The desktop app is a
-nice-to-have layered on later; nothing may *require* it.
+terminal — CLI and TUI — is the surface.
 
 ## 1. Set up once, then trust
 
@@ -26,7 +25,7 @@ F9 — all since closed. F9, the last of them, was a config edit needing
 a manual agent restart: the agent now reloads its volumes,
 destinations, nodes, backups, and verify cadence in place, and where
 an edit touches the shape of the process itself — its listener, its
-credentials, its scan loop — it latches a standing state naming those
+credentials, its database — it latches a standing state naming those
 specific keys rather than the whole file. A restart is no longer a
 routine step, only the residue of one narrow class of edit, and the
 agent says precisely when that class is what you typed.)
@@ -50,12 +49,12 @@ cannot do, whose absence can lose data.
 Every squirrel command belongs to one of two families:
 
 - **Change**: edit config, `sync --init`, `offload`, `restore`,
-  `--allow-rewind`, `destination reset`, `db restore`, `agent cert`,
+  `destination reset`, `db restore`, `agent cert`,
   `node pair`, `key new`, `key check`, `tombstone <volume> <path>`. Deliberate, human-driven, often irreversible — these
   *should* be explicit typed acts, and should feel weighty
   (confirmations, dry-runs, loud reporting).
 - **Introspection**: `tui`, `status`, `runs`, `query`, `volumes`,
-  `hooks`, `conflicts`, `config check`, `peer-sync history`,
+  `conflicts`, `config check`,
   `db schema`, `db check`, `tombstone <volume>`. Safe at any time, instant, and
   never mutate anything.
 
@@ -85,7 +84,7 @@ whose answer squirrel keeps.
 The TUI is the trust surface. Its first screen has to answer, per
 volume, without scrolling or drilling: when was this last indexed, is
 every configured target caught up, when was durability evidence last
-*verified* (not just touched), is anything drifting, did any hook fail.
+*verified* (not just touched), is anything drifting.
 Green means "you may close the laptop." Anything not green says what to
 do about it.
 
@@ -139,7 +138,7 @@ gate refusal, a missing `.squirrel-volume` marker — each must be loud,
 specific, and actionable ("preserved at X, do Y to inspect") — and
 must never cascade into data loss on its own. Silent degradation is
 worse than failure: a cadence that stops firing, evidence going stale,
-a hook that has been failing for a month, an agent still running the
+an agent still running the
 config its operator edited last week must all surface in the TUI
 without being asked. The copies of offloaded files are checked weekly by default,
 and a destination or machine that holds them turns amber after 30 days without a
