@@ -193,7 +193,7 @@ func (f *resetFixture) declare(machines ...string) {
 	for i, name := range syncTo {
 		quoted[i] = strconv.Quote(name)
 	}
-	f.writeConfig(fmt.Sprintf("[volumes.pics]\npath = %q\nsync_to = [%s]\noffload_requires = [\"arch\"]\n%s%s",
+	f.writeConfig(fmt.Sprintf("[volumes.pics]\npath = %q\nsync_to = [%s]\noffload_requires = [\"arch\"]\noffload_min_age = \"0s\"\n%s%s",
 		f.volumeDir, strings.Join(quoted, ", "), f.volumes, nodes))
 }
 
@@ -396,7 +396,7 @@ func TestCLIDestinationResetNamesMachinesPerVolume(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeTestFile(t, filepath.Join(docs, "note.txt"), "fake note")
-	f.volumes = fmt.Sprintf("\n[volumes.docs]\npath = %q\nsync_to = [\"arch\"]\noffload_requires = [\"arch\"]\n", docs)
+	f.volumes = fmt.Sprintf("\n[volumes.docs]\npath = %q\nsync_to = [\"arch\"]\noffload_requires = [\"arch\"]\noffload_min_age = \"0s\"\n", docs)
 	f.declare()
 	f.run("index", "docs")
 	f.run("sync", "docs", "--to", "arch", "--init")

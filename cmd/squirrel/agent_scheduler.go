@@ -39,7 +39,11 @@ func buildSchedulerSyncRunner(live *config.Live, s *store.Store) agent.SyncRunne
 			Err:        runErr,
 			Conflicts:  len(rep.NodeConflicts),
 			Fetched:    len(rep.Fetch.Taken) + len(rep.Fetch.Replaced),
+			Removed:    len(rep.Fetch.Removed),
+			Deleted:    len(rep.Deletions.Sent),
 			Incomplete: rep.WhyPartial(),
+
+			LossWarning: rep.LossWarning,
 		}
 	}
 }

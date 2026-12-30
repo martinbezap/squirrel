@@ -99,8 +99,8 @@ func validateFolders(folders []syncproto.KnownFolder) error {
 	return nil
 }
 
-// describeFolders digests each folder and lists the present files directly in
-// those whose shallow hash isn't the known one.
+// describeFolders digests each folder and lists the present and the deleted files
+// directly in those whose shallow hash isn't the known one.
 func (r *peerSyncRouter) describeFolders(ctx context.Context, volumeID int64, folders []syncproto.KnownFolder) (syncproto.FilesResponse, error) {
 	resp := syncproto.FilesResponse{Files: []syncproto.FileEntry{}}
 	for _, known := range folders {
@@ -122,6 +122,13 @@ func (r *peerSyncRouter) describeFolders(ctx context.Context, volumeID int64, fo
 		}
 		for _, f := range rows {
 			resp.Files = append(resp.Files, syncproto.FileEntry{Path: f.Path, Blake3Hex: hex.EncodeToString(f.Blake3), SizeBytes: f.SizeBytes, MtimeNs: f.MtimeNs})
+		}
+		deleted, err := r.srv.store.ListDeletedInFolder(ctx, volumeID, known.Path)
+		if err != nil {
+			return resp, err
+		}
+		for _, f := range deleted {
+			resp.Deleted = append(resp.Deleted, syncproto.DeletedFile{Path: f.Path, Blake3Hex: hex.EncodeToString(f.Blake3)})
 		}
 	}
 	return resp, nil
@@ -159,7 +166,16 @@ func (r *peerSyncRouter) listFiles(ctx context.Context, volumeID int64, asker st
 		resp.Files[i] = syncproto.FileEntry{Path: f.Path, Blake3Hex: hex.EncodeToString(f.Blake3),
 			SizeBytes: f.SizeBytes, MtimeNs: f.MtimeNs, AskerRunID: f.PeerRunID}
 	}
-	return resp, nil
+	deleted, err := r.srv.store.ListDeletedInVolume(ctx, volumeID)
+	if err != nil {
+		return resp, err
+	}
+	for _, f := range deleted {
+		resp.Deleted = append(resp.Deleted, syncproto.DeletedFile{Path: f.Path, Blake3Hex: hex.EncodeToString(f.Blake3),
+			SizeBytes: f.SizeBytes, MtimeNs: f.MtimeNs})
+	}
+	resp.LastReceivedRun, resp.LastSentRun, err = r.lastRunWith(ctx, volumeID, asker)
+	return resp, err
 }
 
 // handleFetch implements POST /v1/sync/fetch: the bytes of one content of a

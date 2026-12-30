@@ -79,9 +79,15 @@ func (s *Store) ListRestorableFrom(ctx context.Context, volumeID, peerNodeID int
 // ListPresentByContent returns the volume's present rows whose content has the
 // digest, by path, those under the reserved folders included.
 func (s *Store) ListPresentByContent(ctx context.Context, volumeID int64, digest []byte) ([]FileRow, error) {
-	return queryRows(ctx, s.db,
-		`SELECT `+fileSelectColumns+` FROM `+fileFromJoin+`
-		 WHERE c.blake3 = ? AND fo.volume_id = ? AND f.status = 'present'
-		 ORDER BY `+pathFromFolderAndName,
+	return queryRows(ctx, s.db, presentByContent+` ORDER BY `+pathFromFolderAndName, scanFileRow, digest, volumeID)
+}
+
+// ListCopies is ListPresentByContent without the files in the history of a folder
+// which lies inside the volume's.
+func (s *Store) ListCopies(ctx context.Context, volumeID int64, digest []byte) ([]FileRow, error) {
+	return queryRows(ctx, s.db, presentByContent+` AND `+outsideInnerHistory+` ORDER BY `+pathFromFolderAndName,
 		scanFileRow, digest, volumeID)
 }
+
+const presentByContent = `SELECT ` + fileSelectColumns + ` FROM ` + fileFromJoin + `
+	WHERE c.blake3 = ? AND fo.volume_id = ? AND f.status = 'present'`

@@ -146,6 +146,7 @@ func runRestore(cmd *cobra.Command, volumeName, fromName string, opts sync.Resto
 	var rep sync.Report
 	var runErr error
 	if node != nil {
+		opts.SyncNodes = syncNodes(cfg, vol)
 		rep, runErr = sync.RestoreFromNode(cmd.Context(), s, vol, node, opts)
 	} else {
 		rep, runErr = sync.Restore(cmd.Context(), s, vol, dest, opts)
@@ -157,6 +158,17 @@ func runRestore(cmd *cobra.Command, volumeName, fromName string, opts sync.Resto
 		return rep, fmt.Errorf("restore did not complete cleanly")
 	}
 	return rep, nil
+}
+
+// syncNodes are the machines under [nodes] which vol syncs to.
+func syncNodes(cfg *config.Config, vol *config.Volume) []*config.Node {
+	var nodes []*config.Node
+	for _, name := range vol.SyncTo {
+		if node, ok := cfg.Nodes[name]; ok {
+			nodes = append(nodes, node)
+		}
+	}
+	return nodes
 }
 
 // restoreFrom is the destination or the machine a restore of vol pulls from:

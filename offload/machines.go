@@ -17,12 +17,33 @@ import (
 )
 
 // AskHeld asks one machine which of the requested files it still has on its
-// disk. The answers come in request order.
+// disk, reading each in full first where the request says so. The answers come
+// in request order.
 type AskHeld func(ctx context.Context, req syncproto.HeldRequest) ([]syncproto.HeldAnswer, error)
 
-// heldBatchFiles is how many files are judged, asked about and freed at a
-// time.
-var heldBatchFiles = 200
+// heldBatchFiles and heldBatchBytes are how many files, of how many bytes, are
+// judged, asked about and freed at a time. A larger file is a group of its own.
+var (
+	heldBatchFiles       = 200
+	heldBatchBytes int64 = 1 << 30
+)
+
+// groups splits rows, in order, into the groups that are judged at a time.
+func groups(rows []store.FileRow) [][]store.FileRow {
+	var out [][]store.FileRow
+	start, size := 0, int64(0)
+	for i, row := range rows {
+		if i > start && (i-start == heldBatchFiles || size+row.SizeBytes > heldBatchBytes) {
+			out = append(out, rows[start:i])
+			start, size = i, 0
+		}
+		size += row.SizeBytes
+	}
+	if start < len(rows) {
+		out = append(out, rows[start:])
+	}
+	return out
+}
 
 // asker adds to the gate what each required destination shows and each required
 // machine says it has now.
@@ -34,13 +55,18 @@ type asker struct {
 	dir      *os.Root
 	// trusting leaves the records to decide alone.
 	trusting bool
+	// reads has each machine read a file in full before it says that it has it.
+	reads bool
 	// silent holds the refusal of each target that gave no answer, which is
 	// then asked no more.
 	silent map[string]Failure
+	// name puts the run into the folder's marker, before the first file goes.
+	name func() error
 }
 
-// refusals returns each row's refusals, one per refusing target.
-func (a *asker) refusals(ctx context.Context, rows []store.FileRow) ([][]Failure, error) {
+// refusals returns each row's refusals, one per refusing target. With read the
+// machines read the files.
+func (a *asker) refusals(ctx context.Context, rows []store.FileRow, read bool) ([][]Failure, error) {
 	out := make([][]Failure, len(rows))
 	for i, row := range rows {
 		if err := ctx.Err(); err != nil {
@@ -61,11 +87,13 @@ func (a *asker) refusals(ctx context.Context, rows []store.FileRow) ([][]Failure
 			}
 			continue
 		}
-		ask := a.confirm
+		var err error
 		if a.gate.dests[target] != nil {
-			ask = a.look
+			err = a.look(ctx, target, rows, out)
+		} else {
+			err = a.confirm(ctx, target, rows, out, read)
 		}
-		if err := ask(ctx, target, rows, out); err != nil {
+		if err != nil {
 			return nil, err
 		}
 	}
@@ -137,7 +165,7 @@ func noProbeFailure(target string, err error) Failure {
 // confirm asks target about the rows its records pass, and adds its refusal to
 // each of those it can't be counted on for. It also asks about an empty folder
 // put into each of their folders: a target that sees one looks at that folder.
-func (a *asker) confirm(ctx context.Context, target string, rows []store.FileRow, out [][]Failure) error {
+func (a *asker) confirm(ctx context.Context, target string, rows []store.FileRow, out [][]Failure, read bool) error {
 	p := a.newProbes()
 	defer p.remove()
 	p.putBeside(target, rows, out)
@@ -145,9 +173,10 @@ func (a *asker) confirm(ctx context.Context, target string, rows []store.FileRow
 	if len(asked) == 0 {
 		return nil
 	}
-	req := syncproto.HeldRequest{Volume: a.volume}
+	req := syncproto.HeldRequest{Volume: a.volume, Read: read}
 	for _, i := range asked {
 		req.Files = append(req.Files, syncproto.HeldFile{Path: rows[i].Path, Blake3Hex: hex.EncodeToString(rows[i].Blake3)})
+		req.ReadBytes += rows[i].SizeBytes
 	}
 	answerOf := map[string]int{}
 	for empty := range p.made {
@@ -213,6 +242,11 @@ func notHeldFailure(target, why string) Failure {
 // with something else than the files it has.
 func noAnswerFailure(target string, err error) Failure {
 	f := Failure{Target: target, Kind: FailureNoAnswer, Detail: err.Error()}
+	if errors.Is(err, syncproto.ErrReadNotFinished) {
+		f.Summary = fmt.Sprintf("%s did not finish reading in time, so nothing is freed on its proof", target)
+		f.Advice = fmt.Sprintf("run offload again; if it happens again, look at the disk of %s", target)
+		return f
+	}
 	if errors.As(err, new(*url.Error)) {
 		f.Summary = fmt.Sprintf("%s can't be reached, so nothing is freed on its proof", target)
 		f.Advice = fmt.Sprintf("run offload again once this machine can connect to %s", target)

@@ -1,27 +1,33 @@
 // Package offload deletes local file bytes whose content is provably
-// durable on every target the volume's offload policy requires. It is
-// the only place squirrel ever deletes user data: the gate is evaluated
+// durable on every target the volume's offload policy requires. A sync
+// with a machine deletes user data too, the old versions which it set
+// aside (see the sync package). For offload, the gate is evaluated
 // against the local index (the durability version vectors in
 // destination_run_ids that this node recorded itself), right before the files go
-// each required destination is looked at and each required machine is asked
-// which of them it still has, every candidate is re-verified against the on-disk
-// bytes and judged by the gate once more immediately before the unlink, and the
-// operation is recorded as a kind='offload' run with each touched row flipped
-// present → offloaded.
+// each required destination is looked at and each required machine reads them
+// and says which it still has, every candidate is re-verified against the
+// on-disk bytes and judged by the gate once more immediately before the unlink,
+// and the operation is recorded as a kind='offload' run with each touched row
+// flipped present → offloaded.
 package offload
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mbertschler/squirrel/config"
+	"github.com/mbertschler/squirrel/deletions"
 	"github.com/mbertschler/squirrel/pathselect"
+	"github.com/mbertschler/squirrel/sqlitefiles"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/volmark"
 )
@@ -38,6 +44,13 @@ type Options struct {
 	// OlderThan, when positive, narrows the selection to files whose
 	// indexed mtime is older than now − OlderThan. ANDed with Paths.
 	OlderThan time.Duration
+	// MinAge, when positive, keeps the files whose indexed mtime is not older
+	// than now − MinAge, and the Report lists them. A positive OlderThan takes
+	// its place.
+	MinAge time.Duration
+	// Ignored are the file names this machine ignores, none of which offload
+	// picks.
+	Ignored pathselect.Names
 	// Require is the volume's offload policy: the target names whose
 	// durability vectors must each cover a file's content origin before
 	// its bytes may be deleted. Offload refuses to run when empty — the
@@ -74,9 +87,9 @@ type Options struct {
 	// behaves exactly as before.
 	MaxEvidenceAge time.Duration
 	// DryRun evaluates and reports the per-file gate decisions, with the looks
-	// and the machines' answers: no runs row, no file reads
-	// here, no deletions, no status flips. Disk-drift checks only happen on
-	// a real run, immediately before each unlink.
+	// and the machines' answers by size and time: no runs row, no file reads
+	// here or on a machine, no deletions, no status flips. Disk-drift checks
+	// only happen on a real run, immediately before each unlink.
 	DryRun bool
 }
 
@@ -137,6 +150,11 @@ type Report struct {
 	// the affirmative half of the report, which is what separates "one
 	// target away" from "nothing is durable anywhere".
 	Requirements []RequirementStatus
+	// TooNew lists, in path order, the selected files that MinAge keeps. They
+	// stand apart from Results and the counts above. MinAge is Options.MinAge,
+	// and zero where OlderThan took its place.
+	TooNew []string
+	MinAge time.Duration
 	// SelectorMisses lists path selectors that matched no present file
 	// — usually a typo'd path — so a no-op invocation explains itself.
 	SelectorMisses []string
@@ -199,8 +217,12 @@ func Offload(ctx context.Context, s *store.Store, root string, opts Options) (re
 	if err != nil {
 		return Report{}, err
 	}
-	candidates, misses := selectCandidates(rows, selectors, opts.OlderThan, now)
+	maps.DeleteFunc(rows, func(p string, _ store.FileRow) bool { return opts.Ignored.Has(p) })
+	candidates, young, misses := selectCandidates(rows, selectors, cmp.Or(opts.OlderThan, opts.MinAge), now)
 	report.SelectorMisses = misses
+	if opts.OlderThan == 0 {
+		report.TooNew, report.MinAge = young, opts.MinAge
+	}
 	a, err := newAsker(ctx, g, opts)
 	if err != nil {
 		return Report{}, err
@@ -227,6 +249,9 @@ func Offload(ctx context.Context, s *store.Store, root string, opts Options) (re
 		return report, err
 	}
 
+	a.name = sync.OnceValue(func() error {
+		return deletions.MarkOffload(context.WithoutCancel(ctx), s, root, vol.ID, runID)
+	})
 	err = offloadFiles(ctx, a, runID, candidates, &report)
 	report.summarise(opts.Require)
 	return report, err
@@ -239,6 +264,8 @@ func newAsker(ctx context.Context, g *gate, opts Options) (*asker, error) {
 		gate: g, volume: opts.Name, machines: opts.Machines, looks: opts.Looks,
 		trusting: opts.TrustLastSync != nil, silent: map[string]Failure{},
 	}
+	isMachine := func(target string) bool { return g.dests[target] == nil }
+	a.reads = !opts.DryRun && !a.trusting && slices.ContainsFunc(g.require, isMachine)
 	if !a.trusting {
 		return a, nil
 	}
@@ -315,23 +342,23 @@ func UnderReservedSubtree(p string) bool {
 	return false
 }
 
+// oldEnough reports whether row was last changed longer than age before now.
+// An age of zero takes every row.
+func oldEnough(row store.FileRow, age time.Duration, now time.Time) bool {
+	return age <= 0 || row.MtimeNs < now.Add(-age).UnixNano()
+}
+
 // selectCandidates filters the volume's live rows down to the offload
 // candidates: status 'present', outside the reserved subtrees, matching at
-// least one path selector (none means every path), and — when olderThan
-// is set — with an indexed mtime older than the cutoff. The age cutoff
-// is applied after selector-hit tracking so a selector that only
-// matched younger files still counts as matched. Candidates come back
-// in path order for deterministic reports.
-func selectCandidates(rows map[string]store.FileRow, selectors pathselect.Selectors, olderThan time.Duration, now time.Time) ([]store.FileRow, []string) {
-	ageFiltered := olderThan > 0
-	var cutoffNs int64
-	if ageFiltered {
-		cutoffNs = now.Add(-olderThan).UnixNano()
-	}
+// least one path selector (none means every path), and old enough for age.
+// young are the paths that only age keeps out. Age is judged after
+// selector-hit tracking so a selector that only matched younger files still
+// counts as matched. Both lists come back in path order for deterministic
+// reports.
+func selectCandidates(rows map[string]store.FileRow, selectors pathselect.Selectors, age time.Duration, now time.Time) (out []store.FileRow, young, misses []string) {
 	hit := make(map[string]bool, len(selectors))
-	var out []store.FileRow
 	for p, row := range rows {
-		if row.Status != store.StatusPresent || UnderReservedSubtree(p) {
+		if row.Status != store.StatusPresent || UnderReservedSubtree(p) || sqlitefiles.SideFile(p, rows) {
 			continue
 		}
 		if len(selectors) > 0 {
@@ -341,25 +368,26 @@ func selectCandidates(rows map[string]store.FileRow, selectors pathselect.Select
 			}
 			hit[sel] = true
 		}
-		if ageFiltered && row.MtimeNs >= cutoffNs {
+		if !oldEnough(row, age, now) {
+			young = append(young, p)
 			continue
 		}
 		out = append(out, row)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
-	var misses []string
+	slices.Sort(young)
 	for _, sel := range selectors {
 		if !hit[sel] {
 			misses = append(misses, sel)
 		}
 	}
-	return out, misses
+	return out, young, misses
 }
 
 // evaluateOnly is the dry-run body: the decisions a real run would take now.
 func evaluateOnly(ctx context.Context, a *asker, candidates []store.FileRow, report *Report) error {
-	for batch := range slices.Chunk(candidates, heldBatchFiles) {
-		failures, err := a.refusals(ctx, batch)
+	for _, batch := range groups(candidates) {
+		failures, err := a.refusals(ctx, batch, false)
 		if err != nil {
 			return err
 		}
@@ -406,6 +434,9 @@ func (a *asker) markForUnlink(ctx context.Context, row store.FileRow, v verdict,
 	inHand := context.WithoutCancel(ctx)
 	failures := v.failures
 	if err == nil && len(failures) == 0 {
+		if err := a.name(); err != nil {
+			return v, fmt.Errorf("%w: %w", errStopped, err)
+		}
 		failures, err = a.gate.check(inHand, row)
 	}
 	if err != nil {
@@ -488,7 +519,7 @@ func finishRun(ctx context.Context, s *store.Store, runID int64, report *Report,
 // stops the offload before the next.
 func offloadFiles(ctx context.Context, a *asker, runID int64, candidates []store.FileRow, report *Report) error {
 	buf := make([]byte, hashReadBufferSize)
-	for batch := range slices.Chunk(candidates, heldBatchFiles) {
+	for _, batch := range groups(candidates) {
 		verdicts, err := a.judge(ctx, batch)
 		if err != nil {
 			return err

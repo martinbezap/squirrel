@@ -850,8 +850,8 @@ func TestNodeSyncCopyFromExistingDedup(t *testing.T) {
 	}
 
 	// The new path is an independent inode, not a hardlink to the
-	// receiver's pre-existing a.jpg.
-	recvSource := filepath.Join(f.recvVol.Path, "a.jpg")
+	// a.jpg in the receiver's history.
+	recvSource := filepath.Join(f.recvVol.Path, HistoryDirName, fmt.Sprintf("run-%d", rep.NodeReceiverRunID), "a.jpg")
 	if a, b := fileInode(t, recvSource), fileInode(t, recvNew); a == b {
 		t.Fatalf("inode collision: a.jpg and pets/a.jpg share inode %d (hardlink slipped in)", a)
 	}

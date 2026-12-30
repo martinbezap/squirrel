@@ -185,7 +185,11 @@ func (d *syncDispatcher) runOne(ctx context.Context, vol *config.Volume, destNam
 		"run_id", rep.RunID, "status", status,
 		"duration_ms", duration.Milliseconds(),
 		"fetched", rep.Fetched, "conflicts", rep.Conflicts,
+		"removed", rep.Removed, "deleted", rep.Deleted,
 	)
+	if rep.LossWarning != "" {
+		d.logger.Warn("index.files_lost", "volume", vol.Name, "warning", rep.LossWarning)
+	}
 	if rep.Incomplete != "" {
 		d.logger.Warn("scheduler.incomplete",
 			"kind", "sync", "volume", vol.Name, "destination", destName,

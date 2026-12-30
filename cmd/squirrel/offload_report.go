@@ -25,6 +25,7 @@ func printOffloadReport(out, errOut io.Writer, rep offload.Report, dryRun, perFi
 	}
 	printOffloadFiles(out, errOut, rep, dryRun, perFile)
 	printOffloadBlocked(out, rep, perFile)
+	printOffloadTooNew(out, rep, perFile)
 	printOffloadRequirements(out, rep)
 	if rep.FinishErr != nil {
 		fmt.Fprintf(errOut, "warning: failed to record terminal run state: %v\n", rep.FinishErr)
@@ -94,6 +95,23 @@ func printOffloadBlocked(out io.Writer, rep offload.Report, perFile bool) {
 	}
 	if !perFile {
 		fmt.Fprintln(out, "  (--per-file lists every blocked path with its own reasons)")
+	}
+}
+
+// printOffloadTooNew counts the files that offload_min_age keeps, and says how
+// to free them.
+func printOffloadTooNew(out io.Writer, rep offload.Report, perFile bool) {
+	if len(rep.TooNew) == 0 {
+		return
+	}
+	fmt.Fprintf(out, "\n%s left: changed less than %s ago, or dated in the future (offload_min_age)\n",
+		fileCount(len(rep.TooNew)), status.HumanAge(rep.MinAge))
+	fmt.Fprintln(out, `      next: --older-than 1m frees what changed more than a minute ago; offload_min_age = "0s" under the volume frees any age`)
+	if !perFile {
+		return
+	}
+	for _, path := range rep.TooNew {
+		fmt.Fprintf(out, "skipped %s: changed too recently\n", path)
 	}
 }
 

@@ -20,6 +20,7 @@ import (
 	"github.com/zeebo/blake3"
 
 	"github.com/mbertschler/squirrel/index"
+	"github.com/mbertschler/squirrel/sqlitefiles"
 )
 
 // restorePlacer lands restored files in a target tree. Each file streams
@@ -38,6 +39,8 @@ type restorePlacer struct {
 	preserve bool
 	// inFolder is set where target is the volume's own folder.
 	inFolder bool
+	// restore is set in a restore, and unset in a sync's fetch.
+	restore, dryRun bool
 	// landed maps the folded spelling of each path holding its content to
 	// that path.
 	landed  map[string]string
@@ -157,12 +160,19 @@ func holdsSize(path string, size int64) bool {
 // holds anything else, or lies below a file, fails, unless this restore put it
 // there under another spelling, which place answers for. So does a side file
 // whose database is on the disk in a version this restore neither placed nor
-// found right, which takes the database to be judged first.
+// found right, which takes the database to be judged first. Where no file is at
+// rel, the files beside it move away first, so a restored one of them can land.
 func (pl restorePlacer) settled(rep *Report, rel string, size int64, want []byte) bool {
 	if HoldsContent(pl.path(rel), size, want) {
 		pl.land(rel)
 		rep.Transfer.Checked++
 		return true
+	}
+	if _, err := os.Lstat(pl.path(rel)); errors.Is(err, os.ErrNotExist) && !pl.dryRun {
+		if err := pl.moveSideFiles(rel, func() error { return nil }); err != nil {
+			recordRestoreFailure(rep, rel, err)
+			return true
+		}
 	}
 	if pl.preserve || pl.hasLanded(pl.path(rel)) {
 		return false
@@ -185,8 +195,8 @@ func (pl restorePlacer) settled(rep *Report, rel string, size int64, want []byte
 // databaseOf is the path of the SQLite database whose changes the file at rel
 // holds, by its name.
 func databaseOf(rel string) (string, bool) {
-	for _, suffix := range []string{"-wal", "-shm", "-journal"} {
-		if db, ok := strings.CutSuffix(rel, suffix); ok {
+	for _, ending := range sqlitefiles.Endings {
+		if db, ok := strings.CutSuffix(rel, ending); ok {
 			return db, true
 		}
 	}
@@ -277,8 +287,17 @@ func (pl restorePlacer) commit(rel, dst, tmp string) error {
 }
 
 func (pl restorePlacer) takePath(rel, dst, tmp string, root *os.Root) error {
+	if pl.restore {
+		if err := pl.sideFileError(rel); err != nil {
+			return err
+		}
+	}
 	if pl.preserve {
-		if err := pl.backupExisting(rel, dst); err != nil {
+		err := pl.moveSideFiles(rel, func() error {
+			_, err := pl.backupExisting(rel, dst)
+			return err
+		})
+		if err != nil {
 			return err
 		}
 	}
@@ -303,31 +322,55 @@ func (pl restorePlacer) takePath(rel, dst, tmp string, root *os.Root) error {
 // bytes — the local-side counterpart of a mirror's .squirrel-history. The
 // caller has already refused any non-regular destination, so dst is absent
 // or a regular file here.
-func (pl restorePlacer) backupExisting(rel, dst string) error {
+func (pl restorePlacer) backupExisting(rel, dst string) (string, error) {
 	if _, err := os.Lstat(dst); errors.Is(err, os.ErrNotExist) {
-		return nil
+		return "", nil
 	} else if err != nil {
-		return fmt.Errorf("stat existing %s: %w", rel, err)
+		return "", fmt.Errorf("stat existing %s: %w", rel, err)
 	}
 	backup, err := pl.freeHistoryPath(rel)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if err := os.MkdirAll(filepath.Dir(backup), 0o755); err != nil {
-		return fmt.Errorf("create restore-history dir: %w", err)
+		return "", fmt.Errorf("create restore-history dir: %w", err)
 	}
 	if err := os.Rename(dst, backup); err != nil {
-		return fmt.Errorf("preserve overwritten %s: %w", rel, err)
+		return "", fmt.Errorf("preserve overwritten %s: %w", rel, err)
 	}
 	pl.replaced[rel] = true
-	return nil
+	return backup, nil
 }
 
-// warnReplaced says how many files on disk the restore replaced, and where the
-// old ones are.
+// moveSideFiles moves what SQLite keeps beside a database at rel to the restore
+// history, unless this restore put it there or found it right, and calls then.
+// Where a move or then fails, the moved files go back.
+func (pl restorePlacer) moveSideFiles(rel string, then func() error) (err error) {
+	for _, ending := range sqlitefiles.Endings {
+		side := pl.path(rel + ending)
+		info, statErr := os.Lstat(side)
+		if statErr != nil || !info.Mode().IsRegular() || pl.hasLanded(side) {
+			continue
+		}
+		kept, moveErr := pl.backupExisting(rel+ending, side)
+		if moveErr != nil {
+			return moveErr
+		}
+		defer func() {
+			if _, taken := os.Lstat(side); err != nil && errors.Is(taken, os.ErrNotExist) {
+				delete(pl.replaced, rel+ending)
+				err = errors.Join(err, os.Rename(kept, side))
+			}
+		}()
+	}
+	return then()
+}
+
+// warnReplaced says how many files on disk the restore moved to its history, and
+// where they are.
 func (pl restorePlacer) warnReplaced(rep *Report) {
 	if len(pl.replaced) > 0 {
-		rep.Warnings = append(rep.Warnings, fmt.Sprintf("replaced %d file(s) on disk; the old ones are in %s/run-%d/", len(pl.replaced), RestoreHistoryDirName, pl.runID))
+		rep.Warnings = append(rep.Warnings, fmt.Sprintf("replaced or moved away %d file(s) on disk; the old ones are in %s/run-%d/", len(pl.replaced), RestoreHistoryDirName, pl.runID))
 	}
 }
 

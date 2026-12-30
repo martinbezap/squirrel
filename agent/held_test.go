@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -165,6 +166,13 @@ func TestHeldAnswers(t *testing.T) {
 	}
 	if got := resp.Answers[len(cases)]; got.Held {
 		t.Errorf("a file behind a link out of the volume reads held: %+v", got)
+	}
+
+	var unlisted syncproto.HeldResponse
+	req = syncproto.HeldRequest{Volume: "pics", Files: []syncproto.HeldFile{heldFileOf("linked/never", "x")}}
+	postJSON(t, srv, "/v1/sync/held", "test-token", req, &unlisted)
+	if len(unlisted.Answers) != 1 || !strings.HasPrefix(unlisted.Answers[0].Why, "it can't look at the path") {
+		t.Errorf("a path the hub can't look at: %+v, want it said", unlisted.Answers)
 	}
 
 	beginOffload(t, srv)

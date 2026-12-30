@@ -778,9 +778,19 @@ func (s *Store) BeginIndexRunIfClear(ctx context.Context, volumeID int64, shallo
 // Returns (newID, nil, nil) when the row was inserted; (0, &blocker,
 // nil) when refused.
 func (s *Store) BeginOffloadRunIfClear(ctx context.Context, volumeID int64) (int64, *Run, error) {
+	return s.beginOnIdleVolume(ctx, volumeID, RunKindOffload, sql.NullInt64{Valid: true})
+}
+
+// BeginDeleteRunIfClear is BeginOffloadRunIfClear for the deletion of files by
+// command, which is recorded as a kind='audit' run.
+func (s *Store) BeginDeleteRunIfClear(ctx context.Context, volumeID int64) (int64, *Run, error) {
+	return s.beginOnIdleVolume(ctx, volumeID, RunKindAudit, sql.NullInt64{})
+}
+
+func (s *Store) beginOnIdleVolume(ctx context.Context, volumeID int64, kind string, shallow sql.NullInt64) (int64, *Run, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return 0, nil, fmt.Errorf("begin offload-run tx: %w", err)
+		return 0, nil, fmt.Errorf("begin run on idle volume: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
@@ -800,17 +810,17 @@ func (s *Store) BeginOffloadRunIfClear(ctx context.Context, volumeID int64) (int
 
 	res, err := tx.ExecContext(ctx, `
 		INSERT INTO runs (kind, volume_id, destination, started_at_ns, status, file_count, shallow)
-		VALUES ('offload', ?, NULL, ?, 'running', 0, 0)
-	`, volumeID, NowNs())
+		VALUES (?, ?, NULL, ?, 'running', 0, ?)
+	`, kind, volumeID, NowNs(), shallow)
 	if err != nil {
-		return 0, nil, fmt.Errorf("insert offload run: %w", err)
+		return 0, nil, fmt.Errorf("insert run: %w", err)
 	}
 	id, err := res.LastInsertId()
 	if err != nil {
-		return 0, nil, fmt.Errorf("offload run last insert id: %w", err)
+		return 0, nil, fmt.Errorf("run last insert id: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
-		return 0, nil, fmt.Errorf("commit offload run: %w", err)
+		return 0, nil, fmt.Errorf("commit run: %w", err)
 	}
 	return id, nil, nil
 }

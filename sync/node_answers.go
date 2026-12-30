@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path"
 
+	"github.com/mbertschler/squirrel/sqlitefiles"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/syncproto"
 )
@@ -27,15 +28,29 @@ func (d *nodeSyncDriver) peer() store.Peer {
 	return store.Peer{NodeID: d.peerNodeID, VolumeID: d.volID}
 }
 
+func (d *nodeSyncDriver) agreedOn(rel string) (store.Agreement, error) {
+	if d.agreesOnNothing {
+		return store.Agreement{}, nil
+	}
+	return d.store.GetAgreed(d.ctx, d.peer(), rel)
+}
+
 // takeAnswers reads the receiver's plan into the report. It records as agreed
 // what both machines have now, and the old copies, whose later version the next
-// fetch then brings.
+// fetch then brings, or whose deletion it carries out.
 func (d *nodeSyncDriver) takeAnswers(plan syncproto.PlanResponse) error {
 	var agreed []string
+	staying := d.report.Deletions.staying()
+	for _, f := range d.report.Fetch.Failed {
+		staying[f.Object] = true
+	}
 	for _, a := range plan.Dispositions {
 		content, sent := d.planned[a.Path]
 		switch {
 		case !sent:
+		case a.Disposition == syncproto.DispositionIgnored:
+			d.report.NodeIgnored = append(d.report.NodeIgnored, a.Path)
+			continue
 		case a.Disposition == syncproto.DispositionConflict:
 			if err := d.keepAs(a, content); err != nil {
 				return err
@@ -44,12 +59,19 @@ func (d *nodeSyncDriver) takeAnswers(plan syncproto.PlanResponse) error {
 			continue
 		case a.Disposition == syncproto.DispositionBehind:
 			d.report.NodeBehind = append(d.report.NodeBehind, a.Path)
+		case a.Disposition == syncproto.DispositionDeleted:
+			if !staying[a.Path] {
+				d.report.Deletions.Outdated = append(d.report.Deletions.Outdated, a.Path)
+			}
 		case a.Disposition != syncproto.DispositionAlreadyCorrect && a.Disposition != syncproto.DispositionCopyFromExisting:
 			continue
 		}
 		agreed = append(agreed, a.Path)
 	}
 	d.recordAlreadyCorrect(plan)
+	if err := d.recordDeletions(plan.Deletions); err != nil {
+		return err
+	}
 	return d.agree(agreed)
 }
 
@@ -132,15 +154,14 @@ func (d *nodeSyncDriver) renameConflict(c NodeConflict) error {
 		return err
 	}
 	here := store.FileRow{Path: c.Path, Blake3: kept.Blake3, SizeBytes: d.planned[c.Path].size}
-	confirmed := errNotAsked
-	if holdsSize(d.localPath(c.KeptAs), here.SizeBytes) {
-		confirmed = d.confirm(here)
-	}
 	folder, err := d.waitForFolder()
 	if err != nil {
 		return err
 	}
 	defer func() { _ = folder.Close() }()
+	if err := sqlitefiles.InUse(d.localPath(c.Path), d.localPath(c.Path)); err != nil {
+		return staysError{err}
+	}
 	taken, err := newFolderNames(d.vol.Path).taken(c.KeptAs)
 	if err != nil {
 		return err
@@ -149,27 +170,26 @@ func (d *nodeSyncDriver) renameConflict(c NodeConflict) error {
 		if !HoldsContent(d.localPath(c.KeptAs), here.SizeBytes, kept.Blake3) {
 			return fmt.Errorf("%s: %w", c.KeptAs, taken)
 		}
-		return d.dropConflict(here, kept, confirmed)
+		return d.dropConflict(here, kept)
 	}
 	if err := d.store.RecordRenamed(d.ctx, d.report.RunID, d.peer(), c.Path, kept); err != nil {
 		return err
 	}
-	return d.renameInFolder(c.Path, c.KeptAs)
+	return d.moveUnused(c.Path, c.KeptAs)
 }
 
 // dropConflict takes this machine's version away from its path, where an earlier
 // fetch brought the receiver's copy of it already.
-func (d *nodeSyncDriver) dropConflict(here store.FileRow, kept store.AgreedFile, confirmed error) error {
+func (d *nodeSyncDriver) dropConflict(here store.FileRow, kept store.AgreedFile) error {
 	if !HoldsContent(d.localPath(here.Path), here.SizeBytes, here.Blake3) {
 		return errEditedHere
 	}
 	if err := d.store.RecordRenamed(d.ctx, d.report.RunID, d.peer(), here.Path, kept); err != nil {
 		return err
 	}
-	aside, err := d.setAside(here.Path)
-	if err != nil {
+	if _, err := d.setAside(here.Path); err != nil {
 		return err
 	}
-	d.dropAside(aside, here, confirmed)
+	d.report.Fetch.KeptBytes += here.SizeBytes
 	return nil
 }

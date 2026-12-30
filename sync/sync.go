@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -89,6 +90,9 @@ type Options struct {
 	// explicit consent before claiming it. Mismatching markers are
 	// always refused regardless of Init.
 	Init bool
+	// ConfirmDeletions sends a machine every deletion of this one, those that wait
+	// for a person included.
+	ConfirmDeletions bool
 	// OnRunID, if non-nil, is invoked once the runs row has been
 	// allocated. Not invoked in DryRun mode (no row is written).
 	OnRunID func(runID int64)
@@ -151,6 +155,9 @@ type Report struct {
 	// .squirrel-history directory" so the user knows that content was
 	// silently filtered from the upload.
 	Warnings []string
+	// LossWarning is index.Report.LossWarning of the scan which lists the fetched
+	// files.
+	LossWarning string
 	// Fingerprints counts the fingerprints recorded for the objects and
 	// packs this run landed, which later `squirrel verify` passes compare
 	// against. Zero for other layouts; artifacts that landed without one
@@ -177,6 +184,11 @@ type Report struct {
 	// NodeBehind names the files the receiver has a later version of, which it
 	// kept: this machine's is one the receiver replaced before.
 	NodeBehind []string
+	// NodeIgnored names the files the receiver didn't take because it ignores
+	// their names.
+	NodeIgnored []string
+	// Deletions is what a sync with a machine told it about files deleted here.
+	Deletions DeletionResult
 	// Fetch is what a node sync brought here before it pushed.
 	Fetch FetchResult
 	// SnapshotErr captures a failure to take the post-sync index
@@ -406,10 +418,8 @@ func finishRunRow(ctx context.Context, s *store.Store, runID int64, status, errM
 
 // historyDirInSourceWarning returns a one-line advisory when the source
 // volume already contains a literal .squirrel-history or .squirrel-staging
-// directory. A push leaves them out so they can't pollute the destination
-// tree, but the user should know that some local content
-// is being silently skipped under a reserved name. A directory with nothing but
-// the folders of single runs is squirrel's own.
+// directory with other than the folders of single runs, which are squirrel's
+// own. What else is there is under a reserved name and stays on this machine.
 func historyDirInSourceWarning(vol *config.Volume) string {
 	for _, dir := range []string{HistoryDirName, StagingDirName} {
 		path := filepath.Join(vol.Path, dir)
@@ -419,7 +429,7 @@ func historyDirInSourceWarning(vol *config.Volume) string {
 		if holdsOnlyRunsOf(dir, path) {
 			continue
 		}
-		return fmt.Sprintf("volume %q contains a reserved %s/ directory in its source tree — its contents will not be uploaded; rename or move the directory if you want it synced",
+		return fmt.Sprintf("volume %q contains files of its own in the reserved %s/ directory — those will not be uploaded; rename or move them if you want them synced",
 			vol.Name, dir)
 	}
 	return ""
@@ -571,6 +581,9 @@ type RestoreOptions struct {
 	// Paths, when set, brings back only these volume-relative files and
 	// folders, by the rules of package pathselect.
 	Paths []string
+	// SyncNodes are the machines the folder syncs to. A restore from a machine
+	// tells them of each deleted file it brings back.
+	SyncNodes []*config.Node
 }
 
 // Restore brings a volume back to the local filesystem, recording a
@@ -671,20 +684,62 @@ func rowsToRestore(ctx context.Context, s *store.Store, volumeID int64, named pa
 	}
 	indexed := len(rows) > 0
 	rows = slices.DeleteFunc(rows, func(r store.PathDelta) bool { return !named.Takes(r.Path) })
-	for _, sel := range named.Missed() {
-		file, err := s.GetByPath(ctx, volumeID, sel)
-		if err != nil && !store.IsNotFound(err) {
-			return nil, err
-		}
-		if file.Status == store.StatusMissing && slices.Contains(named.Missed(), sel) {
-			named.Takes(sel)
-			rows = append(rows, store.PathDelta{Path: sel, ContentID: file.ContentID, Blake3: file.Blake3, SizeBytes: file.SizeBytes, MtimeNs: file.MtimeNs})
-		}
+	gone, err := namedAndGone(ctx, s, volumeID, named)
+	if err != nil {
+		return nil, err
+	}
+	for _, file := range gone {
+		rows = append(rows, store.PathDelta{Path: file.Path, ContentID: file.ContentID, Blake3: file.Blake3, SizeBytes: file.SizeBytes, MtimeNs: file.MtimeNs})
 	}
 	if !indexed && len(rows) == 0 {
 		return nil, nil
 	}
 	return rows, namedNothing(named)
+}
+
+// namedAndGone takes the named files that are missing here, or were deleted on
+// purpose, and the last version of a named path that no file has any more: an
+// index installed from a snapshot no longer knows what was deleted on purpose.
+func namedAndGone(ctx context.Context, s *store.Store, volumeID int64, named pathselect.Selection) ([]store.FileRow, error) {
+	var gone []store.FileRow
+	for _, sel := range named.Missed() {
+		if !slices.Contains(named.Missed(), sel) {
+			continue
+		}
+		versions, err := s.ListHistoryByPath(ctx, volumeID, sel)
+		if err != nil {
+			return nil, err
+		}
+		deleted, err := s.GetDeleted(ctx, volumeID, sel)
+		if err != nil {
+			return nil, err
+		}
+		i := slices.IndexFunc(versions, func(row store.FileRow) bool {
+			return row.Status == store.StatusMissing || deleted != nil && bytes.Equal(row.Blake3, deleted)
+		})
+		if i < 0 {
+			i = lastOfGonePath(versions)
+		}
+		if i >= 0 && named.Takes(sel) {
+			gone = append(gone, versions[i])
+		}
+	}
+	return gone, nil
+}
+
+// lastOfGonePath is the index of the version a path held last, where every
+// version of it was superseded, and -1 otherwise.
+func lastOfGonePath(versions []store.FileRow) int {
+	last := -1
+	for i, row := range versions {
+		if row.Status != store.StatusSuperseded {
+			return -1
+		}
+		if last < 0 || row.StatusChangedRunID.Int64 >= versions[last].StatusChangedRunID.Int64 {
+			last = i
+		}
+	}
+	return last
 }
 
 // namedNothing fails a restore where one of its paths matched no file.

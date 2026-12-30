@@ -371,6 +371,73 @@ offload_max_evidence_age = "`+c.value+`"
 	}
 }
 
+func TestLoadKeepReplacedFor(t *testing.T) {
+	cases := map[string]struct {
+		line string
+		want time.Duration
+		text string
+	}{
+		"absent":       {"", 24 * time.Hour, "24h"},
+		"zero":         {`keep_replaced_for = "0s"`, 0, "0s"},
+		"another time": {`keep_replaced_for = "90m"`, 90 * time.Minute, "1h30m"},
+		"days":         {`keep_replaced_for = "168h"`, 168 * time.Hour, "168h"},
+		"seconds":      {`keep_replaced_for = "2s"`, 2 * time.Second, "2s"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			cfg, err := Load(writeConfig(t, "[volumes.pictures]\npath = \"/tmp/pictures\"\n"+c.line+"\n"))
+			if err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			vol := cfg.Volumes["pictures"]
+			if vol.KeepReplacedFor != c.want || vol.KeepReplacedText() != c.text {
+				t.Errorf("KeepReplacedFor = %s, written %q, want %s written %q", vol.KeepReplacedFor, vol.KeepReplacedText(), c.want, c.text)
+			}
+		})
+	}
+}
+
+func TestLoadRejectsBadKeepReplacedFor(t *testing.T) {
+	for name, value := range map[string]string{"garbage": "a day", "unitless": "30", "negative": "-1h"} {
+		t.Run(name, func(t *testing.T) {
+			_, err := Load(writeConfig(t, "[volumes.pictures]\npath = \"/tmp/pictures\"\nkeep_replaced_for = \""+value+"\"\n"))
+			if err == nil {
+				t.Fatal("the config loaded")
+			}
+			for _, part := range []string{"volumes.pictures", "keep_replaced_for", `"` + value + `"`, `"24h"`} {
+				if !strings.Contains(err.Error(), part) {
+					t.Errorf("error %q doesn't name %s", err, part)
+				}
+			}
+		})
+	}
+}
+
+func TestLoadOffloadMinAge(t *testing.T) {
+	for value, want := range map[string]time.Duration{
+		"":                        7 * 24 * time.Hour,
+		`offload_min_age = "0s"`:  0,
+		`offload_min_age = "36h"`: 36 * time.Hour,
+	} {
+		cfg, err := Load(writeConfig(t, "[volumes.pictures]\npath = \"/tmp/pictures\"\n"+value+"\n"))
+		if err != nil {
+			t.Fatalf("Load %q: %v", value, err)
+		}
+		if got := cfg.Volumes["pictures"].OffloadMinAge; got != want {
+			t.Errorf("%q: OffloadMinAge = %s, want %s", value, got, want)
+		}
+	}
+}
+
+func TestLoadRejectsBadOffloadMinAge(t *testing.T) {
+	for _, value := range []string{"soon", "7d", "30", "-1h", "500ms"} {
+		_, err := Load(writeConfig(t, "[volumes.pictures]\npath = \"/tmp/pictures\"\noffload_min_age = \""+value+"\"\n"))
+		if want := `offload_min_age "` + value + `"`; err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), `"168h"`) {
+			t.Errorf("%q: error %v, want one naming the key, the value and an example", value, err)
+		}
+	}
+}
+
 func TestLoadRejectsInvalidName(t *testing.T) {
 	// Names that wouldn't survive being a filesystem subfolder are
 	// rejected at load time.
@@ -475,6 +542,20 @@ path = "/tmp/pictures"
 // the same conservative subset volumes and destinations are held to,
 // because the same string lands as an identifier in the index DB and
 // on the sync wire.
+func TestLoadRefusesADestinationNamedLikeThisMachine(t *testing.T) {
+	_, err := Load(writeConfig(t, `
+node_name = "nas"
+
+[destinations.nas]
+type = "local"
+format = "mirror"
+root = "/mnt/backup"
+`))
+	if err == nil || !strings.Contains(err.Error(), "node_name") {
+		t.Fatalf("Load = %v, want it to refuse the shared name", err)
+	}
+}
+
 func TestLoadNodeNameInvalid(t *testing.T) {
 	p := writeConfig(t, `
 node_name = "has spaces"

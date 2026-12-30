@@ -52,14 +52,21 @@ func TestDecideListed(t *testing.T) {
 				agreed = version(tc.agreed).Blake3
 			}
 			file := peerFile{digest: listed.Blake3, size: listed.SizeBytes, mtimeNs: listed.MtimeNs}
-			if got := decideListed(here, earlier, agreed, file); got != tc.want {
+			if got := decideListed(here, earlier, store.Agreement{Blake3: agreed}, file); got != tc.want {
 				t.Errorf("decideListed = %d, want %d", got, tc.want)
 			}
 		})
 	}
-	here, damaged := version("D"), version("D")
-	here.Status = present
-	if got := decideListed(here, earlier, here.Blake3, peerFile{digest: version("E").Blake3, size: damaged.SizeBytes, mtimeNs: damaged.MtimeNs}); got != fetchNothing {
-		t.Errorf("damage on the other machine = %d, want it left there", got)
+	here := version("D")
+	here.Status = missing
+	if got := decideListed(here, earlier, store.Agreement{Blake3: here.Blake3, Deleted: true}, peerFile{digest: here.Blake3}); got != fetchNothing {
+		t.Errorf("a file whose deletion was sent = %d, want it to stay sent", got)
+	}
+	underItsTime := peerFile{digest: version("E").Blake3, size: here.SizeBytes, mtimeNs: here.MtimeNs}
+	for status, want := range map[string]fetchAction{present: fetchNothing, missing: fetchNew} {
+		here.Status = status
+		if got := decideListed(here, earlier, store.Agreement{Blake3: here.Blake3}, underItsTime); got != want {
+			t.Errorf("other bytes under the size and time of a file that is %s here = %d, want %d", status, got, want)
+		}
 	}
 }

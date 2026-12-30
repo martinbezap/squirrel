@@ -84,7 +84,8 @@ that restore them; `--dry-run` prints every path. A file replaced by a new one a
 like other old versions. Something else holds a file when one of these is true:
 
 - a file on this machine has the same content, and is still on disk with the size
-  and modification time the index recorded;
+  and modification time the index recorded. A file that waits in `.squirrel-history`
+  to be removed doesn't count;
 - another configured destination has a verified record of it that `offload`
   would accept: for an encrypted copy only while the key file and the last kit
   check hold every key it needs. When keys are why a copy doesn't count, the
@@ -176,8 +177,8 @@ and warns about them. It brings back everything `nas` has for the folder:
 
 - the files that the old laptop offloaded, so the new disk needs room for them
   too;
-- the files that other machines sent to `nas`, and the files that were deleted
-  on `laptop` on purpose, because a sync to a machine never deletes there;
+- the files that other machines sent to `nas`, and the files that were deleted on
+  `laptop` after its last sync. Files deleted before it stay away, in the history of `nas`;
 - its version of a file that the new folder already holds under that name with
   other content. The one on disk moves to `.squirrel-restore-history/run-<id>/`.
 

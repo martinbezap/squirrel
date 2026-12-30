@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/mbertschler/squirrel/config"
+	"github.com/mbertschler/squirrel/sqlitefiles"
 	"github.com/mbertschler/squirrel/store"
 )
 
@@ -32,13 +33,15 @@ type ReadinessOptions struct {
 	// same time-based staleness gate an offload would apply. Zero disables
 	// the staleness policy.
 	MaxEvidenceAge time.Duration
+	// MinAge is the volume's offload_min_age, as in Options.
+	MinAge time.Duration
 }
 
 // ReadinessReport totals what this machine's records let an offload of the
 // whole volume move right now. OffloadableFiles/Bytes are the subset of the
-// present set that passes the durability gate, an upper limit for what an
-// offload frees when a machine is required; PresentFiles/Bytes are the whole
-// gated candidate set, so a UI can render "N of M".
+// present set that passes the durability gate and is old enough, an upper limit
+// for what an offload frees when a machine is required; PresentFiles/Bytes are
+// the whole gated candidate set, so a UI can render "N of M".
 type ReadinessReport struct {
 	// Applicable is false when the volume declares no offload policy — the
 	// caller can then distinguish "nothing offloadable" from "offload not
@@ -49,7 +52,7 @@ type ReadinessReport struct {
 	PresentFiles     int
 	PresentBytes     int64
 	// RefusedFiles counts, per required target, the present files the gate
-	// refuses there, except those that stay on each machine by design.
+	// refuses there.
 	RefusedFiles map[string]int
 }
 
@@ -90,7 +93,7 @@ func Readiness(ctx context.Context, s *store.Store, opts ReadinessOptions) (Read
 		if err := ctx.Err(); err != nil {
 			return ReadinessReport{}, err
 		}
-		if row.Status != store.StatusPresent || UnderReservedSubtree(p) {
+		if row.Status != store.StatusPresent || UnderReservedSubtree(p) || sqlitefiles.SideFile(p, idx.Rows) {
 			continue
 		}
 		rep.PresentFiles++
@@ -100,11 +103,9 @@ func Readiness(ctx context.Context, s *store.Store, opts ReadinessOptions) (Read
 			return ReadinessReport{}, err
 		}
 		for _, f := range failures {
-			if f.Kind != FailureStaysHere {
-				rep.RefusedFiles[f.Target]++
-			}
+			rep.RefusedFiles[f.Target]++
 		}
-		if len(failures) == 0 {
+		if len(failures) == 0 && oldEnough(row, opts.MinAge, now) {
 			rep.OffloadableFiles++
 			rep.OffloadableBytes += row.SizeBytes
 		}

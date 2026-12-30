@@ -54,10 +54,15 @@ type verdict struct {
 	failures []Failure
 }
 
-// judge asks about rows and returns the verdict on each.
+// judge asks about rows and returns the verdict on each. Where reading the files
+// took longer than an answer lasts, those that passed are asked about once more,
+// without the reading.
 func (a *asker) judge(ctx context.Context, rows []store.FileRow) ([]verdict, error) {
 	asked := present()
-	failures, err := a.refusals(ctx, rows)
+	failures, err := a.refusals(ctx, rows, a.reads)
+	if err == nil && a.reads && asked.tooOld() {
+		asked, err = a.askAgain(ctx, rows, failures)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -66,6 +71,27 @@ func (a *asker) judge(ctx context.Context, rows []store.FileRow) ([]verdict, err
 		out[i] = verdict{asked: asked, failures: failures[i]}
 	}
 	return out, nil
+}
+
+// askAgain asks, without any reading, about the rows that failures has nothing
+// against, adds what it hears, and returns when it asked.
+func (a *asker) askAgain(ctx context.Context, rows []store.FileRow, failures [][]Failure) (moment, error) {
+	var passed []store.FileRow
+	var at []int
+	for i, row := range rows {
+		if len(failures[i]) == 0 {
+			passed, at = append(passed, row), append(at, i)
+		}
+	}
+	asked := present()
+	again, err := a.refusals(ctx, passed, false)
+	if err != nil {
+		return asked, err
+	}
+	for n, i := range at {
+		failures[i] = again[n]
+	}
+	return asked, nil
 }
 
 // expired reports whether v rests on answers too old to delete on. A trusting

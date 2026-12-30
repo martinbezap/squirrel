@@ -87,7 +87,7 @@ func (m *laptopAndHub) onRequest(intercept func(http.ResponseWriter, *http.Reque
 // further tables.
 func (m *laptopAndHub) configure(targets, tables string) {
 	m.t.Helper()
-	body := fmt.Sprintf("node_name = \"lap\"\ndb = %q\n[volumes.pics]\npath = %q\n%s\noffload_requires = [\"hub\"]\n"+
+	body := fmt.Sprintf("node_name = \"lap\"\ndb = %q\n[volumes.pics]\npath = %q\n%s\noffload_requires = [\"hub\"]\noffload_min_age = \"0s\"\n"+
 		"[nodes.hub]\nendpoint = %q\nauth = { bearer = \"test-token\" }\n%s", m.lapDB, m.pics, targets, m.endpoint, tables)
 	if err := os.WriteFile(m.lapCfg, []byte(body), 0o600); err != nil {
 		m.t.Fatal(err)
@@ -198,7 +198,7 @@ func TestCLIRestoreFromAMachineBringsFreedFilesBack(t *testing.T) {
 	out = m.lap("restore", "pics", "--in-place")
 	wantTree(t, m.pics, files)
 	wantContains(t, out, "hub → pics", "status=success", "transferred=4 ",
-		`hub holds 2 file(s) of this folder that this index doesn't have, such as "deleted.txt", "elsewhere.txt"`)
+		`hub holds 1 file(s) of this folder that this index doesn't have, such as "elsewhere.txt"`)
 	if out := m.lap("restore", "pics", "--from", "hub", "--in-place"); !strings.Contains(out, "transferred=0 already_correct=4 ") {
 		t.Errorf("the same command again:\n%s", out)
 	}

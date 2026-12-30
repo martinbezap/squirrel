@@ -67,11 +67,10 @@ succeeded. "The upload didn't error" is not evidence; a fingerprint
 that still matches months later is. When a check fails, squirrel says
 so and keeps saying so.
 
-**4 · Deleting locally never deletes the copy.**
-Squirrel never propagates a delete. Removing a file locally leaves every
-durable copy exactly where it is, and a destination keeps content the
-source no longer has. That is what makes freeing up space safe:
-`squirrel offload` removes local bytes *on purpose*, and only once the
+**4 · Deleting never loses the last copy.**
+A file you delete goes from your other machines too, while the hub's
+history and every destination keep it. Freeing up space is a decision of
+its own: `squirrel offload` removes local bytes *on purpose*, and only once the
 content is verified on every destination you required. Old photos
 leave your laptop; they don't leave your archive.
 
@@ -154,8 +153,9 @@ the evidence, not the pitch.
 
 The second axis is deletion. A tool that mirrors deletions makes
 "clear some space locally" a dangerous sentence: the copy you were
-relying on goes with it, often silently. Squirrel splits the two —
-local bytes and the durable copy are separate decisions — so freeing
+relying on goes with it, often silently. Squirrel splits the two:
+offloading frees one machine, and deleting removes the file from all
+machines while the hub's history and the destinations keep it. So freeing
 space is a normal thing to do rather than something to be careful
 about. Readers who have been burned by this will recognise it
 immediately; readers who haven't will not know to look for it, which
@@ -169,10 +169,13 @@ never make the small setup feel like the degenerate case.
 ## Decisions
 
 1. ~~**Does offload get a card?**~~ **Yes — pillar 4.** It leads with
-   the behaviour, not the mechanism: squirrel never propagates a delete,
-   and a destination keeps content the source no longer has. That is the
-   feature, and it is what makes offload safe rather than frightening.
-   The proof-gating is the second sentence, not the first.
+   the behaviour, not the mechanism: a deletion loses nothing, because
+   the hub's history and every destination keep the file. The proof-gating
+   is the second sentence, not the first.
+
+   *Amended with [sync-both-ways.md](sync-both-ways.md):* the
+   card said that squirrel never propagates a delete. Now a deletion goes
+   to every machine, and to no destination.
 
    *Amended in #189 (maintainer's call):* this originally led with the
    comparison — "most backup tools mirror a deletion, and squirrel does

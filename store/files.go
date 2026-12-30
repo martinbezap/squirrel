@@ -489,7 +489,10 @@ func upsertRowInTx(ctx context.Context, tx *sql.Tx, r FileRow, prov *Provenance)
 	default:
 		return 0, fmt.Errorf("lookup existing: %w", err)
 	}
-	return folderID, nil
+	if r.Status != StatusPresent {
+		return folderID, nil
+	}
+	return folderID, putBackTx(ctx, tx, r.VolumeID, r.Path)
 }
 
 // provColumns returns the (origin_node_id, origin_run_id) pair as
@@ -789,9 +792,15 @@ func (s *Store) ApplyIndexBatch(ctx context.Context, runID int64, entries []Inde
 // ancestor chain re-folded) inside the same transaction so the Merkle is
 // consistent with the new live set.
 func (s *Store) MarkMissing(ctx context.Context, volumeID int64, currentRunID int64) (int64, error) {
+	n, _, err := s.markMissing(ctx, volumeID, currentRunID, false)
+	return n, err
+}
+
+// markMissing is MarkMissing, and MarkLost where countLosses is set.
+func (s *Store) markMissing(ctx context.Context, volumeID, currentRunID int64, countLosses bool) (int64, []string, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return 0, fmt.Errorf("begin mark missing: %w", err)
+		return 0, nil, fmt.Errorf("begin mark missing: %w", err)
 	}
 	defer tx.Rollback()
 
@@ -805,20 +814,20 @@ func (s *Store) MarkMissing(ctx context.Context, volumeID int64, currentRunID in
 		WHERE fo.volume_id = ? AND f.status = 'present' AND f.last_seen_run_id != ?
 	`, volumeID, currentRunID)
 	if err != nil {
-		return 0, fmt.Errorf("scan affected folders: %w", err)
+		return 0, nil, fmt.Errorf("scan affected folders: %w", err)
 	}
 	var affected []int64
 	for affRows.Next() {
 		var id int64
 		if err := affRows.Scan(&id); err != nil {
 			affRows.Close()
-			return 0, err
+			return 0, nil, err
 		}
 		affected = append(affected, id)
 	}
 	if err := affRows.Err(); err != nil {
 		affRows.Close()
-		return 0, err
+		return 0, nil, err
 	}
 	affRows.Close()
 
@@ -829,21 +838,27 @@ func (s *Store) MarkMissing(ctx context.Context, volumeID int64, currentRunID in
 		) AND last_seen_run_id != ?
 	`, currentRunID, currentRunID, volumeID, currentRunID)
 	if err != nil {
-		return 0, fmt.Errorf("mark missing: %w", err)
+		return 0, nil, fmt.Errorf("mark missing: %w", err)
 	}
 	n, err := res.RowsAffected()
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	for _, id := range affected {
 		if err := recomputeFolderAndAncestors(ctx, tx, id, currentRunID); err != nil {
-			return 0, err
+			return 0, nil, err
+		}
+	}
+	var lost []string
+	if countLosses {
+		if lost, err = alarmLostTx(ctx, tx, volumeID, currentRunID); err != nil {
+			return 0, nil, err
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return 0, err
+		return 0, nil, err
 	}
-	return n, nil
+	return n, lost, nil
 }
 
 // MarkOffloaded flips the live 'present' row at (volumeID, relPath)
@@ -971,16 +986,16 @@ func (s *Store) ListPresentBelow(ctx context.Context, volumeID int64, folder str
 }
 
 // CountPresentFilesInVolume returns the number of live (status='present')
-// file rows in the volume. The peer-sync summary uses it to report the
-// already-correct count: under the Merkle walk only differing folders
-// reach /plan, so already-correct is derived as present-total minus the
-// paths the sync acted on rather than counted from the (partial)
-// disposition list.
+// file rows in the volume, those in squirrel's own directories aside. The
+// peer-sync summary uses it to report the already-correct count: under the
+// Merkle walk only differing folders reach /plan, so already-correct is derived
+// as present-total minus the paths the sync acted on rather than counted from
+// the (partial) disposition list.
 func (s *Store) CountPresentFilesInVolume(ctx context.Context, volumeID int64) (int64, error) {
 	var n int64
 	err := s.db.QueryRowContext(ctx,
 		`SELECT COUNT(*) FROM `+fileFromJoin+`
-		 WHERE f.status = 'present' AND fo.volume_id = ?`, volumeID).Scan(&n)
+		 WHERE f.status = 'present' AND fo.volume_id = ? AND `+reservedSubtreeFilter, volumeID).Scan(&n)
 	if err != nil {
 		return 0, fmt.Errorf("count present files in volume %d: %w", volumeID, err)
 	}

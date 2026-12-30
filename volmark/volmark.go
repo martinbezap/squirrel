@@ -46,6 +46,16 @@ type Marker struct {
 	Volume    string `json:"volume"`
 	Node      string `json:"node,omitempty"`
 	CreatedAt string `json:"created_at,omitempty"`
+	// LastOffload starts with the last offload that removed a file from the folder.
+	// The runs behind it are of indexes that didn't know it and took note. An index
+	// which has none of them is a copy from before.
+	LastOffload []Run `json:"last_offload,omitempty"`
+}
+
+// Run is one run, as the index that made it has it.
+type Run struct {
+	ID          int64 `json:"run"`
+	StartedAtNs int64 `json:"started_at_ns"`
 }
 
 // ErrMissing is returned by Read and Validate when the marker file
@@ -70,10 +80,11 @@ func (e *ErrMismatch) Error() string {
 func MovedError(volume, indexed, configured string) error {
 	return fmt.Errorf("volume %q: the index has its folder at %q, but the config says %q. Set `path` to %q again. "+
 		"If the folder has moved, also make the old path a link to the new one, once the new folder exists and nothing is left at the old path: `ln -s %s %s`",
-		volume, indexed, configured, indexed, shellQuote(configured), shellQuote(indexed))
+		volume, indexed, configured, indexed, ShellQuote(configured), ShellQuote(indexed))
 }
 
-func shellQuote(s string) string {
+// ShellQuote is s as one word of a shell command.
+func ShellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 

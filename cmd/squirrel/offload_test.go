@@ -37,6 +37,7 @@ func writeOffloadConfig(t *testing.T, requires []string, vaults ...string) (conf
 			fmt.Fprintf(&body, "%q", r)
 		}
 		fmt.Fprintln(&body, "]")
+		fmt.Fprintln(&body, `offload_min_age = "0s"`)
 	}
 	if len(vaults) != 0 {
 		fmt.Fprintf(&body, "sync_to = [\"%s\"]\n", strings.Join(vaults, "\", \""))
@@ -107,6 +108,40 @@ func TestCLIOffloadDryRun(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(volumeDir, "a.txt")); err != nil {
 		t.Fatalf("a.txt should survive a dry-run: %v", err)
+	}
+}
+
+// TestCLIOffloadLeavesAFreshFile: under the default offload_min_age a file that
+// was just written stays, named or not, the report says how to free it, and
+// status counts it as present and not offloadable.
+func TestCLIOffloadLeavesAFreshFile(t *testing.T) {
+	f, volumeDir := writeOffloadConfig(t, []string{"vault"}, "vault")
+	body, err := os.ReadFile(f.configPath)
+	if err != nil {
+		t.Fatalf("read config: %v", err)
+	}
+	writeTestFile(t, f.configPath, strings.Replace(string(body), `offload_min_age = "0s"`, "", 1))
+	writeTestFile(t, filepath.Join(volumeDir, "a.txt"), "alpha")
+	runCLI(t, "--config", f.configPath, "index", "pics")
+	runCLI(t, "--config", f.configPath, "sync", "pics", "--init")
+
+	out := runCLI(t, "--config", f.configPath, "offload", "pics", "a.txt", "--per-file")
+	for _, want := range []string{
+		"1 file left: changed less than 7d ago, or dated in the future (offload_min_age)",
+		"next: --older-than 1m",
+		"skipped a.txt: changed too recently",
+		"offloaded=0 not_durable=0",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("output missing %q:\n%s", want, out)
+		}
+	}
+	if out := runCLI(t, "--config", f.configPath, "status"); !strings.Contains(out, "(0 files) of 5 B present (1 files)") {
+		t.Fatalf("status counts the fresh file as offloadable:\n%s", out)
+	}
+	time.Sleep(20 * time.Millisecond)
+	if out := runCLI(t, "--config", f.configPath, "offload", "pics", "a.txt", "--older-than", "10ms"); !strings.Contains(out, "offloaded=1") {
+		t.Fatalf("--older-than does not take the place of offload_min_age:\n%s", out)
 	}
 }
 

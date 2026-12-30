@@ -1,13 +1,14 @@
 ---
 title: Offloading
-description: Delete local bytes only after proving the content is durable on every required target. The only squirrel command that deletes user data — never a blind delete.
+description: Delete local bytes only after proving the content is durable on every required target. Never a blind delete.
 ---
 
 `squirrel offload` deletes the **local** copy of files whose content is provably
 stored on every target the volume's offload policy requires — never a blind
-delete. Right before it deletes, it looks at those targets. It is the **only**
-squirrel command that deletes user data. A file it deleted here is an **offloaded** file:
-removed here to free up space, and held by those targets.
+delete. Right before it deletes, it looks at those targets. A file it deleted here is an
+**offloaded** file: removed here to free up space, and held by those targets. Your other
+machines keep it. A file that you delete yourself is
+[deleted there too](/squirrel/guides/peer-sync/#deleted-files).
 
 ```sh
 squirrel offload pictures 2019/             # a subtree
@@ -17,7 +18,8 @@ squirrel offload pictures . --dry-run       # report the gate decisions, delete 
 
 Selectors are volume-relative paths/prefixes plus `--older-than` (combinable);
 selecting the whole volume takes an explicit `.`. At least one selector is
-required.
+required. A file that changed in the last seven days
+[stays](#a-file-that-changed-lately-stays).
 
 ## The offload policy
 
@@ -33,6 +35,35 @@ offload_max_evidence_age = "720h"   # optional; default disabled
 recorded durability must cover a file's content before its bytes may go. **A
 volume without the key refuses to offload entirely.** The names share the flat
 destination/node namespace that `sync_to` uses.
+
+## A file that changed lately stays
+
+```toml
+[volumes.pictures]
+offload_min_age = "168h"   # the default; "0s" frees a file of any age
+```
+
+`offload` leaves a file that changed in the last seven days. A program may still
+have such a file open. What it writes after `offload` removed the file is lost
+without an error. A file that nobody has touched for a week is rarely open.
+
+The age is the modification time in the index. So a file that you copied in today
+with an old time counts as old, and a time in the future counts as new. `offload`
+judges the age first and asks nothing else about a file that it leaves. So a dry
+run does not say whether that file is durable. The report counts these files:
+
+```
+1 file left: changed less than 7d ago, or dated in the future (offload_min_age)
+      next: --older-than 1m frees what changed more than a minute ago; offload_min_age = "0s" under the volume frees any age
+```
+
+`--older-than` takes the place of the setting, in both directions:
+`--older-than 1h` frees a file that changed two hours ago, also one that you name.
+`--per-file` lists the files that stay.
+
+One limit is left: a file that last changed more than a week ago, and that a
+program has open and writes to for the first time after `offload`, loses what is
+written.
 
 ## Only this machine's own proof counts
 
@@ -293,20 +324,26 @@ link a destination with many objects of their own takes the longest.
 
 A peer node is asked in the same place: right before offload frees files that
 this machine's records pass for it, it asks the node which of them it still has.
-It asks about 200 files at a time and frees those before it asks about the next.
-The node's answer is used for one minute, like
-[a look](#a-required-destination-is-looked-at).
+It asks about up to 200 files and 1 GB at a time, a larger file alone, and frees
+those before it asks about the next.
 
 The node answers from its index and its disk. It has a file when its index lists
-that content at that path and a file of the same size and time is there. When
-only the time differs, it reads the file and compares the content. For `offload` it
-reads no other file, so damage that keeps size and time is for
-[a full index](/squirrel/guides/indexing/#reading-every-file-on-a-schedule) there
-to find. A
-file that the node has only under another path, or has offloaded itself, counts
-as gone. The answer covers the node's own disk and holds for the moment it is
-given. A node that doesn't require this machine can start its own offload at any
-time afterwards, and free the same file on the proof of its own targets.
+that content at that path, a file of that size is there, and it has just read
+that file in full and found that content. So a copy that is damaged under the
+same size and time keeps your file, and the refusal says so. A file that the node
+has only under another path, or has offloaded itself, counts as gone. The answer
+covers the node's own disk and holds for the moment it is given. A node that
+doesn't require this machine can start its own offload at any time afterwards,
+and free the same file on the proof of its own targets.
+
+The reading takes as long as the files are large, and offload prints nothing
+until it is done. It waits ten minutes plus a second for each 10 MB. A file
+without an answer by then stays, as do the files that offload would have asked
+about after it, and the next offload tries again. The node's answer is used for
+one minute, like [a look](#a-required-destination-is-looked-at). Where the
+reading took longer, offload asks once more about the files that passed, and the
+node goes by size and time for that second answer. Before a file goes later than
+a minute after that, the node reads it again.
 
 The node needs files of its own. Where its folder is the one on this machine,
 reached over a network share or through a link, it would answer for the very file
@@ -335,11 +372,13 @@ A node that can't be reached, or gives no answer, frees nothing. The files of a
 folder in which this machine can't make the empty folder stay too, for example
 in a read-only folder or on a full disk.
 
-On the node the question only reads. `--dry-run` asks it in the same way: it makes
-and removes the empty folders too, which sets the modification date of the folders
-around them, and writes nothing else on either machine.
+On the node the question only reads. `--dry-run` asks it too, without having it
+read any file, so it can list a file that a real run keeps as damaged. It makes
+and removes the empty folders like a real run, which sets the modification date of
+the folders around them, and writes nothing else on either machine.
 [`squirrel status`](/squirrel/reference/cli/#squirrel-status) counts what is
-offloadable from this machine's records, so offload can free less than it shows.
+offloadable from this machine's records and the files' age, so offload can free
+less than it shows.
 
 ## Trusting the last sync
 
@@ -413,6 +452,7 @@ The causes, in the order the gate applies them, then those of
 | **the node no longer has the file** | The node's answer. The coordinates line says what it found, such as `the file is gone from its disk` or `it has other content at this path`. Once the node has indexed, the next sync from this machine puts the file there again, or reports why it can't. |
 | **the node is offloading files of this volume** | The node has an offload of the volume open. Run offload again when it has ended. [A required node is asked](#a-required-node-is-asked) lists what else reads like this. |
 | **can't be reached** | No connection to the node. |
+| **did not finish reading in time** | The node had not read the files after ten minutes plus a second for each 10 MB. Run offload again. If it happens again, look at the node's disk. |
 | **gave no answer** | The node answered with an error, which the coordinates line shows. `status 404` means that it runs an older squirrel. |
 | **the answers took too long** | What the required targets said about the file was more than a minute old when it was to be deleted: a question about it took that long, the process was stopped or the laptop slept, or the clock was set back. Run offload again. |
 
@@ -436,7 +476,10 @@ The default is **disabled** (no maximum age).
 Immediately before each unlink, squirrel re-verifies the on-disk bytes against
 the indexed row — size, mtime, and BLAKE3, with symlink-refusing traversal — and
 skips loudly on any difference: the disk is newer than the index, and unindexed
-bytes are never deleted. The [durability gate](#the-durability-gate) is asked once
+bytes are never deleted. A [database that a program has
+open](/squirrel/guides/peer-sync/#a-database-that-a-program-has-open), or whose
+`-wal` or `-journal` file has writes it may lack, stays too, and offload never picks the
+files beside a database. The [durability gate](#the-durability-gate) is asked once
 more for the file at the same point, so a proof that `squirrel verify` withdraws
 while offload runs keeps the file. The look and the question to the nodes are
 repeated there, for this file alone, once they are

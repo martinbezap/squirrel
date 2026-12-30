@@ -478,7 +478,9 @@ CREATE INDEX idx_remote_paths_unsettled ON remote_paths (destination)
 ```
 
 - **A displaced version has a derived location.** It sits at
-  `.squirrel-history/run-<displaced_run_id>/<path>`.
+  `.squirrel-history/run-<displaced_run_id>/<path>`. The folder's own history
+  is written to the same paths as in the folder, and is recorded there like any
+  live file (`design/sync-both-ways.md`, section 8).
 - **Directory moves keep that rule true.** When a directory is displaced
   because a file replaced it, every live row under the directory moves with it
   and gets the same `displaced_run_id`.
@@ -520,7 +522,7 @@ is treated as changed behind squirrel's back: its row becomes `lost` and the pat
 
 A push that marks a recorded version `lost` may be the only one to see the
 loss, and the next `verify` reports it ("Verify", section 6). A `lost` version
-whose content no `present` file of the volume outside the reserved subtrees
+whose content no `present` file of the volume, in the folder or its history,
 holds, and no push can therefore write again, latches the destination's alarm,
 the one a verify finding latches. Content the volume still holds, at any path,
 raises nothing, so emptying a mirror folder on purpose stays quiet, except for

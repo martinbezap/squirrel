@@ -30,7 +30,8 @@ received it can't come back from there: the restore names it as failed and ends
 Paths after the volume name narrow the restore to the files at those paths and
 every file below a named folder. They are relative to the volume, as for
 [`offload`](/squirrel/guides/offloading/), and `.` names the whole folder. No
-other file of the folder is read or changed. They come back into a folder that
+other file of the folder is read or changed, but for the
+[files beside a database](#sqlite-databases). They come back into a folder that
 holds files without a flag, and nothing there is replaced: a path that holds
 other content stays and is named as failed, also by `--dry-run`, and the restore
 ends `partial`. A path that already holds the right content counts as correct.
@@ -39,7 +40,12 @@ old ones in the folder, under `.squirrel-restore-history/run-<id>/`. The rest is
 as for the whole folder, except:
 
 - A deleted file comes back when you name the file itself, also after an index
-  run recorded it as `missing`. Naming its folder leaves it out.
+  run recorded it as `missing` or a sync passed the deletion on. From a destination,
+  this machine must have had the file, and naming its folder leaves it out. From the
+  hub, [more comes back](#deleted-files-from-a-machine).
+- From a machine, naming a folder also takes the files in it which this index records
+  as `missing` and the machine still has, in the machine's version. So a folder that you
+  deleted by mistake comes back with `--from <hub>` while its deletions still wait.
 - A path with no file to restore fails the restore before it writes any file.
 - A missing or empty folder without a marker isn't started for named paths, since
   `squirrel index` would then record all other files as deleted. `--dry-run`
@@ -52,15 +58,13 @@ as for the whole folder, except:
   usual warning.
 - A mirror restores a file from its history too, once a sync moved it there. A
   mirror that this index has no record for is read as it is now.
+- A file that no longer is at its path, such as one a laptop added and deleted
+  again between two backups of the hub, comes back with its last version when you
+  name it. That also works with an index installed from a snapshot.
 - On a disk that ignores case, a name that differs only in case is the same
   file. With `--in-place`, naming the old spelling of a renamed file replaces the
   renamed one, which moves to `.squirrel-restore-history/`. Without it, and in
   another folder given with `--to`, it stays and that path fails.
-- The side files of a SQLite database, which end in `-wal`, `-shm` or
-  `-journal`, belong to one version of it. While the disk holds another version,
-  they stay out and are named as failed, also with `--to`: the next program that
-  opens the database would work their old changes into it. Name the database with
-  them, so that the restore compares it.
 
 ## Flags
 
@@ -86,7 +90,8 @@ squirrel restore photos --from nas --in-place
 Which files it fetches depends on what this machine's index knows:
 
 - **A folder new to the index**, one it has never synced anywhere and offloaded
-  nothing in: every file that the other machine holds for it. This
+  nothing in: every file that the other machine holds for it, except the
+  [files beside a database](/squirrel/guides/peer-sync/#a-database-that-a-program-has-open). This
   [rebuilds a lost machine](/squirrel/guides/disasters/#rebuilding-a-machine-from-its-hub).
 - **Any other folder:** the `present` and `offloaded` files of this index, as
   from a destination. After a whole-computer restore or `db restore` with an older copy of the
@@ -123,6 +128,26 @@ disk has them, run `squirrel index <folder>` there first.
 Both machines need a version of squirrel that knows this. Every machine with a
 token can list and read every folder of the machine it has the token for.
 
+### Deleted files from a machine
+
+A named path also brings back what was [deleted](/squirrel/guides/peer-sync/#deleted-files)
+and is in that machine's history, whether or not this machine ever had it:
+
+- a deleted file, or
+- every deleted file below a folder of which the other machine has no file left.
+
+A named folder that still has files there keeps its deleted files away. A warning counts
+them and names a few; name a file, or a folder below of which nothing is left, to bring it
+back. A restore without a path, or of `.`, brings back no deleted file, and a warning
+counts the files that the index records as `missing`.
+
+In the folder itself, a file restored this way counts as put back on purpose: the next
+index run and sync send it, and every machine gets it again. With `--to` you get a copy,
+and the file stays deleted. When the other machine's copy is damaged or gone, the file is
+named as failed and nothing is written at its path. When this machine's index, or the
+other one's, is older than their last sync, the restore writes nothing and asks you to
+sync first.
+
 ## A missing or empty folder
 
 If a volume lies on a disk of its own, mount that disk first. Otherwise a volume
@@ -135,8 +160,10 @@ elsewhere first, or restore with `--to`.
 and holds none of the volume's files, so a new or unmounted disk is never recorded as
 having lost them all.
 
-A folder that was emptied but kept its marker counts as emptied on purpose: the
-next index records the files as `missing`. An encrypted destination then restores
+A folder that was emptied but kept its marker is taken as it is: the next index
+records the files as `missing`, and on a machine that others sync to it
+[warns that they are gone](/squirrel/guides/peer-sync/#a-file-that-vanishes-from-the-hub).
+An encrypted destination then restores
 nothing, and the report warns with the number of files recorded as deleted. An
 index snapshot from before brings them back:
 `squirrel restore --whole-computer --from <destination> --snapshot <name> --execute`.
@@ -172,8 +199,9 @@ A restore that replaces a file in the volume's folder first moves it to
 covers edits which no sync has carried yet. A file saved at the very moment the
 restore replaces it stays at its path: the restore names it as failed, and the
 version from before the save is in that history. The report says how many files on
-disk were replaced and in which folder the old ones are. A `--to` that leads to
-the volume's folder, also through a link, is a restore into that folder.
+disk were replaced or moved away and in which folder the old ones are. A `--to`
+that leads to the volume's folder, also through a link, is a restore into that
+folder.
 
 A restore into the volume's folder and an
 [offload](/squirrel/guides/offloading/) of it exclude each other: the second one
@@ -189,6 +217,22 @@ unless it is offloaded. A file with a
 this error every time. Once it names only files that
 `squirrel tombstone <folder>` lists as gone forever, the rest is back: run
 `squirrel index` and carry on.
+
+### SQLite databases
+
+SQLite keeps files beside a database, named after it with `-wal`, `-shm` or
+`-journal` added. They belong to one version of it, and a program that opens
+another version works them into that and breaks it. So also without `--in-place`,
+and in a folder given with `--to`:
+
+- Where a restore brings the database, those on the disk move to
+  `.squirrel-restore-history/` first.
+- Where the disk holds a database that the restore neither replaces nor finds
+  right, those of the backup stay out and are named as failed. So it is for a
+  database that you didn't name, or whose copy is damaged or doesn't arrive.
+
+Close the programs that have files of the folder open before a restore: what they
+save afterwards can fail, or go into the old files in the history.
 
 ## Mirrors
 

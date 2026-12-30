@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/pelletier/go-toml/v2"
+
+	"github.com/mbertschler/squirrel/pathselect"
 )
 
 // EnvVar is the environment variable that overrides the default config path.
@@ -47,6 +49,9 @@ type Config struct {
 	// not set in the config; the store falls back to os.Hostname() when
 	// inserting the self row at first migration. Must match nameRE.
 	NodeName string
+	// IgnoredNames are the file names this machine leaves out of its index, its
+	// backups and what it takes from other machines.
+	IgnoredNames pathselect.Names
 	// Volumes is keyed by volume name. Names match nameRE.
 	Volumes map[string]*Volume
 	// Destinations is keyed by destination name. Names match nameRE.
@@ -75,6 +80,8 @@ type Volume struct {
 	Name   string
 	Path   string   // absolute, ~ expanded
 	SyncTo []string // destination names declared on this volume
+	// Ignored is Config.IgnoredNames.
+	Ignored pathselect.Names
 	// KeyFile is where the key file lies, beside the config.
 	KeyFile string
 	// OffloadRequires is the volume's offload policy: the target names
@@ -99,6 +106,14 @@ type Volume struct {
 	// refused (fail-closed); it pairs with periodic re-verification
 	// (`squirrel verify`, scrub) that re-stamps fresh evidence.
 	OffloadMaxEvidenceAge time.Duration
+	// KeepReplacedFor is how long a file that a sync replaced or deleted stays in
+	// the folder's .squirrel-history, on a machine that no other syncs to. Load
+	// sets DefaultKeepReplacedFor where the config names none. Zero removes the
+	// file in the sync that set it aside.
+	KeepReplacedFor time.Duration
+	// OffloadMinAge is how long ago a file must have changed last for offload
+	// to free it. Zero means any age.
+	OffloadMinAge time.Duration
 	// SyncEvery is the agent-scheduler cadence for full syncs of this
 	// volume. Zero means "no scheduled sync" — the agent never auto-
 	// triggers a sync for this volume; manual `squirrel sync` still
@@ -233,6 +248,7 @@ func IsMissing(err error) bool {
 type rawConfig struct {
 	DB           string                    `toml:"db"`
 	NodeName     string                    `toml:"node_name"`
+	IgnoredNames *[]string                 `toml:"ignored_names"`
 	Volumes      map[string]rawVolume      `toml:"volumes"`
 	Destinations map[string]map[string]any `toml:"destinations"`
 	Nodes        map[string]rawNode        `toml:"nodes"`
@@ -245,6 +261,8 @@ type rawVolume struct {
 	SyncTo                []string `toml:"sync_to"`
 	OffloadRequires       []string `toml:"offload_requires"`
 	OffloadMaxEvidenceAge string   `toml:"offload_max_evidence_age"`
+	KeepReplacedFor       string   `toml:"keep_replaced_for"`
+	OffloadMinAge         string   `toml:"offload_min_age"`
 	SyncEvery             string   `toml:"sync_every"`
 	IndexEvery            string   `toml:"index_every"`
 }
@@ -268,6 +286,10 @@ func (r *rawConfig) resolve(path string) (*Config, error) {
 			return nil, fmt.Errorf("node_name %q is invalid (must match %s)", r.NodeName, nameRE)
 		}
 		cfg.NodeName = r.NodeName
+	}
+	var err error
+	if cfg.IgnoredNames, err = resolveIgnoredNames(r.IgnoredNames); err != nil {
+		return nil, err
 	}
 	for name, raw := range r.Destinations {
 		dest, err := resolveDestination(name, raw)
@@ -293,11 +315,15 @@ func (r *rawConfig) resolve(path string) (*Config, error) {
 		}
 		cfg.Nodes[name] = node
 	}
+	if _, clash := cfg.Destinations[cfg.NodeName]; clash {
+		return nil, fmt.Errorf("destinations.%s: name is this machine's node_name — the alarm about lost files has that name", cfg.NodeName)
+	}
 	for name, raw := range r.Volumes {
 		vol, err := resolveVolume(name, raw, cfg.Destinations, cfg.Nodes)
 		if err != nil {
 			return nil, fmt.Errorf("volumes.%s: %w", name, err)
 		}
+		vol.Ignored = cfg.IgnoredNames
 		cfg.Volumes[name] = vol
 	}
 	if r.Agent != nil {
@@ -345,6 +371,14 @@ func resolveVolume(name string, raw rawVolume, dests map[string]*Destination, no
 	if err != nil {
 		return nil, err
 	}
+	keepReplacedFor, err := parseKeepReplacedFor(raw.KeepReplacedFor)
+	if err != nil {
+		return nil, err
+	}
+	offloadMinAge, err := parseOffloadMinAge(raw.OffloadMinAge)
+	if err != nil {
+		return nil, err
+	}
 	syncEvery, err := parseVolumeCadence("sync_every", raw.SyncEvery)
 	if err != nil {
 		return nil, err
@@ -366,6 +400,8 @@ func resolveVolume(name string, raw rawVolume, dests map[string]*Destination, no
 		SyncTo:                raw.SyncTo,
 		OffloadRequires:       raw.OffloadRequires,
 		OffloadMaxEvidenceAge: offloadMaxEvidenceAge,
+		KeepReplacedFor:       keepReplacedFor,
+		OffloadMinAge:         offloadMinAge,
 		SyncEvery:             syncEvery,
 		IndexEvery:            indexEvery,
 	}, nil
@@ -387,6 +423,50 @@ func parseOffloadMaxEvidenceAge(raw string) (time.Duration, error) {
 	}
 	if dur < time.Second {
 		return 0, fmt.Errorf("offload_max_evidence_age must be at least %s, got %s", time.Second, raw)
+	}
+	return dur, nil
+}
+
+// DefaultKeepReplacedFor is the keep_replaced_for of a volume that names none.
+const DefaultKeepReplacedFor = 24 * time.Hour
+
+func parseKeepReplacedFor(raw string) (time.Duration, error) {
+	if raw == "" {
+		return DefaultKeepReplacedFor, nil
+	}
+	dur, err := time.ParseDuration(raw)
+	switch {
+	case err != nil:
+		return 0, fmt.Errorf(`keep_replaced_for %q is no duration: write it like "24h", "90m" or "0s"`, raw)
+	case dur < 0:
+		return 0, fmt.Errorf(`keep_replaced_for %q is negative: write a duration of "0s" or more, such as "24h"`, raw)
+	}
+	return dur, nil
+}
+
+// KeepReplacedText is KeepReplacedFor as a config writes it, such as "24h".
+func (v *Volume) KeepReplacedText() string {
+	text := v.KeepReplacedFor.String()
+	if strings.HasSuffix(text, "m0s") {
+		text = strings.TrimSuffix(text, "0s")
+	}
+	if strings.HasSuffix(text, "h0m") {
+		text = strings.TrimSuffix(text, "0m")
+	}
+	return text
+}
+
+const defaultOffloadMinAge = 7 * 24 * time.Hour
+
+// parseOffloadMinAge parses the optional offload_min_age. Empty is a week,
+// and "0s" lets offload free a file of any age.
+func parseOffloadMinAge(raw string) (time.Duration, error) {
+	if raw == "" {
+		return defaultOffloadMinAge, nil
+	}
+	dur, err := time.ParseDuration(raw)
+	if err != nil || dur < 0 || dur > 0 && dur < time.Second {
+		return 0, fmt.Errorf(`offload_min_age %q is neither zero nor a duration of at least 1s, such as "168h" or "0s"`, raw)
 	}
 	return dur, nil
 }

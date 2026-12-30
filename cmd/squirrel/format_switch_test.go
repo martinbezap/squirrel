@@ -30,7 +30,7 @@ func TestADestinationSwitchedToTheOtherFormatFreesNothing(t *testing.T) {
 				config := writeCheckConfig(t, "")
 				declare := func(format string) {
 					body := fmt.Sprintf("node_name = \"thisnode\"\ndb = %q\n[destinations.box]\n%sformat = %q\n"+
-						"[volumes.pics]\npath = %q\nsync_to = [\"box\"]\noffload_requires = [\"box\"]\n",
+						"[volumes.pics]\npath = %q\nsync_to = [\"box\"]\noffload_requires = [\"box\"]\noffload_min_age = \"0s\"\n",
 						filepath.Join(root, "index.db"), destination, format, pics)
 					if err := os.WriteFile(config, []byte(body), 0o600); err != nil {
 						t.Fatal(err)

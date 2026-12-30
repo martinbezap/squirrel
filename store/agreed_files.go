@@ -19,20 +19,39 @@ type AgreedFile struct {
 	Blake3 []byte
 }
 
-// GetAgreed returns the version of path agreed with the peer, nil where none is.
-func (s *Store) GetAgreed(ctx context.Context, peer Peer, path string) ([]byte, error) {
-	var blake3 []byte
+// Agreement is what this machine and a peer last had in common at one path. Blake3
+// is nil where they had nothing.
+type Agreement struct {
+	Blake3 []byte
+	// Deleted is set once this machine has told the peer that the file is deleted,
+	// or has heard it from there.
+	Deleted bool
+}
+
+// GetAgreed returns what is agreed with the peer about path.
+func (s *Store) GetAgreed(ctx context.Context, peer Peer, path string) (Agreement, error) {
+	var a Agreement
 	err := s.db.QueryRowContext(ctx,
-		`SELECT blake3 FROM agreed_files WHERE peer_node_id = ? AND volume_id = ? AND path = ? AND deleted = 0`,
-		peer.NodeID, peer.VolumeID, path).Scan(&blake3)
+		`SELECT blake3, deleted FROM agreed_files WHERE peer_node_id = ? AND volume_id = ? AND path = ?`,
+		peer.NodeID, peer.VolumeID, path).Scan(&a.Blake3, &a.Deleted)
 	if err != nil && !IsNotFound(err) {
-		return nil, fmt.Errorf("agreed version of %q: %w", path, err)
+		return Agreement{}, fmt.Errorf("agreed version of %q: %w", path, err)
 	}
-	return blake3, nil
+	return a, nil
 }
 
 // Agree records the files as agreed with the peer.
 func (s *Store) Agree(ctx context.Context, peer Peer, files []AgreedFile) error {
+	return s.agree(ctx, peer, files, false)
+}
+
+// AgreeDeleted records the paths as deleted with the peer's knowledge, or about to
+// be, each with the content it had.
+func (s *Store) AgreeDeleted(ctx context.Context, peer Peer, files []AgreedFile) error {
+	return s.agree(ctx, peer, files, true)
+}
+
+func (s *Store) agree(ctx context.Context, peer Peer, files []AgreedFile, deleted bool) error {
 	if len(files) == 0 {
 		return nil
 	}
@@ -42,45 +61,46 @@ func (s *Store) Agree(ctx context.Context, peer Peer, files []AgreedFile) error 
 	}
 	defer tx.Rollback()
 	for _, f := range files {
-		if err := agreeTx(ctx, tx, peer, f); err != nil {
+		if err := agreeTx(ctx, tx, peer, f, deleted); err != nil {
 			return err
 		}
 	}
 	return tx.Commit()
 }
 
-const replaceOtherAgreement = `
-	ON CONFLICT (peer_node_id, volume_id, path) DO UPDATE SET blake3 = excluded.blake3, deleted = 0
-	WHERE blake3 != excluded.blake3 OR deleted != 0`
-
-func agreeTx(ctx context.Context, tx *sql.Tx, peer Peer, f AgreedFile) error {
-	_, err := tx.ExecContext(ctx,
-		`INSERT INTO agreed_files (peer_node_id, volume_id, path, blake3, deleted) VALUES (?, ?, ?, ?, 0)`+replaceOtherAgreement,
-		peer.NodeID, peer.VolumeID, f.Path, f.Blake3)
+func agreeTx(ctx context.Context, tx *sql.Tx, peer Peer, f AgreedFile, deleted bool) error {
+	_, err := tx.ExecContext(ctx, `
+		INSERT INTO agreed_files (peer_node_id, volume_id, path, blake3, deleted) VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT (peer_node_id, volume_id, path) DO UPDATE SET blake3 = excluded.blake3, deleted = excluded.deleted
+		WHERE blake3 != excluded.blake3 OR deleted != excluded.deleted`,
+		peer.NodeID, peer.VolumeID, f.Path, f.Blake3, deleted)
 	if err != nil {
 		return fmt.Errorf("agree on %q: %w", f.Path, err)
 	}
 	return nil
 }
 
-// AgreeBelow records every present file in the folder and below it as agreed with
-// the peer, whose folder has the deep digest. It records nothing where this
+// ListUnagreedBelow lists the present files in the folder and below it which aren't
+// agreed with the peer, whose folder has the deep digest. It lists none where this
 // machine's folder has another one by now.
-func (s *Store) AgreeBelow(ctx context.Context, peer Peer, folder string, deep []byte) error {
-	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO agreed_files (peer_node_id, volume_id, path, blake3, deleted)
-		SELECT ?1, fo.volume_id, `+pathFromFolderAndName+`, c.blake3, 0
-		FROM `+fileFromJoin+`
+func (s *Store) ListUnagreedBelow(ctx context.Context, peer Peer, folder string, deep []byte) ([]AgreedFile, error) {
+	files, err := queryRows(ctx, s.db, `
+		SELECT `+pathFromFolderAndName+`, c.blake3 FROM `+fileFromJoin+`
 		WHERE f.status = 'present' AND fo.volume_id = ?2
 		  AND (fo.path = ?3 OR (fo.path > ?3 || '/' AND fo.path < ?3 || '0'))
 		  AND EXISTS (SELECT 1 FROM folders d WHERE d.volume_id = ?2 AND d.path = ?3 AND d.deep_blake3 = ?4)
 		  AND NOT EXISTS (SELECT 1 FROM agreed_files a WHERE a.peer_node_id = ?1 AND a.volume_id = ?2
-		                  AND a.path = `+pathFromFolderAndName+` AND a.blake3 = c.blake3 AND a.deleted = 0)`+replaceOtherAgreement,
-		peer.NodeID, peer.VolumeID, folder, deep)
+		                  AND a.path = `+pathFromFolderAndName+` AND a.blake3 = c.blake3 AND a.deleted = 0)`,
+		scanAgreedFile, peer.NodeID, peer.VolumeID, folder, deep)
 	if err != nil {
-		return fmt.Errorf("agree on the folder %q: %w", folder, err)
+		return nil, fmt.Errorf("list what is not agreed in the folder %q: %w", folder, err)
 	}
-	return nil
+	return files, nil
+}
+
+func scanAgreedFile(row rowScanner) (AgreedFile, error) {
+	var f AgreedFile
+	return f, row.Scan(&f.Path, &f.Blake3)
 }
 
 // ForgetAgreed drops every agreement with the peer.
@@ -90,6 +110,22 @@ func (s *Store) ForgetAgreed(ctx context.Context, peer Peer) error {
 		return fmt.Errorf("forget the agreed versions: %w", err)
 	}
 	return nil
+}
+
+// ForgetSharedState drops what this machine agreed on with every peer about the
+// volume, and which of its paths were deleted.
+func (s *Store) ForgetSharedState(ctx context.Context, volumeID int64) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin forgetting: %w", err)
+	}
+	defer tx.Rollback()
+	for _, statement := range forgetAgreements {
+		if _, err := tx.ExecContext(ctx, statement+` WHERE volume_id = ?`, volumeID); err != nil {
+			return fmt.Errorf("forget what was agreed: %w", err)
+		}
+	}
+	return tx.Commit()
 }
 
 // RecordFetched records that run runID put the peer's version of a path into its
@@ -122,7 +158,10 @@ func (s *Store) supersedeAndAgree(ctx context.Context, runID int64, peer Peer, p
 		peer.NodeID, peer.VolumeID, path); err != nil {
 		return fmt.Errorf("drop the agreed version of %q: %w", path, err)
 	}
-	if err := agreeTx(ctx, tx, peer, agreed); err != nil {
+	if err := putBackTx(ctx, tx, peer.VolumeID, agreed.Path); err != nil {
+		return err
+	}
+	if err := agreeTx(ctx, tx, peer, agreed, false); err != nil {
 		return err
 	}
 	return tx.Commit()

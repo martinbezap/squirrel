@@ -101,7 +101,7 @@ func newRestorePlacer(vol *config.Volume, run restoreRun, opts RestoreOptions) r
 		target = opts.ToPath
 	}
 	preserve := run.inPlace && (opts.InPlace || !run.named.Narrowed())
-	return restorePlacer{target: target, runID: run.id, preserve: preserve, inFolder: run.inPlace, landed: map[string]string{}, replaced: map[string]bool{}}
+	return restorePlacer{target: target, runID: run.id, preserve: preserve, inFolder: run.inPlace, restore: true, dryRun: opts.DryRun, landed: map[string]string{}, replaced: map[string]bool{}}
 }
 
 // finishRestore writes a restore run's terminal state. A fatal error
@@ -168,21 +168,23 @@ func (ar *archiveRestore) run(ctx context.Context, rep *Report) error {
 	if err != nil {
 		return err
 	}
-	objects, packs, err := ar.classify(ctx, wanted)
-	if err != nil {
-		return err
-	}
-	for _, c := range objects {
-		if ctx.Err() != nil {
-			break
+	for _, sideFiles := range []bool{false, true} {
+		objects, packs, err := ar.classify(ctx, pathsOf(wanted, sideFiles))
+		if err != nil {
+			return err
 		}
-		ar.restoreObject(ctx, rep, c)
-	}
-	for _, g := range packs {
-		if ctx.Err() != nil {
-			break
+		for _, c := range objects {
+			if ctx.Err() != nil {
+				break
+			}
+			ar.restoreObject(ctx, rep, c)
 		}
-		ar.restorePack(ctx, rep, g)
+		for _, g := range packs {
+			if ctx.Err() != nil {
+				break
+			}
+			ar.restorePack(ctx, rep, g)
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -238,6 +240,20 @@ func (ar *archiveRestore) leaveOutHeld(ctx context.Context, rep *Report, content
 		}
 	}
 	return slices.DeleteFunc(contents, func(c restoreContent) bool { return len(c.paths) == 0 }), nil
+}
+
+// pathsOf keeps of the contents the paths which are side files of a database, or
+// those which aren't. A restore brings the latter first: a side file lands only
+// once its database has.
+func pathsOf(contents []restoreContent, sideFiles bool) []restoreContent {
+	out := slices.Clone(contents)
+	for i := range out {
+		out[i].paths = slices.DeleteFunc(slices.Clone(out[i].paths), func(p restorePath) bool {
+			_, side := databaseOf(p.rel)
+			return side != sideFiles
+		})
+	}
+	return slices.DeleteFunc(out, func(c restoreContent) bool { return len(c.paths) == 0 })
 }
 
 // classify splits the resolved contents into standalone objects and

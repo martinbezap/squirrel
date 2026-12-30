@@ -2,13 +2,14 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/mbertschler/squirrel/offload"
+	"github.com/mbertschler/squirrel/store"
 	squirrelsync "github.com/mbertschler/squirrel/sync"
 )
 
@@ -103,11 +104,11 @@ func TestRestoreFromAMachineBringsBackAnIndexedDeletionNamedByItself(t *testing.
 
 func TestRestoreFromAMachineOfAFolderWithOnlyLeftOutFilesWritesNothing(t *testing.T) {
 	p := newDroppedPair(t)
-	p.laptopHas(t, map[string]string{"a.txt": "alpha", "dir/b.txt": "beta"})
+	p.laptopHas(t, map[string]string{"a.txt": "alpha"})
 	p.pushOK(t)
 	remove(t, filepath.Join(p.laptopVol.Path, "a.txt"))
-	remove(t, filepath.Join(p.laptopVol.Path, "dir", "b.txt"))
 	p.indexLaptop(t)
+	p.desktopSends(t, map[string]string{"dir/b.txt": "beta"})
 
 	rep, err := p.restoreNamed("a.txt", "dir")
 
@@ -189,13 +190,12 @@ func TestRestoreOfNamedPathsFromAMachineWithoutInPlace(t *testing.T) {
 
 func TestRestoreFromAMachineLeavesOutTheSideFileOfANewerDatabase(t *testing.T) {
 	p := newDroppedPair(t)
-	p.laptopHas(t, map[string]string{"edited.db": "old rows", "edited.db-wal": "old changes", "same.db": "same rows", "same.db-wal": "same changes"})
+	// A push leaves side files out, so copy.txt is how the hub gets the bytes of same.db-wal.
+	p.laptopHas(t, map[string]string{"edited.db": "old rows", "edited.db-wal": "old changes", "same.db": "same rows", "same.db-wal": "same changes", "copy.txt": "same changes"})
 	p.pushOK(t)
 	in := func(rel string) string { return filepath.Join(p.laptopVol.Path, rel) }
 	remove(t, in("edited.db-wal"))
-	if got := p.offloadOne(t, "same.db-wal", false); got != offload.OutcomeOffloaded {
-		t.Fatalf("offload = %v, want it freed: a machine restores offloaded files first", got)
-	}
+	p.markOffloaded(t, "same.db-wal")
 	writeFile(t, in("edited.db"), "newer rows")
 
 	rep, err := squirrelsync.RestoreFromNode(context.Background(), p.laptop, p.laptopVol, p.node,
@@ -207,4 +207,29 @@ func TestRestoreFromAMachineLeavesOutTheSideFileOfANewerDatabase(t *testing.T) {
 	requireContent(t, in("edited.db"), "newer rows")
 	requireAbsent(t, in("edited.db-wal"))
 	requireContent(t, in("same.db-wal"), "same changes")
+}
+
+// markOffloaded records the laptop's file as freed and takes it from its disk.
+// A machine restores offloaded files first, and `squirrel offload` picks no side
+// file.
+func (p *droppedPair) markOffloaded(t *testing.T, rel string) {
+	t.Helper()
+	ctx := context.Background()
+	v, err := p.laptop.GetVolumeByName(ctx, p.laptopVol.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row, err := p.laptop.GetByPath(ctx, v.ID, rel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, _, err := p.laptop.BeginOffloadRunIfClear(ctx, v.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(p.laptop.MarkOffloaded(ctx, v.ID, rel, row.ContentID, run),
+		p.laptop.FinishRun(ctx, run, store.RunStatusSuccess, "", 1)); err != nil {
+		t.Fatal(err)
+	}
+	remove(t, filepath.Join(p.laptopVol.Path, rel))
 }

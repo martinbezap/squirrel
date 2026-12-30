@@ -222,7 +222,7 @@ func TestRestoreAfterAnOlderIndexLeavesAMissingFileOut(t *testing.T) {
 				t.Fatalf("restore = (%+v, %v)", rep.Transfer, err)
 			}
 			requireAbsent(t, text)
-			if warned := strings.Join(rep.Warnings, "\n"); !strings.Contains(warned, `doesn't have, such as "text"`) {
+			if warned := strings.Join(rep.Warnings, "\n"); !strings.Contains(warned, `file(s) as missing, such as "text"`) {
 				t.Errorf("warnings = %q, want text named as left out", rep.Warnings)
 			}
 			if _, err := p.restoreNamed("text"); err != nil {
@@ -383,7 +383,7 @@ func TestRestoreFromAMachineSaysWhatItReplaced(t *testing.T) {
 
 	rep, err := p.restoreFromHub()
 
-	want := fmt.Sprintf("replaced 1 file(s) on disk; the old ones are in %s/run-%d/", RestoreHistoryDirName, rep.RunID)
+	want := fmt.Sprintf("replaced or moved away 1 file(s) on disk; the old ones are in %s/run-%d/", RestoreHistoryDirName, rep.RunID)
 	if err != nil || !slices.Contains(rep.Warnings, want) {
 		t.Fatalf("restore = (%q, %v), want %q", rep.Warnings, err, want)
 	}

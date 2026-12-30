@@ -110,9 +110,14 @@ replaced. They are moved there first, never deleted.
   audit trail.
 - It is **filtered out** of all subsequent comparisons, so it does not grow
   listing time or get uploaded back.
-- A directory literally called `.squirrel-history` in your source volume is also
-  filtered (with a warning), to keep the reserved name out of the destination
-  tree by accident.
+- Of a directory literally called `.squirrel-history` in your source volume, only
+  what lies in `run-…` folders is copied. Anything else is filtered (with a
+  warning), to keep the reserved name out of the destination tree by accident.
+
+A sync also copies the folder's own `.squirrel-history/` to the mirror, at the
+same paths, so [old versions are in the backup too](/squirrel/reference/on-disk-layout/#the-history-goes-to-the-backups).
+Where a name is already taken by a file squirrel has no record of, that file
+moves aside first.
 
 Files removed locally remain at the destination.
 

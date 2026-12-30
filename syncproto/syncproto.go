@@ -51,7 +51,7 @@
 package syncproto
 
 import (
-	"path"
+	"errors"
 	"strconv"
 )
 
@@ -92,17 +92,23 @@ const DispositionCopyFromExisting = "copy-from-existing"
 // as partial.
 const DispositionBehind = "behind"
 
+// DispositionDeleted — the file at the path was deleted on purpose. For an entry,
+// the receiver had the initiator's version before: no bytes move, the initiator
+// removes its file with its next sync, and ends this one as partial. For a deletion,
+// the receiver has no file at the path any more, and keeps the content in its history.
+const DispositionDeleted = "deleted"
+
+// DispositionKept — the receiver doesn't delete the file: it has another version at
+// the path, or can't keep the content of the deletion.
+const DispositionKept = "kept"
+
+// DispositionIgnored — the receiver ignores files of this name and takes none.
+// The initiator ends its run as partial.
+const DispositionIgnored = "ignored"
+
 // ProtocolVersion is the version of this package. A machine refuses a peer that
 // speaks another one, whose answers it could misread.
-const ProtocolVersion = 6
-
-// FolderViewName is the file in which a Mac keeps how it shows a folder. Each
-// machine keeps its own: a sync between machines neither sends nor takes it.
-const FolderViewName = ".DS_Store"
-
-// StaysHere reports whether a sync between machines leaves the file at the
-// volume-relative path out.
-func StaysHere(rel string) bool { return path.Base(rel) == FolderViewName }
+const ProtocolVersion = 8
 
 // BeginRequest opens a peer-sync session.
 type BeginRequest struct {
@@ -203,8 +209,20 @@ type ChildDigest struct {
 type PlanRequest struct {
 	ReceiverRunID int64        `json:"receiver_run_id"`
 	Entries       []IndexEntry `json:"entries"`
+	// Deletions are the files deleted on the initiator or, as it knows, elsewhere.
+	// The receiver handles them before the entries.
+	Deletions []DeletedFile `json:"deletions,omitempty"`
 	// DryRun asks for the answers alone: the receiver moves and copies nothing.
 	DryRun bool `json:"dry_run,omitempty"`
+}
+
+// DeletedFile is a path at which a file was deleted, and the content it had. The
+// answer to a FilesRequest without folders has its size and time as well.
+type DeletedFile struct {
+	Path      string `json:"path"`
+	Blake3Hex string `json:"blake3"`
+	SizeBytes int64  `json:"size,omitempty"`
+	MtimeNs   int64  `json:"mtime_ns,omitempty"`
 }
 
 // IndexEntry is one (path, blake3, size, mtime, origin) tuple sent from
@@ -232,6 +250,9 @@ type IndexEntry struct {
 	// Agreed is the version of the path which the initiator and the receiver
 	// last both had, as far as the initiator knows, and empty where it knows none.
 	Agreed string `json:"agreed,omitempty"`
+	// AgreedDeleted is set where the initiator knows that the path was deleted, and
+	// has put a file there since.
+	AgreedDeleted bool `json:"agreed_deleted,omitempty"`
 }
 
 // PlanResponse carries the receiver's per-path verdict.
@@ -239,6 +260,8 @@ type PlanResponse struct {
 	// Dispositions has one entry per path the initiator sent, in that order,
 	// and then one per name a conflict gave.
 	Dispositions []PlanDisposition `json:"dispositions"`
+	// Deletions has one entry per deletion the initiator sent, in that order.
+	Deletions []PlanDisposition `json:"deletions,omitempty"`
 }
 
 // PlanDisposition is the receiver's verdict on one path.
@@ -391,7 +414,14 @@ type HeldRequest struct {
 	// initiator that is about to remove its own copy for good. A receiver that
 	// doesn't know the field refuses the request.
 	Read bool `json:"read,omitempty"`
+	// ReadBytes is the total size of the files, for how long the initiator waits
+	// for an answer with Read. It stays with the initiator.
+	ReadBytes int64 `json:"-"`
 }
+
+// ErrReadNotFinished is a question with Read that ran out of the time the
+// initiator waits for its answer.
+var ErrReadNotFinished = errors.New("the files were not read in time")
 
 // HeldFile is one volume-relative path and the content the initiator has there.
 type HeldFile struct {
@@ -418,6 +448,9 @@ const HeldWhyFreeing = "it is offloading files of this volume itself"
 // HeldWhyMoved is the Why of a file that is no longer at its path while the
 // receiver has its content at another path of the volume.
 const HeldWhyMoved = "it has the file at another path of the volume"
+
+// HeldWhyNoFile is the Why of a path at which the receiver has no file.
+const HeldWhyNoFile = "its index has no file at this path"
 
 // HeldWhyFolder is the Why of a path at which the receiver has a folder.
 const HeldWhyFolder = "it has a folder at this path"
@@ -481,6 +514,10 @@ type FilesResponse struct {
 	Files   []FileEntry    `json:"files"`
 	Missing int64          `json:"missing"`
 	Folders []FolderDigest `json:"folders,omitempty"`
+	// Deleted are the files deleted on purpose. For a request that names folders they
+	// are those directly in them, of which the receiver still has the content, and
+	// otherwise all of the volume.
+	Deleted []DeletedFile `json:"deleted,omitempty"`
 	// LastReceivedRun is the last sync of the volume which the receiver got from the
 	// asker, by the receiver's number, and LastSentRun the same one by the asker's.
 	// An index which doesn't know it went back in time.

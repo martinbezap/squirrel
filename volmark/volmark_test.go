@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -19,7 +20,7 @@ func TestReadMissingReturnsSentinel(t *testing.T) {
 
 func TestWriteThenReadRoundTrip(t *testing.T) {
 	root := t.TempDir()
-	want := Marker{Volume: "pics", Node: "laptop", CreatedAt: "2026-05-22T15:00:00Z"}
+	want := Marker{Volume: "pics", Node: "laptop", CreatedAt: "2026-05-22T15:00:00Z", LastOffload: []Run{{ID: 7, StartedAtNs: 12}, {ID: 9, StartedAtNs: 30}}}
 	if err := Write(root, want); err != nil {
 		t.Fatalf("Write: %v", err)
 	}
@@ -27,7 +28,7 @@ func TestWriteThenReadRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Read: %v", err)
 	}
-	if got.Volume != want.Volume || got.Node != want.Node || got.CreatedAt != want.CreatedAt {
+	if got.Volume != want.Volume || got.Node != want.Node || got.CreatedAt != want.CreatedAt || !slices.Equal(got.LastOffload, want.LastOffload) {
 		t.Fatalf("round-trip mismatch: got %+v, want %+v", got, want)
 	}
 }

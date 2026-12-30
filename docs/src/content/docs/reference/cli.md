@@ -25,6 +25,7 @@ squirrel verify  [<destination or machine>]
 squirrel verify clear-alarm <destination or machine>
 squirrel offload <volume> [path...]  [--older-than DUR] [--dry-run] [--per-file]
 squirrel tombstone <volume> [path...]
+squirrel delete  <volume> <path>...  [--dry-run]
 squirrel query   [<hash-or-path>]    [--history] [--duplicates] [--missing] [--from NODE]
 squirrel runs                        [--volume NAME] [--limit N] [--failed] [--changes]
 squirrel runs fail <id>
@@ -53,7 +54,7 @@ Commands split into two families ([UX principle 2](https://github.com/martinbeza
 any time and mutates nothing, as does `tombstone` without a path; **change** (`sync --init`, `offload`, `restore`
 (with `--whole-computer`, only with `--execute`), `destination reset`, `verify clear-alarm`,
 `db restore`, `agent cert`, `node pair`, `key new`, `key check`,
-`tombstone` with a path) is deliberate and typed by hand on purpose. `restore --whole-computer` without `--execute` belongs to the introspection half: it
+`tombstone` with a path, `delete`) is deliberate and typed by hand on purpose. `restore --whole-computer` without `--execute` belongs to the introspection half: it
 answers "what can be restored from here" and stops.
 
 [`verify`](#squirrel-verify) straddles the two on purpose, and is listed in
@@ -88,6 +89,9 @@ of its files is refused, and nothing is recorded as missing: see
 While a sync from another machine is being received into the volume, the command
 is refused: it exits non-zero, records no run and names the sync's run. See
 [indexing beside a sync](/squirrel/guides/indexing/#beside-a-sync-from-another-machine).
+On a machine that others sync to, the command warns about files that are
+[gone from its disk](/squirrel/guides/peer-sync/#a-file-that-vanishes-from-the-hub),
+and names the first.
 
 | Flag | Default | Meaning |
 |---|---|---|
@@ -111,13 +115,16 @@ Optional single positional. No arg = every `(volume, destination)` pair; one arg
 [Syncing & first use](/squirrel/guides/syncing/).
 
 A sync to a machine first
-[brings that machine's new files and edits into the folder](/squirrel/guides/peer-sync/#new-files-and-edits-come-here-first).
+[brings that machine's new files and edits into the folder](/squirrel/guides/peer-sync/#new-files-and-edits-come-here-first),
+and both machines delete [what was deleted on the other](/squirrel/guides/peer-sync/#deleted-files).
 After the push it indexes the folder to list them. Its report counts them and names what
 needs a look:
 
 ```
   fetched=2 replaced=1 bytes=481233 left=1 failed=0
+    replaced notes.txt, the old version is kept in .squirrel-history for at least 24h
     left on hub trips/Dog.jpg: "trips/dog.jpg" is already here
+  1.2 KiB of old versions kept in .squirrel-history for at least 24h
   behind report.txt: an old version, which hub has replaced since
   conflict plan.txt: edited here and on another machine, both versions are kept
     this machine's version is now plan (edited on laptop, 29 December).txt, and the next sync brings the other one
@@ -132,8 +139,17 @@ needs a look:
 | `fetch stopped` | Something else works on the folder here. The push went on, and the next sync fetches the rest. |
 | `behind <path>` | This machine has [an old copy](/squirrel/guides/peer-sync/#an-old-copy-never-replaces-a-newer-version), which the other has replaced since. Nothing was sent, and the run ends `partial`. The next sync brings the later version, unless a folder has taken the place of the file there. |
 | `conflict <path>` | [Edited on two machines](/squirrel/guides/peer-sync/#the-same-file-edited-on-two-machines). The line below names the file with this machine's version, or says why it could not be renamed yet. The run ends `partial`. |
-| `the replaced version stays at <path>` | This machine could not make sure that the other one [has a good copy of the version before](/squirrel/guides/peer-sync/#where-the-replaced-version-goes), and kept its own. The line says why, for example that the other copy is damaged. It changes no status. |
-| `would fetch <path>`, `would replace <path>` | With `--dry-run`: what the sync would bring. |
+| `replaced <path>, the old version is kept in .squirrel-history` | Where [the old version](/squirrel/guides/peer-sync/#where-the-replaced-version-goes) of a replaced file is, and for how long at least. Missing where `keep_replaced_for` is `"0s"`. |
+| `<size> of old versions kept in .squirrel-history` | The bytes of the versions that this sync moved there, which still take space on the disk. |
+| `a program wrote into an old version` | A file that a program wrote into after a sync had replaced or removed it is back in the folder, under the path that the line names. |
+| `warning: <n> old file(s) in .squirrel-history have waited long enough and stay` | Their time is over and this sync could not remove them. The line names the first and says why, for example that the other machine gave no answer. It changes no status. |
+| `deleted here, as on another machine: <n>` | Files removed from the folder here because another machine deleted them, their paths, and how long the old files are kept. |
+| `deleted on <machine>: <n>` | Files you deleted here that are now in that machine's history, and their paths. |
+| `not deleted on <machine>: <path>` | The file there is another version, or that machine could not keep it. It stays there, and the next sync brings it here. |
+| `<path> was deleted on another machine` | This machine had sent a file that was deleted elsewhere. The run ends `partial`, and the next sync removes it here. |
+| `<path> was deleted on another machine and stays here` | Why this sync did not remove it, for example that the other machine's copy is [damaged](/squirrel/guides/peer-sync/#a-damaged-copy-on-the-hub), or that you edited the file since the last index run. The run ends `partial`, and the next sync tries again. For a damaged copy, `squirrel index <volume>` on the other machine ends it. |
+| `<n> file(s) are gone from this machine and wait` | [Many deletions](/squirrel/guides/peer-sync/#many-deletions-wait-for-you) wait until you confirm them or put the files back. It changes no status of the run, and `squirrel status` is amber. |
+| `would fetch <path>`, `would replace <path>`, `would remove <path>`, `would delete <path>` | With `--dry-run`: what the sync would bring, remove here and delete on the other machine. |
 
 It names up to 100 files of each kind.
 
@@ -141,6 +157,7 @@ It names up to 100 files of each kind.
 |---|---|---|
 | `--to` | all | Limit to this destination name. |
 | `--dry-run` | `false` | Preview what a push would transfer, and what a sync to a machine would fetch, without transferring. No runs row is written, except by a sync to a machine. |
+| `--confirm-deletions` | `false` | Delete the files that wait for you on the other machines. Needs the volume. |
 | `--init` | `false` | Authorise first-use destination bootstrap. |
 | `--progress`, `-P` | auto on a TTY | Show live transfer progress (files, bytes, rate, ETA). |
 
@@ -183,6 +200,14 @@ docs  /home/you/Documents  [amber]
 overall: amber
 ```
 
+A volume with [deletions that wait](/squirrel/guides/peer-sync/#many-deletions-wait-for-you)
+is amber, and a line says how many and what to do.
+
+On a machine that no other syncs to, a line counts the
+[old files that wait](/squirrel/guides/peer-sync/#where-the-replaced-version-goes) in the
+folder's `.squirrel-history/`, with their size, and those that waited longer than
+`keep_replaced_for`. It changes no colour.
+
 A sync that was interrupted, as by Ctrl-C, a power cut or `kill`, holds the
 row of its target at amber until a later sync of the folder to that target has
 succeeded or ended with a word of its own. The row reads `interrupted`, unless
@@ -213,12 +238,13 @@ that target goes:
 
 | `DURABLE` | On a target in `offload_requires` |
 |---|---|
-| `yes` | `offload` refuses no file there, as far as this machine's records go. |
-| `no` | `offload` refuses at least one file there, and the row is amber, or red where something worse stands. A target that `sync_to` doesn't name and this machine never synced the folder to reads `no` even while the folder is empty. |
+| `yes` | `offload` refuses no file there, as far as this machine's records go, and a destination this machine pushes to has every version in the folder's [history](/squirrel/reference/on-disk-layout/#the-history-goes-to-the-backups). |
+| `no` | `offload` refuses at least one file there, or the destination lacks a version in the folder's history, and the row is amber, or red where something worse stands. A target that `sync_to` doesn't name and this machine never synced the folder to reads `no` even while the folder is empty. |
 | `n/a` | The folder holds no file on this machine. |
 | `unknown` | The [TUI](/squirrel/guides/tui/) has no current count of the files. |
 
-Every file counts, also one that another machine sent here. A file can be
+Every file counts, also one that another machine sent here, except the
+[files beside a database](/squirrel/guides/peer-sync/#a-database-that-a-program-has-open). A file can be
 refused because it has not been synced yet, a `verify` pass, a
 [refused sync](/squirrel/guides/verification/#a-sync-refused-a-destination) or
 [a whole-computer restore or `db restore`](/squirrel/guides/disasters/#renew-the-proof-before-you-offload)
@@ -300,6 +326,15 @@ volume names in `sync_to` or `offload_requires` has no row, so a line above the
 grid names it, since when, what was found and `squirrel verify <name>`,
 and holds the report at red on every scope.
 
+So does the line about
+[files that vanished from the hub](/squirrel/guides/peer-sync/#a-file-that-vanishes-from-the-hub),
+under this machine's name. It stays when the files are back, until
+[`verify clear-alarm`](#squirrel-verify-clear-alarm):
+
+```
+nas: files lost, first noticed 2h ago: gone from this disk without `squirrel delete`: "pictures/cat.jpg" and 2 more; a file of the folder comes back with the next sync of a machine that has it, an old version in .squirrel-history does not. Once you have seen this: `squirrel verify clear-alarm nas`
+```
+
 The [agent](/squirrel/guides/agent/) applies a config edit itself, but part of
 one can need a restart — its listener, its credentials, its database. When it
 does, a line above the grid names exactly which keys, and holds the report at
@@ -371,12 +406,17 @@ machine has never seen), **diverged** (both), or **unknown**. `MISSING` counts:
   place this machine pushes to, also a file that the last successful sync of the
   whole folder can't have carried: one that appeared after that sync, or came
   back after it, or arrived in a run that had not ended when it started. A file
-  that the place sent here itself is not missing there.
+  that the place sent here itself is not missing there. The files beside a database count
+  on a destination alone: a sync to a machine leaves them out.
 - A file in the folder whose every copy at a mirror or encrypted destination is
   lost. The next sync of a mirror writes it again. An encrypted destination with a
   lost pack refuses every sync, so the file stays counted there until `verify`
   finds the copy back, or a [`destination reset`](#squirrel-destination-reset)
   lets a sync upload it again.
+- A version that only the folder's
+  [history](/squirrel/reference/on-disk-layout/#the-history-goes-to-the-backups) has and
+  that a destination in `sync_to` has no copy of, or only a lost one. The next sync sends
+  it.
 - An offloaded file that a destination in the config has no record of, or only a lost
   one. A machine keeps no record per file. It holds a
   offloaded file when their recorded coverage reaches it and a successful sync of the
@@ -538,6 +578,10 @@ accepts no loss of a file: a file without any copy stays amber in
 Where the alarm is about nothing but such files, their tombstones end it, and you
 don't need this command.
 
+With the name of this machine it ends the line about
+[files that vanished from the hub](/squirrel/guides/peer-sync/#a-file-that-vanishes-from-the-hub).
+Nothing else ends that one.
+
 ```
 $ squirrel verify clear-alarm usb
 usb: photos/2019/a.jpg is lost there
@@ -580,11 +624,20 @@ are reported in aggregate — grouped by target and cause, with each required
 target's satisfied count — see
 [Reading a refusal](/squirrel/guides/offloading/#reading-a-refusal).
 
+It leaves a file that changed less than
+[`offload_min_age`](/squirrel/guides/offloading/#a-file-that-changed-lately-stays)
+ago, by default seven days, also one that you name, and the report counts these
+files. `--older-than` takes the place of that setting, shorter or longer.
+
+It picks none of the [files beside a database](/squirrel/guides/peer-sync/#a-database-that-a-program-has-open),
+and it leaves a database that is in use.
+
 Right before it frees files, offload
 [looks at each required destination](/squirrel/guides/offloading/#a-required-destination-is-looked-at)
 for what it is about to rely on, and
 [asks each required node](/squirrel/guides/offloading/#a-required-node-is-asked)
-which of the files it still has. It frees nothing on the proof of a destination
+which of the files it still has, and the node reads each of them in full before it
+says so. It frees nothing on the proof of a destination
 it can't look at or one that lies inside the folder, of a node it can't reach or
 that looks at this very folder, or of a node that has an offload of the volume
 open itself. So a destination has to be mounted or reachable for offload.
@@ -608,8 +661,8 @@ key that is missing. See
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `--older-than` | — | Only files whose indexed mtime is older than this duration (Go durations like `720h`, or whole days like `90d`). |
-| `--dry-run` | `false` | Report what would be offloaded now, looking at each required destination and asking each required node, without deleting anything. |
+| `--older-than` | — | Only files whose indexed mtime is older than this duration (Go durations like `720h`, or whole days like `90d`). Takes the place of `offload_min_age`. |
+| `--dry-run` | `false` | Report what would be offloaded now, looking at each required destination and asking each required node, without deleting anything. A node reads no file for it. |
 | `--per-file` | `false` | Also list every blocked file with its own gate reasons; refusals are aggregated by target and cause otherwise. |
 | `--dangerously-trust-last-sync` | `false` | Look at no destination and ask no node: go by the records alone. A loss there since the last sync then deletes the last copy. The output names every target nobody looked at and the age of its last sync, before the first file goes. |
 
@@ -718,6 +771,45 @@ A file whose tombstone has ended needs a new one once no copy is left again, and
 
 ---
 
+## squirrel delete
+
+**Delete files from the hub, and with their next sync from every machine.**
+
+```
+squirrel delete <volume> <path>...
+```
+
+For the hub, a machine that others sync the volume to. Each path is relative to
+the volume and names a file, or a folder with everything below it; `"."` names
+all. Each file goes to `.squirrel-history/run-<id>/` in the folder, which keeps it
+for good, and its path is marked as deleted, as for a
+[deletion that a laptop sends](/squirrel/guides/peer-sync/#deleted-files). Every
+other machine removes its copy with its next sync, and keeps one that it has
+changed since. A folder that this leaves empty goes too.
+
+On a machine that is no hub the command refuses: delete files there as usual.
+
+A file that is not the one the index lists stays, and the command exits
+non-zero and says why, as it does for a path that names no listed file. A file
+that no index run has seen yet is not listed, so run `squirrel index <volume>`
+first. Files with an [ignored name](/squirrel/reference/configuration/#ignored-names) stay.
+
+```
+$ squirrel delete pictures cat.jpg
+deleted  cat.jpg
+1 file(s) of pictures deleted here. Every other machine removes its copy with its next sync, and keeps one that it has changed since.
+They are kept in the history of the folder, /srv/pictures/.squirrel-history. To get one back, copy it to its old place and index the folder, as in:
+  mkdir -p /srv/pictures && cp -pn /srv/pictures/.squirrel-history/run-12/cat.jpg /srv/pictures/cat.jpg && squirrel index pictures
+```
+
+The next sync of each machine then brings the file again.
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--dry-run` | `false` | List what would be deleted and change nothing. |
+
+---
+
 ## squirrel query
 
 **Look up the index by hash, path, or list duplicates/missing.**
@@ -822,24 +914,31 @@ Without a path it brings back every path the index records as `present` or
 `offloaded`. With paths it brings back [only those files and
 folders](/squirrel/guides/restore/#single-files-and-folders), and replaces nothing
 without `--in-place`. A restore of a whole folder that holds files needs the flag
-too. A file indexed as `missing` comes back when its own path is named, and a path
-with no file to restore writes nothing. See
-[Restoring](/squirrel/guides/restore/).
+too. A file indexed as `missing` comes back when its own path is named, from a
+machine also when a folder above it is, and a path with no file to restore writes
+nothing. See [Restoring](/squirrel/guides/restore/).
 A [missing or empty folder](/squirrel/guides/restore/#a-missing-or-empty-folder)
 is created and claimed first; one that holds files without a `.squirrel-volume`
 marker is refused.
 
 [From a machine](/squirrel/guides/restore/#from-another-machine), a folder that
-is new to this index gets every file that the machine holds for it. After
+is new to this index gets every file that the machine holds for it, except the
+[files beside a database](/squirrel/guides/peer-sync/#a-database-that-a-program-has-open). After
 a whole-computer restore or `db restore` with an older copy of the index that holds a sync of
 the folder to that machine, the machine's version of a path is also taken where it
 came with a sync that the copy lost, unless an index run has since recorded other
 content there. A file recorded as `missing` is taken only while it is still gone
 from the volume's folder, also with `--to`, in content the index has never seen,
-from a sync made after the index first saw the version it records. A restore into the volume's folder is refused while an
+from a sync made after the index first saw the version it records.
+
+From a machine, a named path also brings back
+[files deleted there](/squirrel/guides/restore/#deleted-files-from-a-machine): a deleted
+file, or a folder of which that machine has no file left.
+
+A restore into the volume's folder is refused while an
 [`offload`](#squirrel-offload) or another restore works in it. It moves each file
-that it overwrites to `.squirrel-restore-history/run-<id>/`, and its report says
-how many. A `--to` that leads to that folder, also through a link, counts as the
+that it overwrites, and the `-wal`, `-shm` and `-journal` files beside it, to
+`.squirrel-restore-history/run-<id>/`, and its report says how many. A `--to` that leads to that folder, also through a link, counts as the
 folder. A restore into any other folder replaces no file: a path that holds other
 content is named as failed, also by `--dry-run`, and the restore ends `partial`.
 

@@ -11,8 +11,8 @@ subcommands.
 squirrel peer-sync
 ```
 
-Peer sync brings the new files and edits of another squirrel node here, and sends it
-this machine's. That node counts for
+Peer sync brings the new files, edits and deletions of another squirrel node here, and
+sends it this machine's. That node counts for
 [offload](/squirrel/guides/offloading/) as a target of its own.
 [`squirrel verify <node>`](/squirrel/guides/verification/#a-machine-lost-an-offloaded-file)
 asks that node later whether it still holds the files you offloaded because it had
@@ -33,24 +33,27 @@ holds at a path this machine never listed into the folder, and replaces each fil
 was edited elsewhere since the two machines last had the same version. Then the push
 sends what this machine has. So machines that sync a folder with the same hub all get
 each other's new files and edits: a laptop edits `plan.txt` and syncs, and a desktop
-has the edit after its next sync.
+has the edit after its next sync. A [database that a program has
+open](#a-database-that-a-program-has-open) waits, and the files that its program keeps
+beside it stay where they are.
 
 - The folder fills up with everything the hub has for it, so it needs room for
   all of that. A full disk ends the fetch, and the push goes on.
-- **A deletion stays on its machine.** A file which this machine's index has listed,
-  and which you deleted, renamed or offloaded since, doesn't come back at its old
-  name. The other machines keep it. Another content does get that name here: the edit of
-  another machine, or a different file. A file which another machine sent and later
-  deleted is still on the hub, so it arrives here as a new one.
+- A file you deleted or renamed here doesn't come back at its old name: the deletion
+  [goes to the other machines](#deleted-files). Nor does an offloaded one. Another
+  content does get that name here: the edit of another machine, or a different file.
 - A fetched file is like one you copied in by hand. Once the push has ended, the sync
   indexes the folder, as `squirrel index --shallow` does, and lists the files. The
   next push covers them, and only then can [`offload`](/squirrel/guides/offloading/)
   free them. Where that index run fails, the report says `not listed yet` and why. A
   new file that you delete before it is listed comes back with the next sync. The
   same goes for a sync that is killed before it lists its files.
-- A sync between machines leaves out every file named `.DS_Store`, in which a Mac keeps
-  how it shows a folder: each machine has its own. `restore --from <node>` leaves it out
-  too. Backups contain it, and `offload` doesn't free it on another machine's word.
+- A machine leaves alone every file with one of its
+  [ignored names](/squirrel/reference/configuration/#ignored-names), on a Mac by default
+  `.DS_Store`, in which a Mac keeps how it shows a folder: it neither sends such a file
+  nor takes one. Set the same list on every machine. Where this machine sends a name
+  that the hub ignores, the hub doesn't take the file, and the sync ends **partial** and
+  names it. A partial sync counts for nothing with `offload`.
 - Where the name of a new file is taken, also in other upper and lower case, or a link
   or a file stands where a folder is needed, the hub's file stays there and the report
   says so as `left on <node>`. So does a file whose content this machine offloaded under
@@ -65,15 +68,45 @@ has the edit after its next sync.
 
 A fetch reads the node's index, so a file saved or edited there by hand comes after an
 index run there. The [agent](/squirrel/guides/agent/) logs how many files a sync
-`fetched`, and why one ended partial as `scheduler.incomplete`.
+`fetched`, how many it `removed` here and `deleted` on the hub, and why one ended partial
+as `scheduler.incomplete`.
 
 ### Where the replaced version goes
 
-The hub keeps every version it replaces in `.squirrel-history/run-<id>/`, and so does
-each machine that receives files from others. Any other machine removes the version it
-replaced, but only after the hub has read its own copy of that version in full and found
-it good, and this machine has read the file here once more. Otherwise the file stays in
-`.squirrel-history/run-<id>/` here, and the report says where and why:
+A version that a sync replaces or deletes moves to `.squirrel-history/run-<id>/`. The hub
+keeps it there for good, and so does each machine that receives files from others.
+
+Any other machine keeps it for a day, and then a sync removes it. A program that still has
+the file open may write into it, and what it writes is not lost while the old file is
+there.
+
+- [`keep_replaced_for`](/squirrel/reference/configuration/#volumesname) under
+  `[volumes.<name>]` sets the time. The default is `"24h"`.
+- The first sync after that time removes the old file. Until then it takes its space on the
+  disk. Without a sync it stays.
+- Before the sync removes it, the hub has to read its own copy in full and find it good,
+  and this machine reads the old file once more.
+- `squirrel status` counts the old files that wait.
+- On such a machine you may empty `.squirrel-history` by hand. A version that the hub
+  doesn't have is then gone for good.
+
+**A file that a program wrote into comes back** into the folder. It takes its old name if
+that is free, as after a deletion. Otherwise it lands beside the file, under a name such as
+`notes (edited on laptop, 29 December).txt`. The report says so, and the next syncs take it
+to your other machines.
+
+It comes back once the time has passed again, counted from the index run that saw the
+change. The agent indexes before each sync. By hand, run `squirrel index` first.
+
+**What a program writes is lost** in two cases:
+
+- It kept the file open for longer than the time, and writes after a sync removed the old
+  file.
+- `keep_replaced_for` is `"0s"`. The old file then goes in the same sync, and whatever a
+  program writes into it afterwards is lost. Set this only where no program writes into the
+  files of the folder.
+
+The old file stays longer than the time, and the report says why, in these cases:
 
 - The file was edited on the hub itself, so the hub has only the new version.
 - The hub's copy is damaged or can't be read, and it has no other good one in the folder.
@@ -81,6 +114,14 @@ it good, and this machine has read the file here once more. Otherwise the file s
   [full index](/squirrel/guides/indexing/#reading-every-file-on-a-schedule) there finds
   the damage.
 - The hub gave no answer. It gets ten minutes, and longer for a large file.
+- The hub sees this folder as its own, as where the folder is the hub's one over a network
+  share, or it can't say. It would read the very file to remove, so no old file of the
+  folder leaves this machine. For that the sync makes an empty folder, asks the hub about
+  it and removes it again.
+- The old file is a database that a program has open.
+
+Where the hub doesn't have the version, the report gives the command which puts the old
+file back into the folder, under a free name, so that the next sync sends it to the hub.
 
 A large file takes the hub minutes to read. The sync waits for it, and meanwhile you can
 index the folder here, and other machines can sync with the hub.
@@ -118,7 +159,7 @@ plan (edited on laptop, 29 December).txt
 The machine that comes second renames its own file, and its run ends **partial**. Its
 next sync brings the first version, and the other machines get both. Nothing is blocked
 meanwhile. Compare the two files, keep what you need in one of them, and delete the
-other on each machine.
+other. That deletion goes to the other machines.
 
 - The same happens when two machines each add a file under the same name.
 - The same change on two machines is no conflict.
@@ -135,6 +176,174 @@ know which version they last both had. The sync notices this and says so. Files 
 the same on both stay as they are. An old copy here is `behind` and replaced by the hub's
 version. Of any other file that differs, both versions are kept, and the hub's has the
 name, even if it is the older one.
+
+This machine then no longer knows which files you deleted or offloaded here since that
+copy, so none of them is deleted elsewhere. One with a later version than the copy knows
+comes back here. Delete such a file on another machine, or
+[restore](/squirrel/guides/restore/#single-files-and-folders) it here by its name.
+
+## A database that a program has open
+
+A program with a SQLite database open keeps its newest writes in files beside it, such
+as `notes.db-wal` and `notes.db-shm`, or `notes.db-journal`. Replacing `notes.db` alone
+under such a program can break the database. So a sync leaves a database alone while it
+is in use: it doesn't replace, rename or remove it, or put a new file at its name. The
+report of `squirrel sync` names the file and says why, and the next sync tries again.
+The [agent](/squirrel/guides/agent/)'s log gives the reason only for a database that was
+deleted on another machine.
+
+- A database is in use while a program holds one of SQLite's locks on it, or while its
+  `-wal` or `-journal` file has writes that the database may lack. Close the program and
+  sync again. After a crash, open the database with its program once and close it.
+- What a program holds in a `-wal` file reaches your other machines only once it is
+  written into the database, which happens from time to time and when the program
+  closes it.
+- While another machine has a newer version of the database, or has deleted it, each
+  sync here ends **partial**. A partial sync counts for nothing with `offload`, so files
+  that are new on this machine don't count as on the hub until a sync succeeds.
+- A database that a sync replaces or removes goes
+  [where every replaced version goes](#where-the-replaced-version-goes).
+- The files beside a database stay on their machine. A sync to a machine leaves out
+  every file whose name ends in `-wal` or `-shm`, and `notes.db-journal` beside
+  `notes.db`. Backups get them, `status` counts them as missing on backups alone, and
+  `offload` leaves them on the disk.
+
+Close such programs before you sync by hand, because a sync can't notice every one:
+
+- **A program that has opened a database and hasn't used it yet** can't be noticed. A
+  sync that replaces the file at that moment can break the database on this machine. The
+  hub keeps the good version, as its file or, once the broken one was synced, in its
+  history.
+- **A program that is idle, on a database without a `-wal` file**, isn't noticed
+  either. The new version takes the name, and the program's next save fails with an
+  error such as `attempt to write a readonly database`.
+- **The hub doesn't look at its own disk.** A sync from a laptop replaces a database
+  there, also while a program on the hub has it open.
+
+## Deleted files
+
+Delete a file on one laptop, in any program, and it is deleted on your other machines
+too. The next index run and sync on the laptop tell the hub, which moves its file to
+`.squirrel-history/run-<id>/` and keeps it there for good. Each other machine takes its
+file out of the folder with its next sync, and
+[removes it later](#where-the-replaced-version-goes). A renamed or moved file is deleted
+at its old name and arrives at the new one. A folder that this leaves empty goes too. So
+does one in which only the `.DS_Store` of a Mac is left, together with that file, on a
+machine that [ignores that name](/squirrel/reference/configuration/#ignored-names).
+Anything else keeps the folder, also another hidden file.
+
+Before a machine takes a file out of the folder, the hub has to read its own copy in full
+and find it good, and the machine reads its file once more. If the hub has
+[no good copy](#a-damaged-copy-on-the-hub), or the file here is another version, the file
+stays. The sync waits while the hub reads, which takes minutes for a large file. You can use and
+index the folder meanwhile.
+
+- **An edit is stronger than a deletion.** When one laptop edits a file that another one
+  deletes, the edit stays, or comes back, on all machines.
+- **Offloading isn't deleting.** [`offload`](/squirrel/guides/offloading/) frees one
+  machine. The file stays on the others.
+- **On the hub, delete with [`squirrel delete`](#deleting-on-the-hub).** A file that
+  [vanishes from the hub](#a-file-that-vanishes-from-the-hub) in any other way comes back.
+- **Destinations keep everything.** A deletion reaches machines in `[nodes]` and never a
+  backup. The hub's next backup also gets
+  [its history](/squirrel/reference/on-disk-layout/#the-history-goes-to-the-backups), so
+  it has a file that was added and deleted between two backups.
+
+### Bring a deleted file back
+
+```sh
+squirrel restore pictures cat.jpg --from hub
+```
+
+This works on every laptop, also on one that never had the file. The next index run and
+sync bring the file to your other machines, and none deletes it again. Name a folder that
+you deleted to get all of it back. A folder that still has files on the hub keeps its
+deleted ones away: the report counts them, and you name each one you want. The hub's
+`.squirrel-history` has the names. The
+[restore guide](/squirrel/guides/restore/#deleted-files-from-a-machine) has the rest.
+
+### Deleting on the hub
+
+```sh
+squirrel delete pictures cat.jpg 2019/holiday
+```
+
+[`squirrel delete`](/squirrel/reference/cli/#squirrel-delete) moves the files to the
+hub's history, and every other machine removes its copy with its next sync, as for a
+deletion made on a laptop. `--dry-run` lists them first. The command says how to get
+a file back: copy it from the history to its old place and index the folder.
+
+### A file that vanishes from the hub
+
+The hub is where the other machines get their files from, so a file that disappears
+there, as after `rm`, a slip in a file manager or a damaged disk, counts as lost. The
+next index run on the hub says so, and the next sync of a machine that has the file
+brings it back. Until that index run, nothing notices. An old version that
+disappears from `.squirrel-history` counts as lost too, and no sync brings it back.
+
+`index` prints a warning, the [agent](/squirrel/guides/agent/) logs it as
+`index.files_lost`, and [`status`](/squirrel/reference/cli/#squirrel-status) and the
+[TUI](/squirrel/guides/tui/) show it in red with the first file and the number. The
+warning stays when the files are back, so that you still hear of it. Once you have
+seen it, end it with `squirrel verify clear-alarm <name of the hub>`. Later losses add
+to the number until you do.
+
+A file that you renamed or moved on the hub is no loss, as its content is still in the
+folder, so nothing warns. The next sync of a machine that has it brings the old name
+back all the same: to rename a file everywhere, rename it on a laptop. Every machine
+that receives syncs behaves like the hub here.
+
+### Many deletions wait for you
+
+A disk that isn't there looks like many deleted files. So these deletions wait, while
+everything else syncs:
+
+- more than 20 files that are also more than one in ten of the files the two machines
+  share, or
+- more than 20 files of one folder that is still there and has nothing left in it.
+
+The report of the sync says so, and [`status`](/squirrel/reference/cli/#squirrel-status)
+is amber. Put the files back, or confirm:
+
+```sh
+squirrel sync pictures --confirm-deletions
+```
+
+A whole folder that is missing or empty is [no deletion](/squirrel/guides/restore/#a-missing-or-empty-folder):
+Squirrel refuses to index it.
+
+### A damaged copy on the hub
+
+When the hub's copy of a deleted file is damaged or can't be read, each machine that still
+has the file keeps it. The report says that it `stays here`, and why. All other files
+sync, but the run ends **partial**, as the hub has no good copy of a file that is here. So
+[`offload`](/squirrel/guides/offloading/) frees no file that is new since the last
+successful sync. The next sync tries again.
+
+To end this, run a full index on the hub:
+
+```sh
+squirrel index pictures
+```
+
+If the copy is damaged, the hub no longer counts the file as deleted. The next sync of a
+machine that kept it sends it to the hub, and it comes back on every machine. Delete it
+once more if you don't want it: the hub's history then has a good copy. The damaged one
+stays in the history too.
+
+If the hub can't read the copy, the index run says so and changes nothing. Make the file
+readable, and the next sync removes the file here.
+
+### What to know
+
+- A card or disk mounted inside the folder, with 20 files or fewer, counts as deleted when
+  it is away. So does a larger one with fewer than a tenth of the files whose mount folder
+  is gone too. The other machines remove those files, and the hub's history keeps them.
+  They come back when the card does and the folder is indexed and synced.
+- If you add a file with the same name and content on a machine that hasn't heard of the
+  deletion yet, it is removed there too. The hub's history has it.
+- A folder that became a file stays a folder on the other machines until you move it away
+  there.
 
 ## How the bytes travel
 
@@ -166,7 +375,8 @@ run ends **partial** and names it, except for a file that is gone from the disk
 and whose indexed version the last successful sync to that machine carried: a
 warning counts those and names a few, and the run can end as a success. After
 a whole-computer restore or `db restore`, this exception waits for the next successful sync.
-Run `squirrel index <folder>` when you changed or deleted a file on purpose, and
+Run `squirrel index <folder>` when you changed or deleted a file on purpose (on a
+machine that others sync to, delete with `squirrel delete`), and
 `squirrel restore <folder> --from <machine> --in-place` when it should be there,
 with its path after it to bring back that file alone.
 A folder without its `.squirrel-volume` marker, or with another folder's, is
@@ -182,7 +392,7 @@ disk behind a live agent would. Either way the receiver keeps every upload it
 verified on the way in, so the next run picks up where this one stopped rather
 than starting over.
 
-Both ends must speak the same peer-sync protocol, which is v6. A node that speaks
+Both ends must speak the same version of the peer-sync protocol. A node that speaks
 another is refused, so install the same version of squirrel on all machines.
 
 ## A new address, or a new machine
@@ -310,15 +520,16 @@ writes, and removes the folders left empty. Two things stay as they are:
 A symlink or a special file in the way stays, as does a folder which still holds
 one. That one path [cannot be written](#a-path-the-receiver-cannot-write).
 
-The other machines keep a file that became a folder elsewhere, or a folder that became a
-file, until you move it away there.
+The other machines follow when a file became a folder. A folder that became a file stays
+there until you move it away.
 
 ## A path the receiver cannot write
 
 A path the receiver cannot write, such as one in a folder it has no permission
 for, fails alone: the run ends `partial` and names it with the reason, and the
 other files are delivered. A file which could not be moved aside stays where it
-is and stays listed.
+is and stays listed. A deletion which the receiver can't carry out there doesn't make
+the run `partial`: the report says `not deleted`, and the next sync asks again.
 
 Right before the receiver puts a file in place, it looks at what stands there. A
 file with other content was saved on the receiver during the sync. It is listed and

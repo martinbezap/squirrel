@@ -52,8 +52,8 @@ Pictures ──┼─▶ SFTP server
 It hashes each file while it sends it, and then checks what arrived as well as
 that place allows.
 
-A sync never deletes. When you change a photo, the old version stays at the
-destination. When you delete a photo, its copy stays too. More:
+A sync never deletes at a destination. When you change a photo, the old version stays
+there. When you delete a photo, its copy stays too. More:
 [syncing](/squirrel/guides/syncing/).
 
 ### 3. The copies are checked again
@@ -143,7 +143,9 @@ destinations.
 proven to hold. It needs a path or an age, and `.` means the whole volume. *Only you
 can start it.*
 
-- `--older-than 90d` picks files by age.
+- A file that changed in the last seven days stays
+  ([`offload_min_age`](/squirrel/guides/offloading/#a-file-that-changed-lately-stays)).
+- `--older-than 90d` picks files by age, and takes the place of that setting.
 - `--dry-run` only reports, and `--per-file` lists each refused file.
 - `--dangerously-trust-last-sync` skips the last look at the required places.
 
@@ -280,10 +282,11 @@ This is the largest part of Squirrel, because it brings its own tasks:
 - `offload` asks the other machine right before it deletes, and `verify` asks it
   again later.
 
-**New files and edits reach every machine.** A sync to a hub first brings the hub's new
-files and edits, then sends this machine's. So all machines that sync a volume with one
-hub end up with the same files. An old copy never replaces a newer edit. A deletion
-stays on its machine: the others keep the file. Only one of
+**New files, edits and deletions reach every machine.** A sync to a hub first brings the
+hub's, then sends this machine's. So all machines that sync a volume with one
+hub end up with the same files. An old copy never replaces a newer edit. The hub keeps
+[each deleted file](/squirrel/guides/peer-sync/#deleted-files) in its history, and its
+backups get [every old version](/squirrel/reference/on-disk-layout/#the-history-goes-to-the-backups). Only one of
 two machines starts the syncs. To set one up, see
 [Set up a hub and a laptop](/squirrel/start/hub-and-laptop/).
 
@@ -321,7 +324,7 @@ All settings are in one TOML file. Unknown ones are refused. Every value is in t
 | Group | Settings |
 |---|---|
 | This machine | `db`, `node_name` |
-| A volume | `path`, `sync_to`, `sync_every`, `index_every`, `offload_requires`, `offload_max_evidence_age` |
+| A volume | `path`, `sync_to`, `sync_every`, `index_every`, `offload_requires`, `offload_max_evidence_age`, `offload_min_age` |
 | Any destination | `type`, `root` |
 | A disk or SFTP server | `format`, `concurrency`, `verify_every`, `verify_warn_after` |
 | SFTP login | `host`, `port`, `user`, `password`, `key_file`, `known_hosts_file`, `host_key_algorithms` |
@@ -338,12 +341,16 @@ password or key file, an SFTP login uses your running `ssh-agent`.
 
 No setting turns these off.
 
-- **A sync never deletes**, neither here nor there. Only `offload` deletes your
-  files, and only by hand.
+- **A deletion loses nothing.** A sync never deletes at a destination. It passes your
+  deletions on to other machines, and the hub keeps each file. `offload` frees only this
+  machine, and only by hand.
 - **Old versions stay.** A replaced file moves to `.squirrel-history/` on a
   mirror and stays in place in an encrypted destination. A restore moves what it
-  replaces to `.squirrel-restore-history/`. A machine that starts the syncs and receives none removes
-  the old version of an edited file once the hub has read its own copy of it.
+  replaces to `.squirrel-restore-history/`. Backups get the old versions in
+  `.squirrel-history/` and grow with each. A machine that starts the syncs and receives none
+  keeps the old version of an edited file, and a file deleted elsewhere,
+  [for a while](/squirrel/guides/peer-sync/#where-the-replaced-version-goes): a day, unless
+  you set another time. Then a sync removes it, once the hub has read its own copy of it.
 - **A new destination needs your word.** The first sync to it takes `--init`, so an
   unplugged disk is never mistaken for an empty one. The marker file
   `.squirrel-volume` tells them apart. A node has no such step: it accepts every
@@ -361,7 +368,6 @@ No setting turns these off.
 
 - **No expiry.** Nothing removes old versions, so destinations only grow.
 - **No filter.** A volume is copied whole. No setting leaves out a file or folder.
-- **No two-way sync.** A volume goes from one machine to another, never back.
 - **No restore to a date.** Old versions are kept, but `restore` brings back the
   newest one. `restore --whole-computer --snapshot` can go back to an older index.
 - **Content, path and time only.** Symbolic links are skipped, and permissions,

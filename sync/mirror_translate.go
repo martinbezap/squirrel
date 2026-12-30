@@ -8,8 +8,8 @@ import (
 )
 
 // mirrorOps is the mirror translation of a plan: one operation per present
-// delta path and per repair, and the live records the operations were
-// decided against. execute keeps live current as it moves versions.
+// delta path, per repair and per history file to send, and the live records the
+// operations were decided against. execute keeps live current as it moves versions.
 type mirrorOps struct {
 	volumeID int64
 	paths    []mirrorPath
@@ -20,6 +20,9 @@ type mirrorOps struct {
 	// repairs counts the paths planned because the destination lost their
 	// current content, beyond the delta.
 	repairs int64
+	// history counts the history files planned for a content the destination
+	// lacks.
+	history int64
 }
 
 // mirrorPath is one planned path. When the live record already holds the
@@ -64,7 +67,27 @@ func (h *mirrorHandler) translate(ctx context.Context, p pushPlan) (*mirrorOps, 
 		live, ok := ops.live[d.Path]
 		ops.paths = append(ops.paths, mirrorPath{delta: d, current: ok && live.ContentID == d.ContentID})
 	}
-	return ops, h.addRepairs(ctx, p.volumeID, ops, planned)
+	if err := h.addRepairs(ctx, p.volumeID, ops, planned); err != nil {
+		return nil, err
+	}
+	ops.addHistory(p.history)
+	return ops, nil
+}
+
+// addHistory plans each history file, at the path it has in the folder, whose
+// content no other planned path writes.
+func (o *mirrorOps) addHistory(history []store.PathDelta) {
+	written := make(map[int64]bool, len(o.paths))
+	for _, p := range o.paths {
+		written[p.delta.ContentID] = true
+	}
+	for _, d := range history {
+		if written[d.ContentID] {
+			continue
+		}
+		o.paths = append(o.paths, mirrorPath{delta: d})
+		o.history++
+	}
 }
 
 // addRepairs plans every repair the delta does not already cover.

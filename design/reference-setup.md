@@ -78,11 +78,14 @@ so nothing ever tries.
 | **docs** | laptop, homepc, nas (master) | laptop/homepc ⇄ nas → cloudbox; homepc also → usb | never — small enough to keep everywhere |
 | **media** | nas (master), htpc | nas → htpc; nas → cloudbox | never — htpc is receive-only, so nothing it holds has proof of its own |
 
-A sync to a machine first brings that machine's new files, then pushes. So
-laptop and homepc get each other's new photos and docs through nas, and nas
-takes a file that was saved on htpc. The laptop then holds the new photos of
-both until it offloads them. Edits and deletions stop at nas until the later
-steps of [sync-both-ways.md](sync-both-ways.md).
+A sync to a machine first brings that machine's new files, edits and deletions,
+then pushes. So laptop and homepc get each other's photos and docs through nas, and
+nas takes a file that was saved on htpc. The laptop then holds the new photos of
+both until it offloads them. A photo deleted on the laptop goes from homepc, nas and
+htpc, and nas and htpc keep it in their history. A file deleted by hand on nas or htpc
+comes back, because machines that receive syncs send no deletions of their own, and
+nas or htpc says that it lost it. To delete there, `squirrel delete` is run on nas
+([sync-both-ways.md](sync-both-ways.md)).
 
 Until the cloud transport the household has one offsite, cloudbox.
 s3archive joins these flows as the second one.
@@ -115,7 +118,8 @@ photos stay attributed to `(laptop, run)` when nas forwards them.
 
 The laptop's records say that it once sent a file to nas. Right before it
 frees anything, `squirrel offload` asks nas which of the files it still has,
-so a file deleted on nas since then stays on the laptop. Away from a
+and nas reads each of them in full first, so a file deleted or damaged on nas
+since then stays on the laptop. Away from a
 connection to nas, the laptop frees nothing. `status` counts from the records
 alone. What the laptop did free on the word of nas, its agent asks nas about
 again every week with `squirrel verify nas`, and `status` turns red naming a file

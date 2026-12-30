@@ -236,7 +236,7 @@ func TestOffloadKeepsFilesOfAFolderKnownByTwoSpellings(t *testing.T) {
 		},
 	}}
 	out := make([][]Failure, 3)
-	if err := a.confirm(context.Background(), "t1", []store.FileRow{{Path: "0/first.txt"}, {Path: "A/x.txt"}, {Path: "a/y.txt"}}, out); err != nil {
+	if err := a.confirm(context.Background(), "t1", []store.FileRow{{Path: "0/first.txt"}, {Path: "A/x.txt"}, {Path: "a/y.txt"}}, out, true); err != nil {
 		t.Fatal(err)
 	}
 	if len(out[0]) != 0 || len(out[1]) != 1 || len(out[2]) != 1 {

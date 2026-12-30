@@ -9,6 +9,7 @@ import (
 
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/offload"
+	"github.com/mbertschler/squirrel/sqlitefiles"
 	"github.com/mbertschler/squirrel/store"
 )
 
@@ -27,9 +28,16 @@ type Counts struct {
 	missing, freed map[string]int
 	// holdsFreed is set for each destination with a check that has a freed file.
 	holdsFreed map[string]bool
+	// history counts per destination the contents only the folder's history has
+	// that are not on it. missing includes them.
+	history map[string]int
 	// unheld, accepted and unheldFirst are as on VolumeStatus.
 	unheld, accepted int
 	unheldFirst      string
+	// waiting are the deletions that wait, by the machine they are for.
+	waiting map[string]WaitingDeletions
+	// old counts the files that wait in the folder's history.
+	old OldVersions
 	// pending is set without a current count.
 	pending bool
 }
@@ -83,11 +91,20 @@ func countVolume(ctx context.Context, s *store.Store, cfg *config.Config, vol *c
 	if err != nil {
 		return Counts{}, err
 	}
-	freed := c.countRows(idx, places, self.ID)
+	freed := c.countRows(idx, places, self.ID, cfg.Destinations)
 	if err := c.countFreed(ctx, s, cfg, vol, volID, idx, places, freed); err != nil {
 		return Counts{}, err
 	}
-	err = c.countUnheld(ctx, s, cfg, volID, refusal, idx)
+	if err := c.countHistory(ctx, s, cfg, vol, idx); err != nil {
+		return Counts{}, err
+	}
+	if err := c.countUnheld(ctx, s, cfg, volID, refusal, idx); err != nil {
+		return Counts{}, err
+	}
+	if c.old, err = oldVersions(ctx, s, vol, volID); err != nil {
+		return Counts{}, err
+	}
+	c.waiting, err = waitingDeletions(ctx, s, cfg, vol, volID)
 	return c, err
 }
 
@@ -142,8 +159,9 @@ func coverageOf(comps []store.DestinationRunID) offload.Coverage {
 }
 
 // countRows walks every row of the volume once and returns the freed ones. The
-// reserved subtrees never travel, so they count nowhere.
-func (c *Counts) countRows(idx *offload.Index, places map[string]offload.Coverage, selfID int64) (freed []store.FileRow) {
+// reserved subtrees never travel, so they count nowhere. The side files of
+// databases go to destinations only.
+func (c *Counts) countRows(idx *offload.Index, places map[string]offload.Coverage, selfID int64, dests map[string]*config.Destination) (freed []store.FileRow) {
 	c.known, c.missing = map[int64]int64{}, make(map[string]int, len(places))
 	for name := range places {
 		c.missing[name] = 0
@@ -165,11 +183,12 @@ func (c *Counts) countRows(idx *offload.Index, places map[string]offload.Coverag
 		if row.Status != store.StatusPresent {
 			continue
 		}
-		if node == selfID {
+		side := sqlitefiles.SideFile(path, idx.Rows)
+		if node == selfID && !side {
 			c.selfMax = max(c.selfMax, run)
 		}
 		for name, coverage := range places {
-			if !coverage.Holds(node, run, row) {
+			if !coverage.Holds(node, run, row) && (!side || dests[name] != nil) {
 				c.missing[name]++
 			}
 		}
@@ -220,6 +239,47 @@ func (c *Counts) countFreed(ctx context.Context, s *store.Store, cfg *config.Con
 	return nil
 }
 
+// countHistory counts, for each destination this node pushes the volume to, the
+// contents of its history that the destination lacks.
+func (c *Counts) countHistory(ctx context.Context, s *store.Store, cfg *config.Config, vol *config.Volume, idx *offload.Index) error {
+	only := historyOnly(idx)
+	if len(only) == 0 {
+		return nil
+	}
+	c.history = map[string]int{}
+	for _, name := range vol.SyncTo {
+		if cfg.Destinations[name] == nil {
+			continue
+		}
+		recorded, err := s.ContentsRecordedOn(ctx, name, only)
+		if err != nil {
+			return err
+		}
+		c.history[name] = len(only) - len(recorded)
+		c.missing[name] += c.history[name]
+	}
+	return nil
+}
+
+// historyOnly lists the contents of present files in the history that no present
+// file of the folder has.
+func historyOnly(idx *offload.Index) []int64 {
+	counted := map[int64]bool{}
+	for path, row := range idx.Rows {
+		if row.Status == store.StatusPresent && !offload.UnderReservedSubtree(path) {
+			counted[row.ContentID] = true
+		}
+	}
+	var only []int64
+	for path, row := range idx.Rows {
+		if row.Status == store.StatusPresent && store.InHistory(path) && !counted[row.ContentID] {
+			counted[row.ContentID] = true
+			only = append(only, row.ContentID)
+		}
+	}
+	return only
+}
+
 func (c *Counts) see(node, run int64) {
 	c.known[node] = max(c.known[node], run)
 }
@@ -259,6 +319,7 @@ func countOffloadable(ctx context.Context, s *store.Store, cfg *config.Config, v
 		Nodes:          cfg.Nodes,
 		KeyRefusal:     refusal,
 		MaxEvidenceAge: vol.OffloadMaxEvidenceAge,
+		MinAge:         vol.OffloadMinAge,
 	})
 	if err != nil {
 		return OffloadReadiness{}, fmt.Errorf("offload readiness for %q: %w", vol.Name, err)

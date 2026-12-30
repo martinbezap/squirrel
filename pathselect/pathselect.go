@@ -81,6 +81,9 @@ func (s Selection) Covers(p string) bool {
 // Names reports whether a selector is exactly p.
 func (s Selection) Names(p string) bool { return slices.Contains(s.selectors, p) }
 
+// Selectors returns what was selected.
+func (s Selection) Selectors() Selectors { return s.selectors }
+
 // Narrowed reports whether the selection was given any selector.
 func (s Selection) Narrowed() bool { return len(s.selectors) > 0 }
 

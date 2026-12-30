@@ -16,6 +16,7 @@ import (
 
 	"github.com/zeebo/blake3"
 
+	"github.com/mbertschler/squirrel/pathselect"
 	"github.com/mbertschler/squirrel/runevents"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/volmark"
@@ -31,6 +32,9 @@ type Options struct {
 	Shallow bool
 	// DryRun: do not write to the database; only compute and report.
 	DryRun bool
+	// Ignored are file names the run doesn't list, and whose entries it takes
+	// out of the index. What Squirrel's own folders list already stays listed.
+	Ignored pathselect.Names
 	// Workers: number of hashing goroutines. 0 means runtime.NumCPU().
 	Workers int
 	// QueueDepth: maximum pending entries between walker and workers. 0 means 4 * Workers.
@@ -51,6 +55,9 @@ type Report struct {
 	Modified  int
 	Unchanged int
 	Missing   int
+	// Lost names the files of those counted as Missing which count as lost
+	// (store.MarkLost), in a folder which other machines sync to.
+	Lost []string
 	// Errors is the count of per-file errors encountered during the walk.
 	Errors int
 	// ErrorList contains the actual errors. Callers (CLI, tests) decide how
@@ -110,6 +117,21 @@ type resultItem struct {
 	err  error
 }
 
+// LossWarning says which files of the volume the run found lost, empty where it
+// found none.
+func (r Report) LossWarning(volume string) string {
+	if len(r.Lost) == 0 {
+		return ""
+	}
+	more := ""
+	if len(r.Lost) > 1 {
+		more = fmt.Sprintf(" and %d more", len(r.Lost)-1)
+	}
+	return fmt.Sprintf("files of %s are gone from this disk without `squirrel delete`: %q%s. "+
+		"A file of the folder comes back with the next sync of a machine that has it, an old version in .squirrel-history does not, "+
+		"and `squirrel status` keeps the warning", volume, r.Lost[0], more)
+}
+
 // Index walks root, hashes regular files, and updates s. Paths are stored
 // relative to root; the volume for root is resolved (or created) up front and
 // then referenced by ID on every row. Each non-dry-run invocation creates a
@@ -136,6 +158,9 @@ func Index(ctx context.Context, s *store.Store, root string, opts Options) (repo
 		return report, err
 	}
 	if err = idx.waitForWalker(); err != nil {
+		return report, err
+	}
+	if err = idx.retireIgnored(); err != nil {
 		return report, err
 	}
 	if err = idx.finalizeMissing(&report); err != nil {
@@ -171,6 +196,9 @@ type indexer struct {
 
 	// lock holds the folder for a run that writes.
 	lock io.Closer
+
+	// retired counts the entries of ignored names which left the index.
+	retired int64
 
 	// preloaded is the per-volume snapshot of live rows, loaded once at the
 	// start of the run. Workers consult it instead of calling GetByPath per
@@ -325,7 +353,7 @@ func (i *indexer) finishRun(report *Report, fatalErr error) {
 		status = store.RunStatusAborted
 	}
 	fileCount := int64(report.Added + report.Modified + report.Unchanged)
-	changed := int64(report.Added + report.Modified + report.Missing)
+	changed := int64(report.Added+report.Modified+report.Missing) + i.retired
 	if err := i.store.FinishRunChanged(context.WithoutCancel(i.ctx), i.runID, status, errMsg, fileCount, changed); err != nil {
 		// Surface as a per-run error rather than swallowing silently. The
 		// outer caller has already accepted a report and a fatal error (if
@@ -414,12 +442,33 @@ func (i *indexer) visit(path string, d os.DirEntry, walkErr error) error {
 		i.sendErr(fmt.Errorf("rel %s: %w", path, err))
 		return nil
 	}
+	relPath = filepath.ToSlash(relPath)
+	if i.ignores(relPath) {
+		return nil
+	}
 	return i.sendWork(workItem{
 		absPath:   path,
-		relPath:   filepath.ToSlash(relPath),
+		relPath:   relPath,
 		sizeBytes: fi.Size(),
 		mtimeNs:   fi.ModTime().UnixNano(),
 	})
+}
+
+// ignores reports whether the run leaves the file at rel out.
+func (i *indexer) ignores(rel string) bool {
+	_, listed := i.preloaded[rel]
+	return i.opts.Ignored.Has(rel) && (!listed || !strings.HasPrefix(rel, ".squirrel-"))
+}
+
+// retireIgnored takes the entries of ignored names out of the index, before the
+// missing ones are looked for.
+func (i *indexer) retireIgnored() error {
+	if i.opts.DryRun {
+		return nil
+	}
+	n, err := i.store.RetireNames(i.ctx, i.volumeID, i.runID, i.opts.Ignored)
+	i.retired = n
+	return err
 }
 
 // enterDir keeps the walk out of the folders that hold what the agent is
@@ -590,22 +639,37 @@ func (i *indexer) finalizeMissing(report *Report) error {
 		return nil
 	}
 	if !i.opts.DryRun {
-		n, err := i.store.MarkMissing(i.ctx, i.volumeID, i.runID)
-		if err != nil {
-			return fmt.Errorf("mark missing: %w", err)
-		}
-		report.Missing = int(n)
-		return nil
+		return i.markGone(report)
 	}
 	present, err := i.store.ListPresentPathsUnder(i.ctx, i.volumeID)
 	if err != nil {
 		return fmt.Errorf("list present: %w", err)
 	}
 	for p := range present {
-		if _, ok := i.seen[p]; !ok {
+		if _, ok := i.seen[p]; !ok && !i.ignores(p) {
 			report.Missing++
 		}
 	}
+	return nil
+}
+
+// markGone marks the files which the walk did not find. In a folder which other
+// machines sync to, a vanished file can count as lost (store.MarkLost).
+func (i *indexer) markGone(report *Report) error {
+	lose, err := i.store.ReceivesSyncs(i.ctx, i.volumeID)
+	if err != nil {
+		return err
+	}
+	var n int64
+	if lose {
+		n, report.Lost, err = i.store.MarkLost(i.ctx, i.volumeID, i.runID)
+	} else {
+		n, err = i.store.MarkMissing(i.ctx, i.volumeID, i.runID)
+	}
+	if err != nil {
+		return fmt.Errorf("mark missing: %w", err)
+	}
+	report.Missing = int(n)
 	return nil
 }
 
@@ -700,7 +764,8 @@ func refuseStrangeFolder(ctx context.Context, s *store.Store, volumeID int64, ab
 	return fmt.Errorf("volume %q at %s has no %s marker and holds none of the %d file(s) indexed for it. "+
 		"If it lies on a disk of its own, mount that disk first. "+
 		"Otherwise bring the files back with `squirrel restore %s`, or, if the index came from another destination, with `squirrel restore --whole-computer --from <destination>`, naming this volume's own destination (move anything the folder holds elsewhere first). "+
-		"If you deleted them on purpose, restore, then delete the files again and keep %s",
+		"If you deleted them on purpose, restore, then delete the files again and keep %s; "+
+		"on a machine that others sync to, delete them with `squirrel delete`",
 		volumeName, absRoot, volmark.MarkerName, len(present), volumeName, volmark.MarkerName)
 }
 

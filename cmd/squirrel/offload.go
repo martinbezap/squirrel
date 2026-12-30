@@ -33,7 +33,7 @@ func newOffloadCmd() *cobra.Command {
 			return runOffload(cmd, args[0], args[1:], flags)
 		},
 	}
-	cmd.Flags().StringVar(&flags.olderThan, "older-than", "", "only files whose indexed mtime is older than this duration (Go durations like 720h, or whole days like 90d)")
+	cmd.Flags().StringVar(&flags.olderThan, "older-than", "", "only files whose indexed mtime is older than this duration (Go durations like 720h, or whole days like 90d); takes the place of offload_min_age")
 	cmd.Flags().BoolVar(&flags.dryRun, "dry-run", false, "report the durability gate decisions without deleting anything")
 	cmd.Flags().BoolVar(&flags.perFile, "per-file", false, "also list every blocked file with its own gate reasons (refusals are aggregated by target and cause otherwise)")
 	cmd.Flags().BoolVar(&flags.trustLastSync, "dangerously-trust-last-sync", false, "look at no destination and ask no machine: trust what the last sync recorded, so that a loss there since then deletes the last copy")
@@ -79,6 +79,8 @@ func runOffload(cmd *cobra.Command, volumeName string, paths []string, flags off
 		Name:           volumeName,
 		Paths:          paths,
 		OlderThan:      olderThan,
+		MinAge:         vol.OffloadMinAge,
+		Ignored:        vol.Ignored,
 		Require:        vol.OffloadRequires,
 		RequireDests:   cfg.Destinations,
 		Machines:       machineAskers(cfg),

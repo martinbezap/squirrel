@@ -18,6 +18,7 @@ import (
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/index"
 	"github.com/mbertschler/squirrel/offload"
+	"github.com/mbertschler/squirrel/pathselect"
 	"github.com/mbertschler/squirrel/store"
 )
 
@@ -42,7 +43,8 @@ func newMachine(t *testing.T, f *fleet, name string) *machine {
 	m := &machine{
 		fleet: f,
 		store: openStoreWithName(t, filepath.Join(t.TempDir(), name+".db"), name),
-		vol:   &config.Volume{Name: "pics", Path: t.TempDir(), OffloadRequires: []string{"hub"}},
+		vol: &config.Volume{Name: "pics", Path: t.TempDir(), OffloadRequires: []string{"hub"},
+			Ignored: pathselect.Names{".DS_Store"}},
 	}
 	m.index(t)
 	return m
@@ -87,7 +89,7 @@ func (m *machine) path(rel string) string { return filepath.Join(m.vol.Path, fil
 
 func (m *machine) index(t *testing.T) {
 	t.Helper()
-	if _, err := index.Index(context.Background(), m.store, m.vol.Path, index.Options{Name: "pics"}); err != nil {
+	if _, err := index.Index(context.Background(), m.store, m.vol.Path, index.Options{Name: "pics", Ignored: m.vol.Ignored}); err != nil {
 		t.Fatal(err)
 	}
 }

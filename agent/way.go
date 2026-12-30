@@ -31,19 +31,24 @@ type planStep func(context.Context, *peerSession, map[string]*sessionEntry) erro
 // file system costs the path it happened at, and any other ends the plan.
 func (sess *peerSession) pathByPath(ctx context.Context, step planStep) error {
 	for rel, entry := range sess.dispositions {
-		err := step(ctx, sess, map[string]*sessionEntry{rel: entry})
-		var file *fs.PathError
-		var link *os.LinkError
-		var call *os.SyscallError
-		switch {
+		switch err := step(ctx, sess, map[string]*sessionEntry{rel: entry}); {
 		case err == nil:
-		case errors.As(err, &file), errors.As(err, &link), errors.As(err, &call):
+		case ofOneFile(err):
 			entry.block(rel, err)
 		default:
 			return err
 		}
 	}
 	return nil
+}
+
+// ofOneFile reports whether err is one of the file system, which costs the one
+// file it happened at.
+func ofOneFile(err error) bool {
+	var file *fs.PathError
+	var link *os.LinkError
+	var call *os.SyscallError
+	return errors.As(err, &file) || errors.As(err, &link) || errors.As(err, &call)
 }
 
 // clearTheWay moves aside what stands where a file of this session needs a
@@ -82,7 +87,7 @@ func (r *peerSyncRouter) listUnlisted(ctx context.Context, sess *peerSession, en
 			return err
 		}
 		if respelled {
-			if err := r.moveToHistory(ctx, sess, rel, found); err != nil {
+			if _, err := r.moveToHistory(ctx, sess, rel, found); err != nil {
 				return err
 			}
 			continue
@@ -174,31 +179,33 @@ func (r *peerSyncRouter) moveAside(ctx context.Context, sess *peerSession, rel s
 			return err
 		}
 	}
-	return r.moveToHistory(ctx, sess, rel, found)
+	_, err = r.moveToHistory(ctx, sess, rel, found)
+	return err
 }
 
 // moveToHistory moves the file at rel into the history of this run and lists it
 // there if it was listed, with the content that was found: a machine may have
-// freed it on this one's word.
-func (r *peerSyncRouter) moveToHistory(ctx context.Context, sess *peerSession, rel string, found foundFile) error {
+// freed it on this one's word. kept is its path there, and empty where nothing is
+// listed.
+func (r *peerSyncRouter) moveToHistory(ctx context.Context, sess *peerSession, rel string, found foundFile) (kept string, err error) {
 	row, unlisted := r.srv.store.GetByPath(ctx, sess.volumeID, rel)
 	history, err := sess.freeHistoryPath(rel)
 	if err != nil {
-		return fmt.Errorf("find a place in the history for %s: %w", rel, err)
+		return "", fmt.Errorf("find a place in the history for %s: %w", rel, err)
 	}
 	if err := r.unlistAndMove(ctx, sess, rel, history); err != nil {
-		return err
+		return "", err
 	}
 	if _, gone := os.Lstat(history); gone != nil || unlisted != nil || row.Status != store.StatusPresent {
-		return nil
+		return "", nil
 	}
-	kept, err := filepath.Rel(sess.volume.Path, history)
-	if err != nil {
-		return err
+	if kept, err = filepath.Rel(sess.volume.Path, history); err != nil {
+		return "", err
 	}
+	kept = filepath.ToSlash(kept)
 	if found.drifted {
 		row = sess.foundRow(rel, found)
 	}
-	row.Path, row.FirstSeenRunID, row.LastSeenRunID = filepath.ToSlash(kept), sess.receiverRunID, sess.receiverRunID
-	return r.srv.store.RecordArrival(ctx, row, nil)
+	row.Path, row.FirstSeenRunID, row.LastSeenRunID = kept, sess.receiverRunID, sess.receiverRunID
+	return kept, r.srv.store.RecordArrival(ctx, row, nil)
 }

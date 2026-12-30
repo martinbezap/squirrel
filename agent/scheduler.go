@@ -496,6 +496,7 @@ func (s *scheduler) executeIndex(ctx context.Context, vol *config.Volume, volume
 	rep, err := index.Index(ctx, s.store, vol.Path, index.Options{
 		Name:    vol.Name,
 		Shallow: shallow,
+		Ignored: vol.Ignored,
 	})
 	// A polite refusal from the new atomic gate (concurrent CLI invocation,
 	// stale 'running' row) is not an error worth recording
@@ -527,6 +528,9 @@ func (s *scheduler) executeIndex(ctx context.Context, vol *config.Volume, volume
 		"missing", rep.Missing, "errors", rep.Errors,
 		"duration_ms", duration.Milliseconds(),
 	)
+	if warning := rep.LossWarning(vol.Name); warning != "" {
+		s.logger.Warn("index.files_lost", "volume", vol.Name, "run_id", rep.RunID, "lost", len(rep.Lost), "warning", warning)
+	}
 	if err != nil {
 		s.logger.Error("scheduler.error",
 			"kind", "index", "volume", vol.Name,

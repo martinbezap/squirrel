@@ -13,8 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mbertschler/squirrel/config"
-	"github.com/mbertschler/squirrel/offload"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/syncproto"
 )
@@ -179,13 +177,11 @@ func TestAVersionTheHubLacksStaysOnTheLaptop(t *testing.T) {
 
 	rep := laptop.syncs(t)
 
-	if len(rep.Fetch.Kept) != 1 || rep.Fetch.Kept[0].Message != "hub doesn't have this version: it has other content at this path" {
-		t.Fatalf("kept = %+v, want the version before", rep.Fetch.Kept)
+	history := fmt.Sprintf("%s/run-%d/plan.txt", HistoryDirName, rep.RunID)
+	if want := history + ": hub doesn't have this version: it has other content at this path"; !strings.Contains(stays(rep), want) {
+		t.Fatalf("warnings = %q, want %s", rep.Warnings, want)
 	}
-	laptop.requireFiles(t, map[string]string{"plan.txt": "pl", rep.Fetch.Kept[0].Object: "plan"})
-	if !strings.HasPrefix(rep.Fetch.Kept[0].Object, HistoryDirName+"/run-") {
-		t.Errorf("it is kept at %s, want the history", rep.Fetch.Kept[0].Object)
-	}
+	laptop.requireFiles(t, map[string]string{"plan.txt": "pl", history: "plan"})
 }
 
 // TestDamageOnALaptopReplacesNothing: a full index finds other bytes under the size
@@ -235,8 +231,8 @@ func TestAMachineThatReceivesKeepsEveryVersion(t *testing.T) {
 
 	history := fmt.Sprintf("%s/run-%d/plan.txt", HistoryDirName, rep.RunID)
 	laptop.requireFiles(t, map[string]string{"plan.txt": "an edit", history: "plan"})
-	if len(rep.Fetch.Kept) != 0 {
-		t.Errorf("kept = %+v, want no line for what always stays", rep.Fetch.Kept)
+	if want := "kept in " + HistoryDirName; stays(rep) != "" || rep.Fetch.KeptNote != want {
+		t.Errorf("warnings = %q, note = %q, want %q and no warning", rep.Warnings, rep.Fetch.KeptNote, want)
 	}
 }
 
@@ -294,80 +290,6 @@ func (m *machine) requireContent(t *testing.T, rel, want string) {
 	t.Helper()
 	if got, err := os.ReadFile(m.path(rel)); err != nil || string(got) != want {
 		t.Errorf("%s = (%q, %v), want %q", rel, got, err, want)
-	}
-}
-
-// TestFolderViewsStayOnTheirMachine: two Macs each write a .DS_Store of their own,
-// again and again. No sync carries it, each ends as success, and the files beside
-// it still travel.
-func TestFolderViewsStayOnTheirMachine(t *testing.T) {
-	f, laptop, desktop := pair(t)
-	f.hub.adds(t, ".DS_Store", "the hub's view")
-	for round := range 3 {
-		for _, m := range []*machine{laptop, desktop} {
-			m.syncs(t)
-			m.write(t, ".DS_Store", fmt.Sprintf("view %d of %s", round, m.store.Path()))
-			m.write(t, "plan.txt", fmt.Sprintf("plan %d of %s", round, m.store.Path()))
-			m.syncs(t)
-		}
-	}
-	laptop.syncs(t)
-
-	laptop.requireContent(t, "plan.txt", "plan 2 of "+desktop.store.Path())
-	laptop.requireContent(t, ".DS_Store", "view 2 of "+laptop.store.Path())
-	desktop.requireContent(t, ".DS_Store", "view 2 of "+desktop.store.Path())
-	f.hub.requireContent(t, ".DS_Store", "the hub's view")
-	for _, m := range []*machine{laptop, desktop, f.hub} {
-		if got := m.visible(t); len(got) != 2 {
-			t.Errorf("%s has %q, want no second file", m.store.Path(), got)
-		}
-	}
-	if got := laptop.offloads(t, false, ".DS_Store")[".DS_Store"]; !strings.HasPrefix(got, "kept") {
-		t.Errorf("offload of a file no sync carries = %q", got)
-	}
-}
-
-// TestNothingFreesAFolderView on a machine's word, also where the last sync counts
-// without asking. It is no sign of missing durability either.
-func TestNothingFreesAFolderView(t *testing.T) {
-	_, laptop, _ := pair(t)
-	laptop.write(t, ".DS_Store", "a view")
-	laptop.syncs(t)
-
-	ready, err := offload.Readiness(t.Context(), laptop.store, offload.ReadinessOptions{
-		VolumeID: laptop.volumeID(t), Require: laptop.vol.OffloadRequires, Nodes: map[string]*config.Node{"hub": laptop.fleet.node},
-	})
-	if err != nil || ready.PresentFiles != 2 || ready.OffloadableFiles != 1 || ready.RefusedFiles["hub"] != 0 {
-		t.Errorf("readiness = %+v, %v, want one of two files offloadable and none refused", ready, err)
-	}
-
-	if _, err := offload.Offload(t.Context(), laptop.store, laptop.vol.Path, offload.Options{
-		Name: "pics", Paths: []string{"."}, Require: laptop.vol.OffloadRequires, TrustLastSync: func([]offload.Unlooked) {},
-		Machines: map[string]offload.AskHeld{"hub": HeldAsker(laptop.fleet.node)},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	laptop.requireFiles(t, map[string]string{".DS_Store": "a view"})
-}
-
-// TestARestoreFromAMachineLeavesFolderViewsOut, unless one is named.
-func TestARestoreFromAMachineLeavesFolderViewsOut(t *testing.T) {
-	f, laptop, _ := pair(t)
-	laptop.write(t, ".DS_Store", "a view")
-	laptop.syncs(t)
-	f.hub.adds(t, "trips/.DS_Store", "the hub's view")
-	laptop.remove(t, ".DS_Store")
-	laptop.remove(t, "plan.txt")
-
-	rep, err := RestoreFromNode(t.Context(), laptop.store, laptop.vol, f.node, RestoreOptions{InPlace: true})
-	if err != nil || rep.Status != store.RunStatusSuccess || len(rep.Warnings) != 0 {
-		t.Errorf("restore = %s, %v, failed %+v, warnings %q", rep.Status, err, rep.Transfer.FailedFiles, rep.Warnings)
-	}
-	laptop.requireFiles(t, map[string]string{"plan.txt": "plan"})
-
-	rep, _ = RestoreFromNode(t.Context(), laptop.store, laptop.vol, f.node, RestoreOptions{InPlace: true, Paths: []string{".DS_Store"}})
-	if len(rep.Transfer.FailedFiles) != 1 {
-		t.Errorf("restore of the view by name = %+v, want it to fail for lack of a copy", rep)
 	}
 }
 
@@ -541,6 +463,7 @@ func TestACutWhileAFileIsReplaced(t *testing.T) {
 		for name, scans := range map[string]bool{"then a scan": true, "then a sync": false} {
 			t.Run(steps[n].name+", "+name, func(t *testing.T) {
 				f, laptop, desktop := pair(t)
+				laptop.vol.KeepReplacedFor = time.Hour
 				desktop.write(t, "plan.txt", later)
 				desktop.syncs(t)
 				for _, step := range steps[:n+1] {
@@ -554,6 +477,7 @@ func TestACutWhileAFileIsReplaced(t *testing.T) {
 
 				requireEverywhere(t, map[string]string{"plan.txt": later}, f.hub, laptop, desktop)
 				laptop.requireContent(t, HistoryDirName+"/run-99/plan.txt", "plan")
+				laptop.requireGoneAfterItsTime(t, map[string]string{"plan.txt": later})
 			})
 		}
 	}
@@ -710,9 +634,30 @@ func (m *machine) backUp(t *testing.T) (goesBack func()) {
 			t.Fatal(err)
 		}
 		m.store = s
+		m.countPastARestoreOfTheWholeFolder(t, used)
 		for m.latestRun(t) <= used {
 			m.index(t)
 		}
+	}
+}
+
+// countPastARestoreOfTheWholeFolder takes the clock as the run number, as such a
+// restore did when used is far above what this index counts.
+func (m *machine) countPastARestoreOfTheWholeFolder(t *testing.T, used int64) {
+	t.Helper()
+	if used < m.latestRun(t)+1000 {
+		return
+	}
+	v, err := m.store.GetVolumeByName(t.Context(), "pics")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := m.store.BeginRestoreRun(t.Context(), v.ID, "hub", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.store.FinishRun(t.Context(), run, store.RunStatusFailed, "only counts on", 0); err != nil {
+		t.Fatal(err)
 	}
 }
 

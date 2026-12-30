@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"path/filepath"
+	"slices"
 )
 
 // withdrawProof clears the times that make records count: the offload gate and
@@ -27,14 +28,22 @@ var reopenLosses = []string{
 	`UPDATE tombstones SET ended_run_id = ? WHERE ended_run_id IS NULL`,
 }
 
+// forgetAgreements drops what this machine and its peers agreed on, and which paths
+// were deleted: since the snapshot, an offload can have freed an agreed file, and a
+// deleted one can have been put back.
+var forgetAgreements = []string{
+	`DELETE FROM agreed_files`,
+	`DELETE FROM deleted_paths`,
+}
+
 // PrepareSnapshotInstall writes the index snapshot at snapshot to path, a new
 // file, and readies it to be the live index: the copy is brought up to
 // SchemaVersion, the proof about every target and every acknowledgement of a
-// loss are withdrawn in all volumes, and note is recorded as the run of the
-// index restore, whose id it returns. Every loss on record takes that run, so the next
-// verify names it. The records, their checksums, their losses and the earlier
-// runs stay. A push to a peer or a verify pass over a destination sets the times
-// again.
+// loss are withdrawn in all volumes, so is what was agreed with every peer, and note
+// is recorded as the run of the index restore, whose id it returns. Every loss on
+// record takes that run, so the next verify names it. The records, their checksums,
+// their losses and the earlier runs stay. A push to a peer or a verify pass over a
+// destination sets the times again.
 func PrepareSnapshotInstall(ctx context.Context, snapshot, path, note string) (int64, error) {
 	if err := copySnapshot(ctx, snapshot, path); err != nil {
 		return 0, err
@@ -60,9 +69,9 @@ func withdrawProofOfCopy(ctx context.Context, path, note string) (int64, error) 
 	if err != nil {
 		return 0, err
 	}
-	for _, statement := range withdrawProof {
+	for _, statement := range slices.Concat(withdrawProof, forgetAgreements) {
 		if _, err := tx.ExecContext(ctx, statement); err != nil {
-			return 0, fmt.Errorf("withdraw proof: %w", err)
+			return 0, fmt.Errorf("withdraw proof and agreements: %w", err)
 		}
 	}
 	for _, statement := range reopenLosses {

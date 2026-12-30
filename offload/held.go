@@ -48,9 +48,9 @@ type KeyRefused struct {
 
 // Unheld returns the volume's offloaded files that nothing is proven to hold,
 // in path order. A file is held when a file on this machine has its content and
-// is on disk as indexed, when one of the destinations other than Without
-// has a verified record of it that counts for offload, or
-// when one of the Machines covers it.
+// is on disk as indexed, unless it waits in a history to be removed, when one of
+// the destinations other than Without has a verified record of it that counts for
+// offload, or when one of the Machines covers it.
 func Unheld(ctx context.Context, s *store.Store, opts UnheldOptions) ([]UnheldFile, error) {
 	idx := opts.Index
 	if idx == nil {
@@ -187,7 +187,8 @@ func (h holders) destination(contentID int64) (bool, []KeyRefused) {
 }
 
 // withoutCopiesOnDisk drops the files whose content a folder of this machine
-// still has.
+// still has. A file in the history of a folder that no machine syncs to waits to
+// be removed, and counts for none.
 func withoutCopiesOnDisk(ctx context.Context, s *store.Store, unheld []UnheldFile) ([]UnheldFile, error) {
 	contents := make([]int64, len(unheld))
 	for i, u := range unheld {
@@ -199,6 +200,15 @@ func withoutCopiesOnDisk(ctx context.Context, s *store.Store, unheld []UnheldFil
 	}
 	onDisk := map[int64]bool{}
 	for _, o := range copies {
+		if store.InHistory(o.File.Path) {
+			receives, err := s.ReceivesSyncs(ctx, o.File.VolumeID)
+			if err != nil {
+				return nil, err
+			}
+			if !receives {
+				continue
+			}
+		}
 		if !onDisk[o.File.ContentID] && OnDisk(o) {
 			onDisk[o.File.ContentID] = true
 		}

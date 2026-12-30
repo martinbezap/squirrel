@@ -45,8 +45,14 @@ type SyncRunReport struct {
 	Err       error
 	Conflicts int
 	Fetched   int
+	// Removed is how many files left this machine as they were deleted on another
+	// one, and Deleted how many the sync deleted there.
+	Removed int
+	Deleted int
 
 	Incomplete string
+	// LossWarning says which files a scan of the sync found lost.
+	LossWarning string
 }
 
 // VerifyRunner is the function shape the scheduler delegates one

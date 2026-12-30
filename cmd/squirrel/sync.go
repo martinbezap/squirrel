@@ -2,12 +2,14 @@ package main
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"io"
 
 	"github.com/spf13/cobra"
 
 	"github.com/mbertschler/squirrel/config"
+	"github.com/mbertschler/squirrel/status"
 	"github.com/mbertschler/squirrel/sync"
 )
 
@@ -21,6 +23,7 @@ func newSyncCmd() *cobra.Command {
 		dryRun   bool
 		initDst  bool
 		progress bool
+		confirm  bool
 	)
 	cmd := &cobra.Command{
 		Use:   "sync [<volume>]",
@@ -31,9 +34,13 @@ func newSyncCmd() *cobra.Command {
 			if len(args) == 1 {
 				volumeName = args[0]
 			}
+			if confirm && volumeName == "" {
+				return errors.New("name the volume whose deletions you confirm: `squirrel sync <volume> --confirm-deletions`")
+			}
 			return runSync(cmd, volumeName, to, progress, sync.Options{
-				DryRun: dryRun,
-				Init:   initDst,
+				DryRun:           dryRun,
+				Init:             initDst,
+				ConfirmDeletions: confirm,
 			})
 		},
 	}
@@ -41,6 +48,7 @@ func newSyncCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "preview what a push would transfer without transferring; no runs row is written")
 	cmd.Flags().BoolVar(&initDst, "init", false, "authorise first-use destination bootstrap: write a .squirrel-volume marker (refused without --init so a typo or outage can't mint a fresh empty target)")
 	cmd.Flags().BoolVarP(&progress, "progress", "P", false, "show live transfer progress (auto-enabled on a terminal; use --progress=false to force off)")
+	cmd.Flags().BoolVar(&confirm, "confirm-deletions", false, "delete the files that are gone from this machine on the others too, although they are many or a whole folder")
 	return cmd
 }
 
@@ -116,6 +124,9 @@ func printSyncReport(w io.Writer, rep sync.Report, runErr error, reverse bool) {
 	for _, msg := range rep.Warnings {
 		fmt.Fprintf(w, "warning: %s\n", msg)
 	}
+	if rep.LossWarning != "" {
+		fmt.Fprintf(w, "warning: %s\n", rep.LossWarning)
+	}
 	for _, msg := range rep.NodePendingWarnings {
 		fmt.Fprintf(w, "warning: peer reports %s\n", msg)
 	}
@@ -151,6 +162,7 @@ func printSyncReport(w io.Writer, rep sync.Report, runErr error, reverse bool) {
 	}
 	printFetch(w, rep)
 	printVersions(w, rep)
+	printDeletions(w, rep)
 	for _, ff := range r.FailedFiles {
 		// Some errors belong to the whole transfer and have no Object.
 		// Render those as a bare "error: ..." rather than "error : ...".
@@ -189,7 +201,8 @@ func printFetch(w io.Writer, rep sync.Report) {
 	if f.Unlisted != "" {
 		fmt.Fprintf(w, "    not listed yet: %s — run `squirrel index %s` before you delete or rename a fetched file, or it comes back\n", f.Unlisted, rep.Volume)
 	}
-	if len(f.Taken)+len(f.Replaced)+len(f.Left)+len(f.Failed)+len(f.Kept) == 0 {
+	defer printHistory(w, f)
+	if len(f.Taken)+len(f.Replaced)+len(f.Left)+len(f.Failed) == 0 {
 		return
 	}
 	fmt.Fprintf(w, "  fetched=%d replaced=%d bytes=%d left=%d failed=%d\n", len(f.Taken), len(f.Replaced), f.Bytes, len(f.Left), len(f.Failed))
@@ -200,9 +213,10 @@ func printFetch(w io.Writer, rep sync.Report) {
 		for _, p := range f.Replaced[:min(len(f.Replaced), maxFetchLines)] {
 			fmt.Fprintf(w, "    would replace %s with the later version\n", p)
 		}
-	}
-	for _, kept := range f.Kept[:min(len(f.Kept), maxFetchLines)] {
-		fmt.Fprintf(w, "    the replaced version stays at %s: %s\n", kept.Object, kept.Message)
+	} else if f.KeptNote != "" {
+		for _, p := range f.Replaced[:min(len(f.Replaced), maxFetchLines)] {
+			fmt.Fprintf(w, "    replaced %s, the old version is %s\n", p, f.KeptNote)
+		}
 	}
 	for _, left := range f.Left[:min(len(f.Left), maxFetchLines)] {
 		fmt.Fprintf(w, "    left on %s %s: %s\n", rep.Destination, left.Object, left.Message)
@@ -212,9 +226,23 @@ func printFetch(w io.Writer, rep sync.Report) {
 	}
 }
 
+// printHistory renders what a sync did with the old versions in the folder's
+// history.
+func printHistory(w io.Writer, f sync.FetchResult) {
+	for _, p := range f.Returned[:min(len(f.Returned), maxFetchLines)] {
+		fmt.Fprintf(w, "  a program wrote into an old version, which is back in the folder as %s\n", p)
+	}
+	if f.KeptBytes > 0 && f.KeptNote != "" {
+		fmt.Fprintf(w, "  %s of old versions %s\n", status.HumanBytes(f.KeptBytes), f.KeptNote)
+	}
+}
+
 // printVersions renders the files of which the other machine has a version that
 // this one lacks.
 func printVersions(w io.Writer, rep sync.Report) {
+	if ignored := rep.WhyIgnored(); ignored != "" {
+		fmt.Fprintf(w, "  %s\n", ignored)
+	}
 	for _, p := range rep.NodeBehind {
 		fmt.Fprintf(w, "  behind %s: an old version, which %s has replaced since\n", p, rep.Destination)
 	}
@@ -228,6 +256,42 @@ func printVersions(w io.Writer, rep sync.Report) {
 		default:
 			fmt.Fprintf(w, "    this machine's version stays at its name for now: %s\n", c.Why)
 		}
+	}
+}
+
+// printDeletions renders the files that were deleted on one machine, and are now
+// deleted on the other one or wait for a person.
+func printDeletions(w io.Writer, rep sync.Report) {
+	d, removed := rep.Deletions, rep.Fetch.Removed
+	named := func(paths []string, format string, args ...any) {
+		for _, p := range paths[:min(len(paths), maxFetchLines)] {
+			fmt.Fprintf(w, format+"\n", append([]any{p}, args...)...)
+		}
+	}
+	if rep.Fetch.DryRun {
+		named(removed, "    would remove %s, which was deleted on another machine")
+		named(d.Sent, "    would delete %s on %s", rep.Destination)
+	} else {
+		if len(removed) > 0 {
+			fmt.Fprintf(w, "  deleted here, as on another machine: %d\n", len(removed))
+			kept := ""
+			if rep.Fetch.KeptNote != "" {
+				kept = ", " + rep.Fetch.KeptNote
+			}
+			named(removed, "    %s"+kept)
+		}
+		if len(d.Sent) > 0 {
+			fmt.Fprintf(w, "  deleted on %s: %d\n", rep.Destination, len(d.Sent))
+			named(d.Sent, "    %s")
+		}
+	}
+	named(d.Kept, "  not deleted on %[2]s: %[1]s, where it is another version or can't be kept", rep.Destination)
+	named(d.Outdated, "  %s was deleted on another machine, and the next sync removes it here")
+	for _, f := range d.Staying[:min(len(d.Staying), maxFetchLines)] {
+		fmt.Fprintf(w, "  %s was deleted on another machine and stays here: %s\n", f.Object, f.Message)
+	}
+	if len(d.Waiting) > 0 {
+		fmt.Fprintf(w, "  %s\n", d.WhyWaiting(rep.Volume))
 	}
 }
 

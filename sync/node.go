@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/mbertschler/squirrel/config"
+	"github.com/mbertschler/squirrel/sqlitefiles"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/syncproto"
 	"github.com/mbertschler/squirrel/volmark"
@@ -52,8 +53,9 @@ func SyncNode(ctx context.Context, s *store.Store, vol *config.Volume, node *con
 	if err := volmark.Validate(vol.Path, vol.Name); err != nil {
 		return rep, fmt.Errorf("volume marker at %s: %w — see that its disk is mounted; `squirrel index %s` writes a lost marker back", vol.Path, err, vol.Name)
 	}
-	err = runNodeSession(ctx, s, vol, volID, node, opts, &rep)
+	driver, err := runNodeSession(ctx, s, vol, volID, node, opts, &rep)
 	listFetched(ctx, s, vol, volID, &rep)
+	driver.settleListed()
 	if !opts.DryRun {
 		rep.Verification = peerVerification(&rep)
 	}
@@ -70,7 +72,7 @@ func SyncNode(ctx context.Context, s *store.Store, vol *config.Volume, node *con
 // terminal-state write. It is split out of SyncNode so the deferred
 // finishRun commits before the snapshot-on-sync hook runs — the snapshot
 // must reflect this run's own committed row.
-func runNodeSession(ctx context.Context, s *store.Store, vol *config.Volume, volID int64, node *config.Node, opts Options, rep *Report) (err error) {
+func runNodeSession(ctx context.Context, s *store.Store, vol *config.Volume, volID int64, node *config.Node, opts Options, rep *Report) (driver *nodeSyncDriver, err error) {
 	rep.Status = store.RunStatusFailed
 	defer func() {
 		// Re-derive on the way out: when we never made it past Begin we
@@ -94,7 +96,7 @@ func runNodeSession(ctx context.Context, s *store.Store, vol *config.Volume, vol
 			// change too.
 			fileCount := int64(len(rep.NodeVerify.Matched))
 			if !opts.DryRun {
-				fileCount += int64(len(rep.Fetch.Taken) + len(rep.Fetch.Replaced))
+				fileCount += int64(len(rep.Fetch.Taken) + len(rep.Fetch.Replaced) + len(rep.Fetch.Removed) + len(rep.Deletions.Sent))
 			}
 			if finishErr := s.FinishRunChanged(context.WithoutCancel(ctx), rep.RunID, finishStatus, errMsg, fileCount, fileCount); finishErr != nil {
 				rep.FinishErr = finishErr
@@ -103,7 +105,7 @@ func runNodeSession(ctx context.Context, s *store.Store, vol *config.Volume, vol
 	}()
 
 	client := newNodeClient(node)
-	driver := &nodeSyncDriver{
+	driver = &nodeSyncDriver{
 		ctx:    ctx,
 		store:  s,
 		vol:    vol,
@@ -113,7 +115,7 @@ func runNodeSession(ctx context.Context, s *store.Store, vol *config.Volume, vol
 		opts:   opts,
 		report: rep,
 	}
-	return driver.run()
+	return driver, driver.run()
 }
 
 // nodeSyncDriver drives the five-phase initiator-side flow. The
@@ -134,6 +136,8 @@ type nodeSyncDriver struct {
 	receiverRunID int64
 	// peerNodeID is the local nodes-row id of the receiver.
 	peerNodeID int64
+	// agreesOnNothing makes a dry run answer as if nothing were agreed.
+	agreesOnNothing bool
 	// selfNodeName caches the self-row's name for origin
 	// materialisation; filled lazily by selfName.
 	selfNodeName string
@@ -149,6 +153,9 @@ type nodeSyncDriver struct {
 	// failed, so the run's failed-file list says why a path the final
 	// /verify still reports failing never landed.
 	uploadFailures map[string]uploadFailure
+	// deleting are the deletions sent to the receiver, by path, each with the content
+	// this machine had, and nil where the file was deleted here before.
+	deleting map[string][]byte
 	// gone names the files left out of the plan which are missing on disk and
 	// which the last successful sync to the machine carried.
 	gone []string
@@ -222,18 +229,19 @@ func (d *nodeSyncDriver) indexEntryForRow(row store.FileRow) (syncproto.IndexEnt
 	if err != nil {
 		return syncproto.IndexEntry{}, err
 	}
-	agreed, err := d.store.GetAgreed(d.ctx, d.peer(), row.Path)
+	agreed, err := d.agreedOn(row.Path)
 	if err != nil {
 		return syncproto.IndexEntry{}, err
 	}
 	return syncproto.IndexEntry{
-		Path:       row.Path,
-		Blake3Hex:  hex.EncodeToString(row.Blake3),
-		SizeBytes:  row.SizeBytes,
-		MtimeNs:    row.MtimeNs,
-		OriginNode: originNode,
-		OriginRun:  originRun,
-		Agreed:     hex.EncodeToString(agreed),
+		Path:          row.Path,
+		Blake3Hex:     hex.EncodeToString(row.Blake3),
+		SizeBytes:     row.SizeBytes,
+		MtimeNs:       row.MtimeNs,
+		OriginNode:    originNode,
+		OriginRun:     originRun,
+		Agreed:        hex.EncodeToString(agreed.Blake3),
+		AgreedDeleted: agreed.Deleted,
 	}, nil
 }
 
@@ -241,6 +249,12 @@ func (d *nodeSyncDriver) run() error {
 	if err := d.beginRun(); err != nil {
 		return fmt.Errorf("begin: %w", err)
 	}
+	if !d.opts.DryRun {
+		if _, err := d.store.RetireNames(d.ctx, d.volID, d.report.RunID, d.vol.Ignored); err != nil {
+			return err
+		}
+	}
+	d.settleWaiting(0)
 	if err := d.fetch(); err != nil {
 		return fmt.Errorf("fetch: %w", err)
 	}
@@ -358,7 +372,7 @@ func (d *nodeSyncDriver) phaseBegin() error {
 
 // phasePlan streams the initiator's index slice and parses the
 // receiver's verdict. The slice is the files in the folders which the
-// walk identified as differing.
+// walk identified as differing. The deletions go with it.
 func (d *nodeSyncDriver) phasePlan() (syncproto.PlanResponse, error) {
 	entries, err := d.collectPlanEntries()
 	if err != nil {
@@ -368,9 +382,14 @@ func (d *nodeSyncDriver) phasePlan() (syncproto.PlanResponse, error) {
 	entries = slices.DeleteFunc(entries, func(e syncproto.IndexEntry) bool { return d.leaveOut(e, carried) })
 	d.warnLeftOut()
 	d.planned = plannedContentByPath(entries)
+	deleted, err := d.collectDeletions()
+	if err != nil {
+		return syncproto.PlanResponse{}, fmt.Errorf("collect deletions: %w", err)
+	}
 	return d.client.plan(d.ctx, syncproto.PlanRequest{
 		ReceiverRunID: d.receiverRunID,
 		Entries:       entries,
+		Deletions:     deleted,
 		DryRun:        d.opts.DryRun,
 	})
 }
@@ -593,8 +612,12 @@ func (d *nodeSyncDriver) entriesFromFolders(folderIDs []int64) ([]syncproto.Inde
 		if err != nil {
 			return nil, fmt.Errorf("list files in folder %d: %w", fid, err)
 		}
+		present := make(map[string]bool, len(files))
 		for _, row := range files {
-			if isReservedSyncPath(row.Path) || syncproto.StaysHere(row.Path) {
+			present[row.Path] = true
+		}
+		for _, row := range files {
+			if isReservedSyncPath(row.Path) || d.vol.Ignored.Has(row.Path) || sqlitefiles.SideFile(row.Path, present) {
 				continue
 			}
 			entry, err := d.indexEntryForRow(row)
@@ -647,17 +670,20 @@ func (d *nodeSyncDriver) phaseTransfer(plan syncproto.PlanResponse) error {
 // pass yields RunStatusSuccess; success after retries with no
 // leftover delta also yields RunStatusSuccess; an unrecoverable
 // remainder yields RunStatusPartial, and so do an old copy the receiver
-// didn't take, a file edited on both machines and a fetch that failed.
+// didn't take, a file edited on both machines, one deleted on another machine and
+// a fetch that failed. A dry run sends nothing, so it has nothing to compare.
 func (d *nodeSyncDriver) phaseVerify() error {
-	resp, err := d.client.verify(d.ctx, syncproto.VerifyRequest{
-		ReceiverRunID: d.receiverRunID,
-	})
+	var resp syncproto.VerifyResponse
+	var err error
+	if !d.opts.DryRun {
+		resp, err = d.client.verify(d.ctx, syncproto.VerifyRequest{ReceiverRunID: d.receiverRunID})
+	}
 	if err != nil {
 		return err
 	}
 	d.report.NodeVerify = resp
 
-	for attempt := 0; attempt < nodeSyncRetries && verifyHasDelta(resp) && !d.opts.DryRun; attempt++ {
+	for attempt := 0; attempt < nodeSyncRetries && verifyHasDelta(resp); attempt++ {
 		failing := failingPaths(resp)
 		retry := d.retryable(failing)
 		if len(retry) == 0 {
@@ -682,7 +708,7 @@ func (d *nodeSyncDriver) phaseVerify() error {
 		d.report.Status = store.RunStatusPartial
 		return nil
 	}
-	if len(d.report.NodeBehind)+len(d.report.NodeConflicts)+len(d.report.Fetch.Failed) > 0 {
+	if len(d.report.NodeBehind)+len(d.report.NodeIgnored)+len(d.report.NodeConflicts)+len(d.report.Fetch.Failed)+len(d.report.Deletions.Outdated)+len(d.report.Deletions.Staying) > 0 {
 		d.report.Status = store.RunStatusPartial
 		return nil
 	}

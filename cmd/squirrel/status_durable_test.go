@@ -108,7 +108,7 @@ func (m mirrorCLI) addVolume(t *testing.T, name string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeTestFile(t, m.config, fmt.Sprintf("%s[volumes.%s]\npath = %q\nsync_to = [\"usb\"]\noffload_requires = [\"usb\"]\n", config, name, dir))
+	writeTestFile(t, m.config, fmt.Sprintf("%s[volumes.%s]\npath = %q\nsync_to = [\"usb\"]\noffload_requires = [\"usb\"]\noffload_min_age = \"0s\"\n", config, name, dir))
 	m.run(t, "index", name)
 	m.run(t, "sync", name, "--init")
 }
