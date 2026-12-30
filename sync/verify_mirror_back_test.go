@@ -439,48 +439,44 @@ func TestVerifyMirrorNeedsTheMarkerForLostCopies(t *testing.T) {
 	}
 }
 
-// TestVerifyMirrorOverSFTPTakesBackByStat: over sftp a copy that is back
-// counts again by its size and mtime, without a verification, so nothing that
-// frees a file or holds a freed one counts it.
-func TestVerifyMirrorOverSFTPTakesBackByStat(t *testing.T) {
-	ctx := context.Background()
+// TestVerifyMirrorOverSFTPTakesBackByRead: over sftp a copy that is back
+// counts again once it was read and matches, and other bytes with its size and
+// mtime stay lost.
+func TestVerifyMirrorOverSFTPTakesBackByRead(t *testing.T) {
 	f := setupMirrorFixtureOn(t, sftpBackend)
 	f.write(t, "a.txt", "first")
 	f.write(t, "b.txt", "beta")
 	f.index(t)
 	f.mustPush(t)
-	f.offload(t, "a.txt")
+	f.offload(t, "b.txt")
 	putBack := f.setAside(t, f.dest("a.txt"))
 	f.verify(t)
-	f.execIndex(t, `UPDATE remote_paths SET verified_at_ns = 1 WHERE state = 'lost'`)
 	putBack()
+	recorded, err := os.Stat(f.dest("a.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	overwriteKeepingTime(t, f.dest("a.txt"), "FIRST", recorded.ModTime())
+	if rep := f.verify(t); rep.PathsBack != 0 || rep.AlarmCleared {
+		t.Fatalf("rep = %+v, want other bytes left lost", rep)
+	}
+	f.wantLost(t, 1)
+	overwriteKeepingTime(t, f.dest("a.txt"), "first", recorded.ModTime())
 
 	rep := f.verify(t)
 
-	if !rep.Clean() || rep.PathsBack != 1 || rep.PathsReread != 0 || !rep.AlarmCleared {
+	if !rep.Clean() || rep.PathsBack != 1 || !rep.AlarmCleared {
 		t.Fatalf("rep = %+v, want one copy back and the alarm cleared", rep)
 	}
 	f.wantLost(t, 0)
-	rows, err := f.store.ListStoredRemotePaths(ctx, "usb")
-	if err != nil {
+	f.requireVerified(t, "a.txt", true)
+}
+
+func overwriteKeepingTime(t *testing.T, p, body string, mtime time.Time) {
+	t.Helper()
+	overwrite(t, p, body)
+	if err := os.Chtimes(p, mtime, mtime); err != nil {
 		t.Fatal(err)
-	}
-	for _, r := range rows {
-		if r.Verified {
-			t.Errorf("row %s is verified, want no verification over sftp", r.Path)
-		}
-	}
-	f.requireVerified(t, "a.txt", false)
-	row, err := f.store.GetByPath(ctx, f.volumeID(t), "a.txt")
-	if err != nil {
-		t.Fatal(err)
-	}
-	proofs, err := f.store.ContentProofKeysOn(ctx, "usb", []int64{row.ContentID})
-	if err != nil || len(proofs) != 0 {
-		t.Errorf("proofs = %v, %v; want none", proofs, err)
-	}
-	if pending, err := f.store.CountVolumeContentsPendingFingerprint(ctx, f.volumeID(t), "usb"); err != nil || pending != 2 {
-		t.Errorf("pending = %d, %v; want both contents still without a fingerprint", pending, err)
 	}
 }
 
@@ -688,8 +684,14 @@ func TestVerifyMirrorLeavesOutALostVolumeWithoutItsMarker(t *testing.T) {
 // reachOverSFTP points the destination's name at the same root over sftp.
 func (f *mirrorFixture) reachOverSFTP(t *testing.T) {
 	t.Helper()
+	f.reachOverSFTPServing(t, nil)
+}
+
+// reachOverSFTPServing is reachOverSFTP on a server that runs commands.
+func (f *mirrorFixture) reachOverSFTPServing(t *testing.T, commands map[string]string) {
+	t.Helper()
 	cfgPath := filepath.Join(t.TempDir(), "config.toml")
-	body := "[destinations.usb]\n" + sftpSettings(t, f.dst, nil)
+	body := "[destinations.usb]\n" + sftpSettings(t, f.dst, commands)
 	if err := os.WriteFile(cfgPath, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}

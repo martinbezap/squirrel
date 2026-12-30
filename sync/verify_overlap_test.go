@@ -28,7 +28,7 @@ func (c *midReadContext) Err() error {
 	for more := true; more; {
 		var frame runtime.Frame
 		frame, more = frames.Next()
-		if strings.HasSuffix(frame.Function, ".copyOutPrefix") || strings.HasSuffix(frame.Function, ".readBack") {
+		if strings.HasSuffix(frame.Function, ".copyOutPrefix") || strings.HasSuffix(frame.Function, ".readStored") {
 			c.once.Do(c.during)
 		}
 	}

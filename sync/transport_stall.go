@@ -168,6 +168,15 @@ func (s stallTransport) ServerHash(ctx context.Context, name string) (remoteChec
 	})
 }
 
+// HashFiles allows the command the time its bytes take to read on the server,
+// beyond the usual allowance: its output may arrive only at the end.
+func (s stallTransport) HashFiles(ctx context.Context, names []string, size int64) (map[string]string, error) {
+	return bounded(ctx, s, fmt.Sprintf("hash %d files", len(names)), func(ctx context.Context, progress func(time.Duration)) (map[string]string, error) {
+		progress(s.timeout + time.Duration(size/stallBytesPerSecond)*time.Second)
+		return s.transport.HashFiles(ctx, names, size)
+	})
+}
+
 // stallReader bounds each Read of a file Get opened. A Read runs into the
 // reader's own buffer, so one given up on can finish later without
 // touching the caller's; after that the reader only reports the stall.

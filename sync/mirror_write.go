@@ -3,9 +3,11 @@ package sync
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"io/fs"
 	"os"
@@ -48,10 +50,14 @@ type mirrorWriter struct {
 	// move into history, recorded or not.
 	displacing []int64
 	movedAside int
-	done       int
-	drifted    int
-	collided   int
-	stalled    bool
+	// noServerHash is why an sftp server last gave no hash of a staged file,
+	// and unhashed counts the versions committed without one.
+	noServerHash error
+	unhashed     int
+	done         int
+	drifted      int
+	collided     int
+	stalled      bool
 }
 
 // execute confirms or writes every planned path, a batch at a time. A
@@ -85,7 +91,17 @@ func (h *mirrorHandler) execute(ctx context.Context, rep *Report, runID int64, o
 			break
 		}
 	}
+	w.warnUnhashed()
 	return w.result()
+}
+
+// warnUnhashed tells which versions landed with nothing that proves them yet.
+func (w *mirrorWriter) warnUnhashed() {
+	if w.unhashed == 0 {
+		return
+	}
+	w.warn(fmt.Sprintf("destination %q: %d file(s) landed without a hash from the server (%v); `squirrel verify %s` reads them back, and until then they don't count for offload",
+		w.h.dest.Name, w.unhashed, w.noServerHash, w.h.dest.Name))
 }
 
 // writtenBytes is what a planned path adds to its batch: its bytes when
@@ -128,8 +144,8 @@ type landing struct {
 }
 
 // writeBatch takes one batch through the steps of a write, each for the
-// whole batch before the next: confirm or stage every path, flush, read
-// back, clear the way, displace, flush and record the displaced versions,
+// whole batch before the next: confirm or stage every path, flush, prove the
+// staged bytes, clear the way, displace, flush and record the displaced versions,
 // commit, flush and record the committed ones. A path whose step fails
 // drops out; a stalled transport ends the batch where it is, and the next
 // push's reconcile settles what it left recorded in flight.
@@ -141,7 +157,7 @@ func (w *mirrorWriter) writeBatch(ctx context.Context, batch []mirrorPath) {
 	steps := []func(context.Context, []*landing){
 		w.each(w.prepare),
 		w.flushOrDrop,
-		w.readBackAll,
+		w.proveStaged,
 		w.clearTheWay,
 		w.each(w.displaceLanding),
 		w.recordDisplaced,
@@ -214,14 +230,22 @@ func (w *mirrorWriter) flushOrDrop(ctx context.Context, ls []*landing) {
 	}
 }
 
-// readBackAll reads every staged file back on a disk squirrel reads back.
-func (w *mirrorWriter) readBackAll(ctx context.Context, ls []*landing) {
-	if !readsBack(w.h.dest) {
-		return
+// maxServerHashes bounds how many hash commands run at once: each takes a
+// session of the one ssh connection, of which a server allows about ten.
+const maxServerHashes = 8
+
+// proveStaged checks that every staged file holds the bytes sent: a disk is
+// read back, an sftp server asked for its hash.
+func (w *mirrorWriter) proveStaged(ctx context.Context, ls []*landing) {
+	prove, atOnce := w.hashStaged, min(w.concurrency, maxServerHashes)
+	if readsBack(w.h.dest) {
+		prove, atOnce = w.readBackStaged, w.concurrency
 	}
-	w.each(func(ctx context.Context, l *landing) error {
-		return w.readBackStaged(ctx, l.p.delta, &l.staged)
-	})(ctx, ls)
+	inFlight(ctx, atOnce, active(ls), w.isStalled, func(l *landing) {
+		if err := prove(ctx, l); err != nil {
+			w.drop(l, err)
+		}
+	})
 }
 
 // clearTheWay moves aside, one path after another, what stands in the
@@ -298,6 +322,9 @@ func (w *mirrorWriter) recordCommitted(ctx context.Context, ls []*landing) {
 	for _, l := range active(ls) {
 		w.rep.Transfer.Transferred++
 		w.rep.Transfer.Bytes += l.p.delta.SizeBytes
+		if l.staged.checksum == "" {
+			w.unhashed++
+		}
 		w.settleLocked(l)
 	}
 }
@@ -349,11 +376,15 @@ func (w *mirrorWriter) confirm(ctx context.Context, d store.PathDelta) (bool, er
 }
 
 // stagedVersion is one path's version in this run's staging, as the
-// destination confirmed it: its mtime, and on a disk squirrel reads back,
-// the hex BLAKE3 the read-back confirmed and when.
+// destination confirmed it: its mtime, and the fingerprint a read-back or the
+// server's hash confirmed and when.
 type stagedVersion struct {
-	name         string
-	mtime        time.Time
+	name  string
+	mtime time.Time
+	// sentSHA256 is the hex SHA-256 of the bytes sent to an sftp server,
+	// which its hash command has to give.
+	sentSHA256   string
+	algo         string
 	checksum     string
 	verifiedAtNs int64
 }
@@ -372,7 +403,12 @@ func (w *mirrorWriter) stage(ctx context.Context, d store.PathDelta) (stagedVers
 	defer f.Close()
 	staged := stagedVersion{name: stagingName(w.h.vol.Name, w.runID, stagingKey(d.Path))}
 	hasher := blake3.New()
+	var sent hash.Hash
 	counted := &countWriter{w: hasher}
+	if !readsBack(w.h.dest) {
+		sent = sha256.New()
+		counted.w = io.MultiWriter(hasher, sent)
+	}
 	if err := w.tr.Put(ctx, staged.name, io.TeeReader(f, counted), time.Unix(0, d.MtimeNs)); err != nil {
 		return stagedVersion{}, fmt.Errorf("stage %s: %w", d.Path, err)
 	}
@@ -388,25 +424,63 @@ func (w *mirrorWriter) stage(ctx context.Context, d store.PathDelta) (stagedVers
 		return stagedVersion{}, fmt.Errorf("staged %s landed with size %d, want %d", d.Path, e.size, d.SizeBytes)
 	}
 	staged.mtime = e.mtime
+	if sent != nil {
+		staged.sentSHA256 = hex.EncodeToString(sent.Sum(nil))
+	}
 	return staged, nil
 }
 
 // readBackStaged confirms the staged bytes, flushed, are the content
 // squirrel sent, and records the fingerprint that earns.
-func (w *mirrorWriter) readBackStaged(ctx context.Context, d store.PathDelta, staged *stagedVersion) error {
-	sum, err := readBack(ctx, w.tr, staged.name)
+func (w *mirrorWriter) readBackStaged(ctx context.Context, l *landing) error {
+	d := l.p.delta
+	sum, err := readBack(ctx, w.tr, l.staged.name)
 	if err != nil {
 		return fmt.Errorf("read back staged %s: %w", d.Path, err)
 	}
 	if !bytes.Equal(sum, d.Blake3) {
 		return fmt.Errorf("%w: staged %s hashes to %s, sent %s", errReadBackMismatch, d.Path, hex.EncodeToString(sum), hex.EncodeToString(d.Blake3))
 	}
-	staged.checksum = hex.EncodeToString(sum)
-	staged.verifiedAtNs = store.NowNs()
-	w.mu.Lock()
-	w.rep.Fingerprints++
-	w.mu.Unlock()
+	w.fingerprint(&l.staged, store.ChecksumAlgoBlake3, hex.EncodeToString(sum))
 	return nil
+}
+
+// hashStaged confirms the staged bytes by the server's hash of them. A server
+// that gives none leaves the version without a fingerprint, for `squirrel
+// verify` to prove.
+func (w *mirrorWriter) hashStaged(ctx context.Context, l *landing) error {
+	if errors.Is(w.serverHashFailure(), errNoServerHash) {
+		return nil
+	}
+	cs, err := w.tr.ServerHash(ctx, l.staged.name)
+	switch {
+	case ctx.Err() != nil:
+		return ctx.Err()
+	case errors.Is(err, errTransportStalled):
+		return err
+	case err != nil:
+		w.mu.Lock()
+		w.noServerHash = err
+		w.mu.Unlock()
+		return nil
+	case cs.Value != l.staged.sentSHA256:
+		return fmt.Errorf("%w: the server hashes staged %s to %s, sent %s", errReadBackMismatch, l.p.delta.Path, cs.Value, l.staged.sentSHA256)
+	}
+	w.fingerprint(&l.staged, store.ChecksumAlgoSHA256, cs.Value)
+	return nil
+}
+
+func (w *mirrorWriter) serverHashFailure() error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.noServerHash
+}
+
+func (w *mirrorWriter) fingerprint(staged *stagedVersion, algo, checksum string) {
+	staged.algo, staged.checksum, staged.verifiedAtNs = algo, checksum, store.NowNs()
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.rep.Fingerprints++
 }
 
 // clearParents displaces the first parent of rel that is not a directory
@@ -572,6 +646,7 @@ func (w *mirrorWriter) commit(ctx context.Context, l *landing) error {
 		ContentID:    d.ContentID,
 		RunID:        w.runID,
 		MtimeNs:      staged.mtime.UnixNano(),
+		ChecksumAlgo: staged.algo,
 		Checksum:     staged.checksum,
 		VerifiedAtNs: staged.verifiedAtNs,
 	})

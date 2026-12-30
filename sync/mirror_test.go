@@ -65,6 +65,12 @@ func sftpSettings(t *testing.T, dst string, commands map[string]string) string {
 	t.Helper()
 	srv := startSFTPServer(t)
 	srv.runsHashCommands(commands)
+	return srv.settings(t, dst)
+}
+
+// settings are the settings of a destination rooted at dst on s.
+func (srv *sftpTestServer) settings(t *testing.T, dst string) string {
+	t.Helper()
 	host, port, _ := net.SplitHostPort(srv.addr)
 	return fmt.Sprintf("type = \"sftp\"\nroot = %q\nhost = %q\nport = %q\nuser = \"u\"\npassword = \"p\"\nknown_hosts_file = %q\nencrypted = false\n",
 		dst, host, port, srv.knownHosts(t, srv.hostKeys[0].PublicKey()))

@@ -48,6 +48,10 @@ const (
 //     <volume>/.squirrel-staging/root-marker, and its Rename onto
 //     .squirrel-naming.
 //
+// Every guard allows Remove of a view probe, the random bytes a verify pass
+// wrote to learn what the server's commands see:
+// <volume>/.squirrel-staging/view-probe-<hex>.
+//
 // Beyond that, a guard held by no run (runID 0, a dry run's reads)
 // refuses everything; otherwise it allows:
 //
@@ -70,6 +74,8 @@ func (g nameGuard) permit(op guardOp, name, to string) error {
 	case g.bootstrap && name == markerStagingName(g.volumeDir) && (op == opRemove || to == path.Join(g.volumeDir, volmark.MarkerName)):
 		return nil
 	case g.bootstrap && name == rootMarkerStagingName(g.volumeDir) && (op == opRemove || to == rootMarkerName):
+		return nil
+	case op == opRemove && isViewProbe(name):
 		return nil
 	case g.runID == 0:
 	case op == opRemove:
@@ -164,6 +170,21 @@ func (g nameGuard) liveRel(name string) (string, bool) {
 		return "", false
 	}
 	return rel, true
+}
+
+// viewProbePrefix starts the name of a view probe.
+const viewProbePrefix = "view-probe-"
+
+// viewProbeName is where a verify pass writes the view probe key, a random
+// 64-character hex string: <volume>/.squirrel-staging/view-probe-<key>.
+func viewProbeName(volumeDir, key string) string {
+	return path.Join(volumeDir, StagingDirName, viewProbePrefix+key)
+}
+
+func isViewProbe(name string) bool {
+	dir, base := path.Split(name)
+	key, ok := strings.CutPrefix(base, viewProbePrefix)
+	return ok && isStagingKey(key) && path.Base(dir) == StagingDirName
 }
 
 // historyName is where a displacement by runID moves the volume-relative

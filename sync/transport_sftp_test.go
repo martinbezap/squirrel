@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -44,8 +45,15 @@ type sftpTestServer struct {
 	conns  []net.Conn
 	diesIn int
 	// commands maps each hash command the server runs to the hash it
-	// actually computes; a server with none runs no programs.
+	// actually computes; a server with none runs no programs. With "xargs"
+	// among them it also runs `xargs -0 sha256sum`.
 	commands map[string]string
+	// xargs answers `xargs -0 sha256sum` over names in place of the server,
+	// and returns the exit status.
+	xargs func(names []string, out io.Writer) uint32
+	// shell, when set, runs every command as a login shell does, on this
+	// machine's programs.
+	shell string
 }
 
 // runsHashCommands lets the server run the given sum commands, each
@@ -193,6 +201,14 @@ func (s *sftpTestServer) serveExec(ch ssh.Channel, cmd string) {
 	defer func() { _ = ch.Close() }()
 	status := uint32(0)
 	defer func() { _, _ = ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{status})) }()
+	if shell := s.loginShell(); shell != "" {
+		status = runInShell(shell, cmd, ch)
+		return
+	}
+	if cmd == hashFilesCommand {
+		status = s.serveXargs(ch)
+		return
+	}
 	fields := strings.Fields(cmd)
 	algo, ok := s.hashCommand(fields[0])
 	if !ok || len(fields) > 2 {
@@ -219,6 +235,68 @@ func (s *sftpTestServer) serveExec(ch ssh.Channel, cmd string) {
 		return
 	}
 	_, _ = fmt.Fprintf(ch, "%x  %s\n", h.Sum(nil), name)
+}
+
+func (s *sftpTestServer) loginShell() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.shell
+}
+
+func runInShell(shell, cmd string, ch ssh.Channel) uint32 {
+	c := exec.Command(shell, "-c", cmd)
+	c.Stdin, c.Stdout = ch, ch
+	err := c.Run()
+	if exit, ok := errors.AsType[*exec.ExitError](err); ok {
+		return uint32(exit.ExitCode())
+	}
+	if err != nil {
+		return 127
+	}
+	return 0
+}
+
+// answersXargsWith replaces what `xargs -0 sha256sum` prints.
+func (s *sftpTestServer) answersXargsWith(f func(names []string, out io.Writer) uint32) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.xargs = f
+}
+
+func (s *sftpTestServer) serveXargs(ch ssh.Channel) uint32 {
+	input, err := io.ReadAll(ch)
+	if err != nil {
+		return 1
+	}
+	s.mu.Lock()
+	answer, _, runs := s.xargs, s.commands["sha256sum"], s.commands["xargs"] != ""
+	s.mu.Unlock()
+	if !runs {
+		return 127
+	}
+	names := strings.Split(strings.TrimSuffix(string(input), "\x00"), "\x00")
+	if answer != nil {
+		return answer(names, ch)
+	}
+	return s.sumFiles(names, ch)
+}
+
+// sumFiles prints what sha256sum prints for names, and exits 123 as xargs
+// does when it failed for one of them.
+func (s *sftpTestServer) sumFiles(names []string, out io.Writer) uint32 {
+	algo, _ := s.hashCommand("sha256sum")
+	status := uint32(0)
+	for _, name := range names {
+		body, err := os.ReadFile(name)
+		if err != nil {
+			status = 123
+			continue
+		}
+		h := newArtifactHash(algo)
+		h.Write(body)
+		_, _ = fmt.Fprintf(out, "%x  %s\n", h.Sum(nil), name)
+	}
+	return status
 }
 
 func serveSFTP(ch ssh.Channel, hung chan struct{}) {

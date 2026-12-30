@@ -15,7 +15,7 @@ import (
 // TestMirrorPushOverSFTP: a plain sftp mirror pushes natively.
 // --init writes the marker through the transport, a
 // changed path moves its prior version into history, and every run
-// leaves its receipt. Nothing is read back, so no row records a
+// leaves its receipt. The server runs no commands, so no row records a
 // fingerprint and the vector stays presence+size.
 func TestMirrorPushOverSFTP(t *testing.T) {
 	f := setupMirrorFixtureOn(t, sftpBackend)

@@ -68,7 +68,7 @@ func (m *mixedRecords) copyOnMirror(name string) {
 	}
 	id, err := m.s.BeginRemotePathCommit(ctx, store.RemotePathWrite{
 		Destination: "mirror", FolderID: folder, Name: name, ContentID: m.content(name),
-		RunID: m.push, Checksum: "deadbeef", VerifiedAtNs: store.NowNs(),
+		RunID: m.push, ChecksumAlgo: store.ChecksumAlgoBlake3, Checksum: "deadbeef", VerifiedAtNs: store.NowNs(),
 	})
 	if err != nil {
 		m.t.Fatalf("BeginRemotePathCommit(%s): %v", name, err)

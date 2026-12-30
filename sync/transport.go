@@ -49,6 +49,11 @@ type transport interface {
 	// where the bytes are: an sftp server's hash command. errNoServerHash
 	// where there is none.
 	ServerHash(ctx context.Context, name string) (remoteChecksum, error)
+	// HashFiles asks the destination's own sha256sum for the files at names,
+	// size bytes together, in one command, and returns what it answered in
+	// lowercase hex, by name. A name without an answer has none. It fails
+	// only when ctx ends, or the command stops answering.
+	HashFiles(ctx context.Context, names []string, size int64) (map[string]string, error)
 	Close() error
 }
 

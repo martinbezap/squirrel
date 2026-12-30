@@ -22,7 +22,7 @@ func lostRows(t *testing.T, s *Store) []int64 {
 
 func takeBack(t *testing.T, s *Store, id int64, checksum string) bool {
 	t.Helper()
-	taken, err := s.TakeBackRemotePath(context.Background(), id, checksum, 0)
+	taken, err := s.TakeBackRemotePath(context.Background(), id, ChecksumAlgoBlake3, checksum, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,18 +43,16 @@ func displacedRemotePath(t *testing.T, s *Store, d PathDelta, writtenRun, displa
 }
 
 // TestTakeBackRemotePath: a lost row returns to the state its place says, with
-// a verification only for a copy that was read, and only a lost row moves.
+// a fresh verification from the read that brought it back, and only a lost row
+// moves.
 func TestTakeBackRemotePath(t *testing.T) {
 	ctx := context.Background()
 	cases := map[string]struct {
 		displaced bool
-		checksum  string
 		want      string
 	}{
-		"live, read":          {false, "abc", RemotePathLive},
-		"live, not read":      {false, "", RemotePathLive},
-		"displaced, read":     {true, "abc", RemotePathDisplaced},
-		"displaced, not read": {true, "", RemotePathDisplaced},
+		"live":      {false, RemotePathLive},
+		"displaced": {true, RemotePathDisplaced},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -66,7 +64,7 @@ func TestTakeBackRemotePath(t *testing.T) {
 			} else {
 				id = liveRemotePath(t, s, d, runID, "")
 			}
-			if takeBack(t, s, id, c.checksum) {
+			if takeBack(t, s, id, "abc") {
 				t.Fatal("a row that isn't lost was taken back")
 			}
 			loseRow(t, s, id, c.want, runID)
@@ -74,39 +72,43 @@ func TestTakeBackRemotePath(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			if !takeBack(t, s, id, c.checksum) {
+			if !takeBack(t, s, id, "abc") {
 				t.Fatal("want the row taken back")
 			}
 
 			rows, err := s.ListRemotePaths(ctx, "usb", vID)
-			if err != nil || len(rows) != 1 || rows[0].State != c.want || rows[0].Checksum.String != c.checksum {
-				t.Fatalf("rows = %+v, %v; want %s with checksum %q", rows, err, c.want, c.checksum)
+			if err != nil || len(rows) != 1 || rows[0].State != c.want || rows[0].Checksum.String != "abc" || rows[0].ChecksumAlgo.String != ChecksumAlgoBlake3 {
+				t.Fatalf("rows = %+v, %v; want %s with the blake3 checksum", rows, err, c.want)
 			}
 			var verified sql.NullInt64
 			if err := s.db.QueryRowContext(ctx, `SELECT verified_at_ns FROM remote_paths`).Scan(&verified); err != nil {
 				t.Fatal(err)
 			}
-			if verified.Valid != (c.checksum != "") || verified.Int64 == 1 {
-				t.Errorf("verified_at_ns = %v, want a fresh stamp for a read copy and none otherwise", verified)
+			if !verified.Valid || verified.Int64 == 1 {
+				t.Errorf("verified_at_ns = %v, want a fresh stamp", verified)
 			}
 		})
 	}
 }
 
-// TestTakeBackRemotePathNeedsAReadForAFingerprint: a row that records a
-// fingerprint comes back only after a read, which alone can show damage behind
-// an unchanged size and mtime.
-func TestTakeBackRemotePathNeedsAReadForAFingerprint(t *testing.T) {
-	s := openTestStore(t)
-	d, _, run := remotePathFixture(t, s)
-	id := liveRemotePath(t, s, d, run, "abc")
-	loseRow(t, s, id, RemotePathLive, run)
+// TestTakeBackRemotePathNeedsARead: a row comes back only after a read, with a
+// fingerprint or without one: a read alone shows damage behind an unchanged
+// size and mtime.
+func TestTakeBackRemotePathNeedsARead(t *testing.T) {
+	for name, recorded := range map[string]string{"with a fingerprint": "abc", "without one": ""} {
+		t.Run(name, func(t *testing.T) {
+			s := openTestStore(t)
+			d, _, run := remotePathFixture(t, s)
+			id := liveRemotePath(t, s, d, run, recorded)
+			loseRow(t, s, id, RemotePathLive, run)
 
-	if takeBack(t, s, id, "") {
-		t.Fatal("taken back without a read")
-	}
-	if !takeBack(t, s, id, "abc") {
-		t.Fatal("want the row taken back after a read")
+			if takeBack(t, s, id, "") {
+				t.Fatal("taken back without a read")
+			}
+			if !takeBack(t, s, id, "abc") {
+				t.Fatal("want the row taken back after a read")
+			}
+		})
 	}
 }
 
@@ -177,7 +179,7 @@ func TestLostRemotePathWaitsForAFreePlace(t *testing.T) {
 			if listed := len(lostRows(t, s)) == 1; listed != c.listed {
 				t.Errorf("listed = %t, want %t", listed, c.listed)
 			}
-			if taken := takeBack(t, s, id, ""); taken != c.taken {
+			if taken := takeBack(t, s, id, "abc"); taken != c.taken {
 				t.Errorf("taken back = %t, want %t", taken, c.taken)
 			}
 		})
