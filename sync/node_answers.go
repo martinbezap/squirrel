@@ -151,10 +151,6 @@ func (d *nodeSyncDriver) renameConflict(c NodeConflict) error {
 		return err
 	}
 	here := store.FileRow{Path: c.Path, Blake3: kept.Blake3, SizeBytes: d.planned[c.Path].size}
-	confirmed := errNotAsked
-	if holdsSize(d.localPath(c.KeptAs), here.SizeBytes) {
-		confirmed = d.confirm(here)
-	}
 	folder, err := d.waitForFolder()
 	if err != nil {
 		return err
@@ -171,7 +167,7 @@ func (d *nodeSyncDriver) renameConflict(c NodeConflict) error {
 		if !HoldsContent(d.localPath(c.KeptAs), here.SizeBytes, kept.Blake3) {
 			return fmt.Errorf("%s: %w", c.KeptAs, taken)
 		}
-		return d.dropConflict(here, kept, confirmed)
+		return d.dropConflict(here, kept)
 	}
 	if err := d.store.RecordRenamed(d.ctx, d.report.RunID, d.peer(), c.Path, kept); err != nil {
 		return err
@@ -181,17 +177,16 @@ func (d *nodeSyncDriver) renameConflict(c NodeConflict) error {
 
 // dropConflict takes this machine's version away from its path, where an earlier
 // fetch brought the receiver's copy of it already.
-func (d *nodeSyncDriver) dropConflict(here store.FileRow, kept store.AgreedFile, confirmed error) error {
+func (d *nodeSyncDriver) dropConflict(here store.FileRow, kept store.AgreedFile) error {
 	if !HoldsContent(d.localPath(here.Path), here.SizeBytes, here.Blake3) {
 		return errEditedHere
 	}
 	if err := d.store.RecordRenamed(d.ctx, d.report.RunID, d.peer(), here.Path, kept); err != nil {
 		return err
 	}
-	aside, err := d.setAside(here.Path)
-	if err != nil {
+	if _, err := d.setAside(here.Path); err != nil {
 		return err
 	}
-	d.dropAside(aside, here, confirmed)
+	d.report.Fetch.KeptBytes += here.SizeBytes
 	return nil
 }

@@ -177,13 +177,11 @@ func TestAVersionTheHubLacksStaysOnTheLaptop(t *testing.T) {
 
 	rep := laptop.syncs(t)
 
-	if len(rep.Fetch.Kept) != 1 || rep.Fetch.Kept[0].Message != "hub doesn't have this version: it has other content at this path" {
-		t.Fatalf("kept = %+v, want the version before", rep.Fetch.Kept)
+	history := fmt.Sprintf("%s/run-%d/plan.txt", HistoryDirName, rep.RunID)
+	if want := history + ": hub doesn't have this version: it has other content at this path"; !strings.Contains(stays(rep), want) {
+		t.Fatalf("warnings = %q, want %s", rep.Warnings, want)
 	}
-	laptop.requireFiles(t, map[string]string{"plan.txt": "pl", rep.Fetch.Kept[0].Object: "plan"})
-	if !strings.HasPrefix(rep.Fetch.Kept[0].Object, HistoryDirName+"/run-") {
-		t.Errorf("it is kept at %s, want the history", rep.Fetch.Kept[0].Object)
-	}
+	laptop.requireFiles(t, map[string]string{"plan.txt": "pl", history: "plan"})
 }
 
 // TestDamageOnALaptopReplacesNothing: a full index finds other bytes under the size
@@ -233,8 +231,8 @@ func TestAMachineThatReceivesKeepsEveryVersion(t *testing.T) {
 
 	history := fmt.Sprintf("%s/run-%d/plan.txt", HistoryDirName, rep.RunID)
 	laptop.requireFiles(t, map[string]string{"plan.txt": "an edit", history: "plan"})
-	if len(rep.Fetch.Kept) != 0 {
-		t.Errorf("kept = %+v, want no line for what always stays", rep.Fetch.Kept)
+	if want := "kept in " + HistoryDirName; stays(rep) != "" || rep.Fetch.KeptNote != want {
+		t.Errorf("warnings = %q, note = %q, want %q and no warning", rep.Warnings, rep.Fetch.KeptNote, want)
 	}
 }
 
@@ -465,6 +463,7 @@ func TestACutWhileAFileIsReplaced(t *testing.T) {
 		for name, scans := range map[string]bool{"then a scan": true, "then a sync": false} {
 			t.Run(steps[n].name+", "+name, func(t *testing.T) {
 				f, laptop, desktop := pair(t)
+				laptop.vol.KeepReplacedFor = time.Hour
 				desktop.write(t, "plan.txt", later)
 				desktop.syncs(t)
 				for _, step := range steps[:n+1] {
@@ -478,6 +477,7 @@ func TestACutWhileAFileIsReplaced(t *testing.T) {
 
 				requireEverywhere(t, map[string]string{"plan.txt": later}, f.hub, laptop, desktop)
 				laptop.requireContent(t, HistoryDirName+"/run-99/plan.txt", "plan")
+				laptop.requireGoneAfterItsTime(t, map[string]string{"plan.txt": later})
 			})
 		}
 	}

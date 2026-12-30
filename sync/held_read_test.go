@@ -83,18 +83,28 @@ func TestAReplacedVersionLeavesOnlyOnceTheHubReadIt(t *testing.T) {
 			laptop.requireContent(t, "plan.txt", "an edit")
 			history := fmt.Sprintf("%s/run-%d/plan.txt", HistoryDirName, rep.RunID)
 			if tc.kept == "" {
-				if _, err := os.Lstat(laptop.path(HistoryDirName)); len(rep.Fetch.Kept) != 0 || !errors.Is(err, os.ErrNotExist) {
-					t.Errorf("kept = %+v, history: %v, want neither", rep.Fetch.Kept, err)
+				if _, err := os.Lstat(laptop.path(HistoryDirName)); stays(rep) != "" || !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("warning = %q, history: %v, want neither", stays(rep), err)
 				}
 				return
 			}
 			laptop.requireContent(t, history, "plan")
 			want := "hub doesn't have this version: " + fmt.Sprintf(tc.kept, replaced)
-			if len(rep.Fetch.Kept) != 1 || rep.Fetch.Kept[0].Object != history || !strings.HasPrefix(rep.Fetch.Kept[0].Message, want) {
-				t.Errorf("kept = %+v, want %s: %s", rep.Fetch.Kept, history, want)
+			if !strings.Contains(stays(rep), "such as "+history+": "+want) {
+				t.Errorf("warnings = %q, want %s: %s", rep.Warnings, history, want)
 			}
 		})
 	}
+}
+
+// stays is what the report says of the old files which have waited and stay.
+func stays(rep Report) string {
+	for _, w := range rep.Warnings {
+		if strings.Contains(w, "and stay") {
+			return w
+		}
+	}
+	return ""
 }
 
 // TestNothingWaitsWhileTheHubReads a large file: the laptop can be indexed, and
@@ -118,13 +128,13 @@ func TestNothingWaitsWhileTheHubReads(t *testing.T) {
 	f.hub.requireContent(t, "list.txt", "a list")
 }
 
-// TestAVersionListedWhileTheHubReadsStays: the hub was asked for the version before.
-func TestAVersionListedWhileTheHubReadsStays(t *testing.T) {
+// TestAVersionListedWhileTheNewOneArrivesStays.
+func TestAVersionListedWhileTheNewOneArrivesStays(t *testing.T) {
 	f, laptop, desktop := pair(t)
 	desktop.write(t, "plan.txt", "an edit")
 	desktop.syncs(t)
 	laptop.index(t)
-	f.during("/v1/sync/held", func() { laptop.adds(t, "plan.txt", "from the laptop") })
+	f.during("/v1/sync/fetch", func() { laptop.adds(t, "plan.txt", "from the laptop") })
 
 	rep := laptop.sync(t, Options{})
 
@@ -136,49 +146,28 @@ func TestAVersionListedWhileTheHubReadsStays(t *testing.T) {
 	}
 }
 
-// TestNobodyGetsTheFolderWhileAReplacedVersionIsAside, so that no index run lists it.
-func TestNobodyGetsTheFolderWhileAReplacedVersionIsAside(t *testing.T) {
-	f := newFleet(t)
-	laptop, desktop := newMachine(t, f, "laptop"), newMachine(t, f, "desktop")
-	laptop.write(t, "plan.txt", strings.Repeat("plan", 8<<20))
-	laptop.syncs(t)
-	desktop.syncs(t)
+// TestTheFolderIsHeldWhileAFileIsSetAside, so that no index run finds neither the
+// old version nor the new one and takes the file for deleted.
+func TestTheFolderIsHeldWhileAFileIsSetAside(t *testing.T) {
+	_, laptop, desktop := pair(t)
 	desktop.write(t, "plan.txt", "an edit")
 	desktop.syncs(t)
 	laptop.index(t)
-	aside := laptop.path(fmt.Sprintf("%s/run-%d/plan.txt", HistoryDirName, laptop.latestRun(t)+1))
-	volumeID, ended, watched := laptop.volumeID(t), make(chan struct{}), make(chan bool)
-	go func() {
-		seen := false
-		defer func() { watched <- seen }()
-		for {
-			select {
-			case <-ended:
-				return
-			default:
-			}
-			if _, err := os.Lstat(aside); err != nil {
-				continue
-			}
-			seen = true
-			folder, err := laptop.store.LockVolume(volumeID)
-			if err != nil {
-				continue
-			}
-			if _, err := os.Lstat(aside); err == nil {
-				t.Error("the folder was free while the replaced version was aside")
-			}
+	volumeID, looked := laptop.volumeID(t), 0
+	beforeRename = func() {
+		looked++
+		if folder, err := laptop.store.LockVolume(volumeID); err == nil {
 			_ = folder.Close()
+			t.Error("the folder was free at the rename")
 		}
-	}()
+	}
+	defer func() { beforeRename = func() {} }()
 
 	laptop.sync(t, Options{})
 
-	close(ended)
-	seen := <-watched
 	laptop.requireFiles(t, map[string]string{"plan.txt": "an edit"})
-	if !seen {
-		t.Skip("this machine was too busy to look while the replaced version was aside")
+	if looked == 0 {
+		t.Error("nothing was set aside")
 	}
 }
 
@@ -203,6 +192,11 @@ func TestAHubThatReadsForTooLong(t *testing.T) {
 	desktop.write(t, "list.txt", "a list")
 	desktop.syncs(t)
 	laptop.index(t)
+	fetch := slowReader(t, laptop)
+	if err := fetch.run(); err != nil {
+		t.Fatalf("fetch: %v", err)
+	}
+	laptop.index(t)
 	f.intercept = func(_ http.ResponseWriter, r *http.Request) bool {
 		if r.URL.Path != "/v1/sync/held" {
 			return false
@@ -211,44 +205,32 @@ func TestAHubThatReadsForTooLong(t *testing.T) {
 		<-r.Context().Done()
 		return true
 	}
-	fetch := slowReader(t, laptop)
 
-	if err := fetch.run(); err != nil {
-		t.Fatalf("fetch: %v", err)
-	}
+	fetch.settleWaiting(0)
 
-	got := fetch.report.Fetch
-	if len(got.Failed) != 0 || !slices.Equal(got.Taken, []string{"list.txt"}) || len(got.Kept) != 1 || !strings.Contains(got.Kept[0].Message, "deadline") {
-		t.Errorf("fetch = %+v, want list.txt taken and the replaced version kept", got)
+	history := fmt.Sprintf("%s/run-%d/plan.txt", HistoryDirName, fetch.report.RunID)
+	if got := stays(*fetch.report); !strings.Contains(got, history) || !strings.Contains(got, "deadline") {
+		t.Errorf("warnings = %q, want the replaced version and the deadline", fetch.report.Warnings)
 	}
-	laptop.requireContent(t, "plan.txt", "an edit")
-	laptop.requireContent(t, got.Kept[0].Object, "plan")
+	laptop.requireFiles(t, map[string]string{"plan.txt": "an edit", "list.txt": "a list", history: "plan"})
 }
 
 // TestAReplacedVersionThatChangesStays: a program which still has the old file open
-// writes to it after the hub answered.
+// writes to it while the hub reads its copy.
 func TestAReplacedVersionThatChangesStays(t *testing.T) {
-	_, laptop, _ := pair(t)
-	row, err := laptop.store.GetByPath(t.Context(), laptop.volumeID(t), "plan.txt")
-	if err != nil {
-		t.Fatal(err)
-	}
-	fetch := slowReader(t, laptop)
-	aside, err := fetch.setAside("plan.txt")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(aside, []byte("plan, saved late"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	f, laptop, desktop := pair(t)
+	desktop.write(t, "plan.txt", "an edit")
+	desktop.syncs(t)
+	laptop.index(t)
+	var history string
+	f.during("/v1/sync/held", func() {
+		history = fmt.Sprintf("%s/run-%d/plan.txt", HistoryDirName, laptop.lastRun(t, false).ID)
+		laptop.write(t, history, "plan, saved late")
+	})
 
-	fetch.dropAside(aside, row, nil)
+	laptop.sync(t, Options{})
 
-	history := fmt.Sprintf("%s/run-%d/plan.txt", HistoryDirName, fetch.report.RunID)
-	laptop.requireFiles(t, map[string]string{history: "plan, saved late"})
-	if kept := fetch.report.Fetch.Kept; len(kept) != 1 || kept[0].Object != history {
-		t.Errorf("kept = %+v, want %s", kept, history)
-	}
+	laptop.requireFiles(t, map[string]string{"plan.txt": "an edit", history: "plan, saved late"})
 }
 
 // TestTheCopyOfAConflictLeavesOnlyOnceTheHubReadIt: an earlier sync was cut, so the
@@ -277,8 +259,8 @@ func TestTheCopyOfAConflictLeavesOnlyOnceTheHubReadIt(t *testing.T) {
 				want[fmt.Sprintf("%s/run-%d/plan.txt", HistoryDirName, rep.RunID)] = "from the laptop"
 			}
 			laptop.requireFiles(t, want)
-			if len(rep.Fetch.Kept) != len(want)-1 {
-				t.Errorf("kept = %+v, want %d", rep.Fetch.Kept, len(want)-1)
+			if (stays(rep) != "") != damaged {
+				t.Errorf("warnings = %q, want one: %v", rep.Warnings, damaged)
 			}
 		})
 	}

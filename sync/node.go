@@ -53,8 +53,9 @@ func SyncNode(ctx context.Context, s *store.Store, vol *config.Volume, node *con
 	if err := volmark.Validate(vol.Path, vol.Name); err != nil {
 		return rep, fmt.Errorf("volume marker at %s: %w — see that its disk is mounted; `squirrel index %s` writes a lost marker back", vol.Path, err, vol.Name)
 	}
-	err = runNodeSession(ctx, s, vol, volID, node, opts, &rep)
+	driver, err := runNodeSession(ctx, s, vol, volID, node, opts, &rep)
 	listFetched(ctx, s, vol, volID, &rep)
+	driver.settleListed()
 	if !opts.DryRun {
 		rep.Verification = peerVerification(&rep)
 	}
@@ -71,7 +72,7 @@ func SyncNode(ctx context.Context, s *store.Store, vol *config.Volume, node *con
 // terminal-state write. It is split out of SyncNode so the deferred
 // finishRun commits before the snapshot-on-sync hook runs — the snapshot
 // must reflect this run's own committed row.
-func runNodeSession(ctx context.Context, s *store.Store, vol *config.Volume, volID int64, node *config.Node, opts Options, rep *Report) (err error) {
+func runNodeSession(ctx context.Context, s *store.Store, vol *config.Volume, volID int64, node *config.Node, opts Options, rep *Report) (driver *nodeSyncDriver, err error) {
 	rep.Status = store.RunStatusFailed
 	defer func() {
 		// Re-derive on the way out: when we never made it past Begin we
@@ -104,7 +105,7 @@ func runNodeSession(ctx context.Context, s *store.Store, vol *config.Volume, vol
 	}()
 
 	client := newNodeClient(node)
-	driver := &nodeSyncDriver{
+	driver = &nodeSyncDriver{
 		ctx:    ctx,
 		store:  s,
 		vol:    vol,
@@ -114,7 +115,7 @@ func runNodeSession(ctx context.Context, s *store.Store, vol *config.Volume, vol
 		opts:   opts,
 		report: rep,
 	}
-	return driver.run()
+	return driver, driver.run()
 }
 
 // nodeSyncDriver drives the five-phase initiator-side flow. The
@@ -253,6 +254,7 @@ func (d *nodeSyncDriver) run() error {
 			return err
 		}
 	}
+	d.settleWaiting(0)
 	if err := d.fetch(); err != nil {
 		return fmt.Errorf("fetch: %w", err)
 	}

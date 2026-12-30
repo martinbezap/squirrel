@@ -202,7 +202,7 @@ func told(rep Report, err error, cutAt int) string {
 	for _, c := range rep.NodeConflicts {
 		out += fmt.Sprintf(", conflict %q %s", c.Path, c.Why)
 	}
-	for name, files := range map[string][]FailedFile{"left": rep.Fetch.Left, "kept": rep.Fetch.Kept, "failed": rep.Fetch.Failed, "not sent": rep.Transfer.FailedFiles} {
+	for name, files := range map[string][]FailedFile{"left": rep.Fetch.Left, "failed": rep.Fetch.Failed, "not sent": rep.Transfer.FailedFiles} {
 		for _, f := range files {
 			out += fmt.Sprintf(", %s %s: %s", name, f.Object, f.Message)
 		}

@@ -34,9 +34,16 @@ type FetchResult struct {
 	Removed []string
 	Bytes   int64
 	DryRun  bool
-	// Kept names each replaced or deleted version that stays in this folder's
-	// .squirrel-history, although no machine syncs to this one, and why.
-	Kept []FailedFile
+	// KeptBytes are the bytes of the versions this sync moved to the folder's
+	// .squirrel-history, and KeptNote says how long they stay there. It is empty
+	// where keep_replaced_for is zero.
+	KeptBytes int64
+	KeptNote  string
+	// Returned names each file that a program wrote into after a sync had set it
+	// aside, as it is in the folder again.
+	Returned []string
+	// Waiting counts, for a dry run, the files that wait in .squirrel-history.
+	Waiting int
 	// Left names each file that stays on the other machine alone on purpose,
 	// and why.
 	Left []FailedFile
@@ -99,17 +106,17 @@ func (r Report) WhyIgnored() string {
 }
 
 // listFetched indexes the folder after a sync which changed files in it, so that
-// one deleted or renamed from now on counts as known and is not fetched again.
-// The sync's run has ended by then: the files need the next push before they
-// count as sent.
+// one deleted or renamed from now on counts as known and is not fetched again, and
+// that the history lists what was set aside. The sync's run has ended by then: the
+// files need the next push before they count as sent.
 func listFetched(ctx context.Context, s *store.Store, vol *config.Volume, volID int64, rep *Report) {
-	changed := slices.Concat(rep.Fetch.Taken, rep.Fetch.Replaced)
+	changed := slices.Concat(rep.Fetch.Taken, rep.Fetch.Replaced, rep.Fetch.Returned)
 	for _, c := range rep.NodeConflicts {
 		if c.Renamed {
 			changed = append(changed, c.KeptAs)
 		}
 	}
-	if rep.Fetch.DryRun || len(changed) == 0 {
+	if rep.Fetch.DryRun || len(changed)+len(rep.Fetch.Removed) == 0 {
 		return
 	}
 	listed, err := index.Index(ctx, s, vol.Path, index.Options{Name: vol.Name, Shallow: true, Ignored: vol.Ignored})
@@ -455,7 +462,7 @@ func (f *nodeFetch) bringNew(file peerFile) error {
 	if why, err := f.whyLeft(file); err != nil || why != nil {
 		return cmp.Or(err, error(staysError{why}))
 	}
-	n, err := f.download(file, fetchNew, nil, func(_ store.FileRow, place func() error) error { return place() })
+	n, err := f.download(file, fetchNew, func(_ store.FileRow, place func() error) error { return place() })
 	if err != nil {
 		return err
 	}
@@ -467,9 +474,8 @@ func (f *nodeFetch) bringNew(file peerFile) error {
 
 // download gives file its place through enter, which gets the row of the version
 // here, and records it. The folder is held until enter returns. It refuses where
-// decide no longer answers want. arrived, when set, is called with the version here
-// once the file is staged and before the folder is held, for what takes long.
-func (f *nodeFetch) download(file peerFile, want fetchAction, arrived func(here store.FileRow), enter func(here store.FileRow, place func() error) error) (int64, error) {
+// decide no longer answers want.
+func (f *nodeFetch) download(file peerFile, want fetchAction, enter func(here store.FileRow, place func() error) error) (int64, error) {
 	if f.opts.DryRun {
 		return file.size, nil
 	}
@@ -481,13 +487,6 @@ func (f *nodeFetch) download(file peerFile, want fetchAction, arrived func(here 
 		return here, err
 	}
 	f.placer.enter = func(rename func() error) error {
-		if arrived != nil {
-			here, err := still()
-			if err != nil {
-				return err
-			}
-			arrived(here)
-		}
 		folder, err := f.waitForFolder()
 		if err != nil {
 			return err
