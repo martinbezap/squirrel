@@ -15,8 +15,9 @@ const AlarmKindFilesLost = "files-lost"
 
 // MarkLost is MarkMissing for a folder in which a vanished file counts as lost
 // where its content is at no other present path of the volume, outside the
-// reserved folders. The same transaction raises the alarm about the lost files,
-// or adds them to the standing one, and they are returned in path order.
+// reserved folders and the histories of folders inside it. The same transaction
+// raises the alarm about the lost files, or adds them to the standing one, and
+// they are returned in path order.
 func (s *Store) MarkLost(ctx context.Context, volumeID, runID int64) (int64, []string, error) {
 	return s.markMissing(ctx, volumeID, runID, true)
 }
