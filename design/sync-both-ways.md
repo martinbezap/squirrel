@@ -1206,9 +1206,9 @@ file.
 
 **The sync report** lists a file that came back as fetched. A line of its own,
 "1 file was missing here and came back: cat.jpg. pictures is an archive on
-nas.", is not built. For a conflict of an archived path: "conflict cat.jpg: the version on nas keeps the name, and this
-one is kept beside it", the name of this one, and the `squirrel replace`
-command that gives it the archived name.
+nas.", is not built. For a conflict of an archived path: "conflict cat.jpg: the
+version on nas keeps the name, and this one is kept beside it", the name of this
+one, and the `squirrel replace` command that gives it the archived name.
 
 **`status`** asks `deletions.Find` with the stored setting, so it names no
 deletion that an archive won't send. It gets no line of its own.
