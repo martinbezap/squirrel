@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path"
 
+	"github.com/mbertschler/squirrel/sqlitefiles"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/syncproto"
 )
@@ -159,6 +160,9 @@ func (d *nodeSyncDriver) renameConflict(c NodeConflict) error {
 		return err
 	}
 	defer func() { _ = folder.Close() }()
+	if err := sqlitefiles.InUse(d.localPath(c.Path), d.localPath(c.Path)); err != nil {
+		return staysError{err}
+	}
 	taken, err := newFolderNames(d.vol.Path).taken(c.KeptAs)
 	if err != nil {
 		return err
@@ -172,7 +176,7 @@ func (d *nodeSyncDriver) renameConflict(c NodeConflict) error {
 	if err := d.store.RecordRenamed(d.ctx, d.report.RunID, d.peer(), c.Path, kept); err != nil {
 		return err
 	}
-	return d.renameInFolder(c.Path, c.KeptAs)
+	return d.moveUnused(c.Path, c.KeptAs)
 }
 
 // dropConflict takes this machine's version away from its path, where an earlier

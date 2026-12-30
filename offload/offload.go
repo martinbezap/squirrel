@@ -25,6 +25,7 @@ import (
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/deletions"
 	"github.com/mbertschler/squirrel/pathselect"
+	"github.com/mbertschler/squirrel/sqlitefiles"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/volmark"
 )
@@ -344,7 +345,7 @@ func selectCandidates(rows map[string]store.FileRow, selectors pathselect.Select
 	hit := make(map[string]bool, len(selectors))
 	var out []store.FileRow
 	for p, row := range rows {
-		if row.Status != store.StatusPresent || UnderReservedSubtree(p) {
+		if row.Status != store.StatusPresent || UnderReservedSubtree(p) || sqlitefiles.SideFile(p, rows) {
 			continue
 		}
 		if len(selectors) > 0 {

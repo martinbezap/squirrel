@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/mbertschler/squirrel/config"
+	"github.com/mbertschler/squirrel/sqlitefiles"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/syncproto"
 	"github.com/mbertschler/squirrel/volmark"
@@ -173,7 +174,7 @@ func (pr *peerRestore) selectFiles(ctx context.Context, rep *Report, listed []li
 	var wanted []peerFile
 	if pr.run.newHere {
 		for _, f := range listed {
-			if pr.run.named.Takes(f.rel) {
+			if pr.run.named.Takes(f.rel) && !sqlitefiles.WalOrShm(f.rel) {
 				wanted = append(wanted, f.peerFile)
 			}
 		}
@@ -239,9 +240,10 @@ func (pr *peerRestore) selectIndexed(ctx context.Context) (wanted []peerFile, at
 	return wanted, at, nil
 }
 
-// leavesIgnored reports whether rel has an ignored name and nobody named it.
+// leavesIgnored reports whether rel has an ignored name, or is a -wal or -shm
+// file, and nobody named it.
 func (pr *peerRestore) leavesIgnored(rel string) bool {
-	return pr.vol.Ignored.Has(rel) && !pr.run.named.Names(rel)
+	return (pr.vol.Ignored.Has(rel) || sqlitefiles.WalOrShm(rel)) && !pr.run.named.Names(rel)
 }
 
 // lostByIndex reports whether a sync that the index lost brought f, later than

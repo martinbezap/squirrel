@@ -84,7 +84,8 @@ squirrel restore photos --from nas --in-place
 Which files it fetches depends on what this machine's index knows:
 
 - **A folder new to the index**, one it has never synced anywhere and offloaded
-  nothing in: every file that the other machine holds for it. This
+  nothing in: every file that the other machine holds for it, except the
+  [files beside a database](/squirrel/guides/peer-sync/#a-database-that-a-program-has-open). This
   [rebuilds a lost machine](/squirrel/guides/disasters/#rebuilding-a-machine-from-its-hub).
 - **Any other folder:** the `present` and `offloaded` files of this index, as
   from a destination. After a whole-computer restore or `db restore` with an older copy of the
