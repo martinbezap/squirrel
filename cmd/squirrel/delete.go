@@ -42,15 +42,7 @@ A file that you remove on the hub in any other way counts as lost and comes back
 }
 
 func runDelete(cmd *cobra.Command, volumeName string, paths []string, dryRun bool) error {
-	cfg, err := requireConfig(cmd)
-	if err != nil {
-		return err
-	}
-	vol, ok := cfg.Volumes[volumeName]
-	if !ok {
-		return fmt.Errorf("unknown volume %q (declare it in %s)", volumeName, cfg.Path)
-	}
-	s, err := openStore(cmd, cfg)
+	cfg, vol, s, err := openFolder(cmd, volumeName)
 	if err != nil {
 		return err
 	}
@@ -69,6 +61,25 @@ func runDelete(cmd *cobra.Command, volumeName string, paths []string, dryRun boo
 		return err
 	}
 	return notAllDeleted(len(rep.Left) + len(rep.Missed))
+}
+
+func openFolder(cmd *cobra.Command, volumeName string) (*config.Config, *config.Volume, *store.Store, error) {
+	cfg, err := requireConfig(cmd)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	vol, ok := cfg.Volumes[volumeName]
+	if !ok {
+		return nil, nil, nil, fmt.Errorf("unknown volume %q (declare it in %s)", volumeName, cfg.Path)
+	}
+	s, err := openStore(cmd, cfg)
+	return cfg, vol, s, err
+}
+
+func printLeft(out io.Writer, files []syncproto.LeftFile) {
+	for _, file := range files {
+		fmt.Fprintf(out, "left  %s: %s\n", sync.Printable(file.Path), sync.Printable(file.Why))
+	}
 }
 
 func notAllDeleted(n int) error {
@@ -116,8 +127,8 @@ func runDeleteThrough(cmd *cobra.Command, cfg *config.Config, s *store.Store, vo
 	left := map[string]bool{}
 	for _, file := range named.Left {
 		left[file.Path] = true
-		fmt.Fprintf(out, "left  %s: %s\n", sync.Printable(file.Path), file.Why)
 	}
+	printLeft(out, named.Left)
 	printMissed(out, vol.Name, named.Missed)
 	req := syncproto.DeleteRequest{Volume: vol.Name, Node: self.Name, Paths: paths, Files: named.Files, DryRun: dryRun}
 	var failed error

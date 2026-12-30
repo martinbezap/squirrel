@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/mbertschler/squirrel/pathselect"
 	"github.com/mbertschler/squirrel/store"
@@ -135,4 +136,18 @@ func hold(deleted []store.GoneFile, emptied map[string]string, agreed int) Found
 		}
 	}
 	return found
+}
+
+// BeginRun records the run under which a command takes files of the volume away,
+// once no other run works on it. verb names the command in a refusal.
+func BeginRun(ctx context.Context, s *store.Store, volume store.Volume, verb string) (int64, error) {
+	runID, blocker, err := s.BeginDeleteRunIfClear(ctx, volume.ID)
+	if err != nil {
+		return 0, fmt.Errorf("%s %s: %w", verb, volume.Name, err)
+	}
+	if blocker != nil {
+		return 0, fmt.Errorf("%s %s refused: %s run %d is already running (started %s); if its process is gone, run `squirrel runs fail %d`",
+			verb, volume.Name, blocker.Kind, blocker.ID, time.Unix(0, blocker.StartedAtNs).UTC().Format(time.RFC3339), blocker.ID)
+	}
+	return runID, nil
 }

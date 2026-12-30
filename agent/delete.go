@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"time"
 
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/deletions"
@@ -142,7 +141,7 @@ func (r *peerSyncRouter) deleteAsked(ctx context.Context, body syncproto.DeleteR
 func deleteHere(ctx context.Context, s *store.Store, vol *config.Volume, volume store.Volume, files []store.AgreedFile, opts DeleteOptions, rep *DeleteReport) (err error) {
 	sess := &peerSession{volume: vol, volumeID: volume.ID}
 	if !opts.DryRun {
-		if sess.receiverRunID, err = beginDelete(ctx, s, volume); err != nil {
+		if sess.receiverRunID, err = deletions.BeginRun(ctx, s, volume, "delete from"); err != nil {
 			return err
 		}
 		defer func() { err = errors.Join(err, finishDelete(ctx, s, sess, *rep, err)) }()
@@ -208,18 +207,6 @@ func closeAll(locks []io.Closer) {
 	for _, lock := range locks {
 		_ = lock.Close()
 	}
-}
-
-func beginDelete(ctx context.Context, s *store.Store, volume store.Volume) (int64, error) {
-	runID, blocker, err := s.BeginDeleteRunIfClear(ctx, volume.ID)
-	if err != nil {
-		return 0, fmt.Errorf("begin the deletion: %w", err)
-	}
-	if blocker != nil {
-		return 0, fmt.Errorf("delete from %s refused: %s run %d is already running (started %s); if its process is gone, run `squirrel runs fail %d`",
-			volume.Name, blocker.Kind, blocker.ID, time.Unix(0, blocker.StartedAtNs).UTC().Format(time.RFC3339), blocker.ID)
-	}
-	return runID, nil
 }
 
 func deleteNamed(ctx context.Context, s *store.Store, sess *peerSession, files []store.AgreedFile, dryRun bool, rep *DeleteReport) error {

@@ -31,19 +31,9 @@ type Selected struct {
 // name, those gone from the disk included.
 func SelectToDelete(ctx context.Context, s *store.Store, vol *config.Volume, paths []string) (Selected, error) {
 	var out Selected
-	selectors, err := pathselect.Clean(paths)
+	volume, selectors, err := commandFolder(ctx, s, vol, "delete from", paths)
 	if err != nil {
 		return out, err
-	}
-	volume, err := s.GetVolumeByName(ctx, vol.Name)
-	if err != nil {
-		return out, err
-	}
-	if volume.Path != vol.Path {
-		return out, volmark.MovedError(vol.Name, volume.Path, vol.Path)
-	}
-	if err := volmark.Validate(vol.Path, vol.Name); err != nil {
-		return out, fmt.Errorf("delete from %s refused: %w at %s", vol.Name, err, vol.Path)
 	}
 	rows, missed, err := deletions.Named(ctx, s, volume.ID, selectors, func(path string) bool {
 		return isReservedFolderPath(path) || vol.Ignored.Has(path)
@@ -58,6 +48,26 @@ func SelectToDelete(ctx context.Context, s *store.Store, vol *config.Volume, pat
 		out.Bytes += row.SizeBytes
 	}
 	return out, err
+}
+
+// commandFolder is the index's row of vol, whose folder a command is about to
+// work in, and the paths given to it.
+func commandFolder(ctx context.Context, s *store.Store, vol *config.Volume, verb string, paths []string) (store.Volume, pathselect.Selectors, error) {
+	selectors, err := pathselect.Clean(paths)
+	if err != nil {
+		return store.Volume{}, nil, err
+	}
+	volume, err := s.GetVolumeByName(ctx, vol.Name)
+	if err != nil {
+		return volume, nil, err
+	}
+	if volume.Path != vol.Path {
+		return volume, nil, volmark.MovedError(vol.Name, volume.Path, vol.Path)
+	}
+	if err := volmark.Validate(vol.Path, vol.Name); err != nil {
+		return volume, nil, fmt.Errorf("%s %s refused: %w at %s", verb, vol.Name, err, vol.Path)
+	}
+	return volume, selectors, nil
 }
 
 // whyNotAsked is empty where the disk holds what the index says about the file:

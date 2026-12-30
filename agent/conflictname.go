@@ -70,12 +70,6 @@ func isConflictNameOf(candidate, name string) bool {
 	return strings.TrimSuffix(labelled, label) == cutAtRune(stem, maxNameBytes-len(label)-len(ext))
 }
 
-// unlabelled is name without the label of a conflict.
-func unlabelled(name string) string {
-	stem, ext := splitName(name)
-	return conflictLabel.ReplaceAllString(stem, "") + ext
-}
-
 // keepBoth gives the sender's version of each conflicting entry a name of its
 // own beside this machine's file, and returns those names. A name which an
 // earlier sync gave to the same content is given again.
@@ -114,7 +108,7 @@ func (r *peerSyncRouter) keepBoth(ctx context.Context, sess *peerSession, entrie
 func (r *peerSyncRouter) keepUnder(ctx context.Context, sess *peerSession, rel string, entry *sessionEntry, taken []string) (*sessionEntry, error) {
 	dir, name := path.Split(rel)
 	if entry.archived {
-		name = unlabelled(name)
+		name = syncproto.Unlabelled(name)
 	}
 	copied := *entry
 	copied.disposition = syncproto.DispositionTransfer
