@@ -256,7 +256,7 @@ func printVersions(w io.Writer, rep sync.Report) {
 		restored = "would be"
 	}
 	for _, c := range rep.NodeRestored {
-		fmt.Fprintf(w, "  %s was changed on %s itself. The original %[3]s back there, and that version %[3]s kept as %[4]s\n",
+		fmt.Fprintf(w, "  %s was changed on %s itself. The original %[3]s back there, and that version %[3]s kept as %[4]s.\n",
 			c.Path, rep.Destination, restored, sync.Printable(c.KeptAs))
 	}
 	for _, c := range rep.NodeConflicts {

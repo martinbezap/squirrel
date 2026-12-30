@@ -85,15 +85,17 @@ an index run on the hub has seen the change. The changed version is kept beside 
 the hub's name, and the report says so:
 
 ```
-  cat.jpg was changed on nas itself. The original is back there, and that version is kept as cat (edited on nas, 31 December).jpg
+  cat.jpg was changed on nas itself. The original is back there, and that version is kept as cat (edited on nas, 31 December).jpg.
 ```
 
 Every machine that syncs with the hub then gets the original under `cat.jpg` and the
 changed version beside it.
 
 - A laptop which edited the file too keeps its own version as one more file.
-- Where no laptop has the original, the changed version keeps the name.
-- A version which a laptop took between two changes on the hub is kept beside the original.
+- Where no laptop has an earlier version, the changed one keeps the name.
+- After two changes on the hub, a laptop which took the first and syncs before one with the
+  original puts that first change back under the name, and calls it the original. The
+  original takes its place with the next sync of a laptop which has it.
 - A file which a program on the hub has open as a
   [database](#a-database-that-a-program-has-open) stays while it is open.
 

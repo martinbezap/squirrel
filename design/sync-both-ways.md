@@ -194,7 +194,8 @@ went back would propose files as deleted that it has offloaded since.
 
 ### 2.5 Messages
 
-One protocol number, raised when a message changes. The hub answers a `begin`, or a
+One protocol number, raised when a message changes, except for a field which an
+older version can ignore and still do the right thing. The hub answers a `begin`, or a
 `/v1/sync/files` request with `folders`, that carries another number with an
 error. It answers such a request from its index without a session, and refuses
 while the folder has lost its marker (`requireFolder`).
@@ -1102,9 +1103,9 @@ CREATE TABLE peer_modes (
     run listed it first at the path or it has no origin on another machine; `Y`
     was at the path before `X`; and the hub never had `Y` in a history
     (`store.HadInHistory`), so no replacement or deletion moved it there.
-  - Anything else is a **conflict**, and `Y` is kept beside: a version that a
-    laptop took between two changes on the hub, and an original whose copy in the
-    hub's history is lost after a replacement.
+  - Anything else is a **conflict**, and `Y` is kept beside: a change on the hub
+    that a laptop took, once an earlier version has the name again, and an
+    original whose copy in the hub's history is lost after a replacement.
 - **How an original returns.** `X` moves to a conflict name with the hub's own
   name, `cat (edited on nas, 31 December).jpg`, and `Y` takes the name. The
   answer is `supersede` with `kept_as`, and the sync ends `success`.
@@ -1246,7 +1247,7 @@ nas.", is not built. For a conflict of an archived path: "conflict cat.jpg: the
 version on nas keeps the name, and this one is kept beside it", the name of this
 one, and the `squirrel replace` command that gives it the archived name. For an
 original that returned: "cat.jpg was changed on nas itself. The original is back
-there, and that version is kept as cat (edited on nas, 31 December).jpg".
+there, and that version is kept as cat (edited on nas, 31 December).jpg."
 
 **`status`** asks `deletions.Find` with the stored setting, so it names no
 deletion that an archive won't send. It gets no line of its own.
@@ -1299,8 +1300,12 @@ Known limits:
   and the fetch after it. After a cut, that lasts until the next sync.
 - **A file changed on the hub's own disk** comes back after an index run on the
   hub, with the next sync of a machine that has the original (15.2). Before the
-  run the hub still lists the original. Where no machine has it, the changed
-  version keeps the name.
+  run the hub still lists the original.
+- **After two changes on the hub's disk**, a machine which took the first one and
+  syncs before one with the original puts that change back at the name, and its
+  report calls it the original. The original takes the name with the next sync
+  of a machine that has it. The hub can't tell the two apart: each is a version
+  that its disk wrote over.
 - A hub killed after the changed version moved beside, before it was listed
   there: a machine that has that version and syncs before the next index run
   sends it again, and the hub then has it twice.
