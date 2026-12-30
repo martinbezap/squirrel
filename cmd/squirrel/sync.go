@@ -189,7 +189,7 @@ func printFetch(w io.Writer, rep sync.Report) {
 	if f.Unlisted != "" {
 		fmt.Fprintf(w, "    not listed yet: %s — run `squirrel index %s` before you delete or rename a fetched file, or it comes back\n", f.Unlisted, rep.Volume)
 	}
-	if len(f.Taken)+len(f.Replaced)+len(f.Left)+len(f.Failed) == 0 {
+	if len(f.Taken)+len(f.Replaced)+len(f.Kept)+len(f.Left)+len(f.Failed) == 0 {
 		return
 	}
 	fmt.Fprintf(w, "  fetched=%d replaced=%d bytes=%d left=%d failed=%d\n", len(f.Taken), len(f.Replaced), f.Bytes, len(f.Left), len(f.Failed))

@@ -127,25 +127,29 @@ func (d *nodeSyncDriver) renameConflicts() {
 // renameConflict records the new name first: a sync cut between the two steps
 // leaves a file which the next index run lists again.
 func (d *nodeSyncDriver) renameConflict(c NodeConflict) error {
+	kept, err := agreedFile(c.KeptAs, d.planned[c.Path])
+	if err != nil {
+		return err
+	}
+	here := store.FileRow{Path: c.Path, Blake3: kept.Blake3, SizeBytes: d.planned[c.Path].size}
+	confirmed := errNotAsked
+	if holdsSize(d.localPath(c.KeptAs), here.SizeBytes) {
+		confirmed = d.confirm(here)
+	}
 	folder, err := d.waitForFolder()
 	if err != nil {
 		return err
 	}
 	defer func() { _ = folder.Close() }()
-	kept, err := agreedFile(c.KeptAs, d.planned[c.Path])
-	if err != nil {
-		return err
-	}
-	size := d.planned[c.Path].size
 	taken, err := newFolderNames(d.vol.Path).taken(c.KeptAs)
 	if err != nil {
 		return err
 	}
 	if taken != nil {
-		if !HoldsContent(d.localPath(c.KeptAs), size, kept.Blake3) {
+		if !HoldsContent(d.localPath(c.KeptAs), here.SizeBytes, kept.Blake3) {
 			return fmt.Errorf("%s: %w", c.KeptAs, taken)
 		}
-		return d.dropConflict(c, kept, size)
+		return d.dropConflict(here, kept, confirmed)
 	}
 	if err := d.store.RecordRenamed(d.ctx, d.report.RunID, d.peer(), c.Path, kept); err != nil {
 		return err
@@ -153,19 +157,19 @@ func (d *nodeSyncDriver) renameConflict(c NodeConflict) error {
 	return d.renameInFolder(c.Path, c.KeptAs)
 }
 
-// dropConflict takes this machine's version away from the path, where an earlier
+// dropConflict takes this machine's version away from its path, where an earlier
 // fetch brought the receiver's copy of it already.
-func (d *nodeSyncDriver) dropConflict(c NodeConflict, kept store.AgreedFile, size int64) error {
-	if !HoldsContent(d.localPath(c.Path), size, kept.Blake3) {
+func (d *nodeSyncDriver) dropConflict(here store.FileRow, kept store.AgreedFile, confirmed error) error {
+	if !HoldsContent(d.localPath(here.Path), here.SizeBytes, here.Blake3) {
 		return errEditedHere
 	}
-	if err := d.store.RecordRenamed(d.ctx, d.report.RunID, d.peer(), c.Path, kept); err != nil {
+	if err := d.store.RecordRenamed(d.ctx, d.report.RunID, d.peer(), here.Path, kept); err != nil {
 		return err
 	}
-	aside, err := d.setAside(c.Path)
+	aside, err := d.setAside(here.Path)
 	if err != nil {
 		return err
 	}
-	d.dropAside(aside, store.FileRow{Path: c.Path, Blake3: kept.Blake3, SizeBytes: size})
+	d.dropAside(aside, here, confirmed)
 	return nil
 }

@@ -72,11 +72,7 @@ func (p *play) edit(t *testing.T, m *machine) {
 	}
 	switch {
 	case what == 0 && err == nil && info.Size() > 0:
-		damaged := strings.Repeat("#", int(info.Size()))
-		m.write(t, rel, damaged)
-		if err := os.Chtimes(m.path(rel), info.ModTime(), info.ModTime()); err != nil {
-			t.Fatal(err)
-		}
+		m.damage(t, rel)
 		p.note("%s: %s is damaged", p.name(m), rel)
 	case what <= 2 && len(p.written) > 0:
 		again := p.written[p.random.IntN(len(p.written))]
@@ -90,6 +86,24 @@ func (p *play) edit(t *testing.T, m *machine) {
 		m.write(t, rel, body)
 		p.note("%s: %s is %s", p.name(m), rel, body)
 	}
+}
+
+// damageHistory damages one of the versions which the hub keeps.
+func (p *play) damageHistory(t *testing.T) {
+	t.Helper()
+	var kept []string
+	for rel, body := range p.hub.files(t) {
+		if isReservedSyncPath(rel) && body != "" {
+			kept = append(kept, rel)
+		}
+	}
+	if len(kept) == 0 {
+		return
+	}
+	slices.Sort(kept)
+	rel := kept[p.random.IntN(len(kept))]
+	p.hub.damage(t, rel)
+	p.note("hub: %s is damaged", rel)
 }
 
 // loseConnection drops the machine's calls from the n-th on, that one with or
@@ -107,9 +121,13 @@ func (p *play) loseConnection(n int, heard bool) {
 	}
 }
 
-// sync lets one machine sync, and requires that no content is gone afterwards.
+// sync lets one machine sync, and requires that no content is gone afterwards. The
+// hub's disk may have damaged an old version just before.
 func (p *play) sync(t *testing.T, m *machine, cutAt int) {
 	t.Helper()
+	if p.random.IntN(3) == 0 {
+		p.damageHistory(t)
+	}
 	before := p.everywhere(t)
 	if cutAt > 0 {
 		p.loseConnection(cutAt, p.random.IntN(2) == 0)
@@ -203,8 +221,8 @@ func (p *play) settle(t *testing.T) {
 	}
 }
 
-// TestEditsInAnyOrder plays random edits, damage, scans, syncs and lost
-// connections. No sync loses a content, and in the end all machines hold the
+// TestEditsInAnyOrder plays random edits, damage, also in the hub's history, scans,
+// syncs and lost connections. No sync loses a content, and in the end all machines hold the
 // same files, among them every content nobody changed since it was made.
 func TestEditsInAnyOrder(t *testing.T) {
 	for seed := range uint64(playedSeeds) {
