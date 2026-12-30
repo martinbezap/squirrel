@@ -30,7 +30,8 @@ received it can't come back from there: the restore names it as failed and ends
 Paths after the volume name narrow the restore to the files at those paths and
 every file below a named folder. They are relative to the volume, as for
 [`offload`](/squirrel/guides/offloading/), and `.` names the whole folder. No
-other file of the folder is read or changed. They come back into a folder that
+other file of the folder is read or changed, but for the
+[files beside a database](#sqlite-databases). They come back into a folder that
 holds files without a flag, and nothing there is replaced: a path that holds
 other content stays and is named as failed, also by `--dry-run`, and the restore
 ends `partial`. A path that already holds the right content counts as correct.
@@ -61,11 +62,6 @@ as for the whole folder, except:
   file. With `--in-place`, naming the old spelling of a renamed file replaces the
   renamed one, which moves to `.squirrel-restore-history/`. Without it, and in
   another folder given with `--to`, it stays and that path fails.
-- The side files of a SQLite database, which end in `-wal`, `-shm` or
-  `-journal`, belong to one version of it. While the disk holds another version,
-  they stay out and are named as failed, also with `--to`: the next program that
-  opens the database would work their old changes into it. Name the database with
-  them, so that the restore compares it.
 
 ## Flags
 
@@ -203,12 +199,6 @@ disk were replaced or moved away and in which folder the old ones are. A `--to`
 that leads to the volume's folder, also through a link, is a restore into that
 folder.
 
-The `-wal`, `-shm` and `-journal` files beside a restored file move to that
-history too, also without `--in-place` and in a folder given with `--to`, since
-SQLite would work them into the restored database and break it. Close the programs
-that have files of the folder open before a restore: what they save afterwards
-can fail, or go into the old files in the history.
-
 A restore into the volume's folder and an
 [offload](/squirrel/guides/offloading/) of it exclude each other: the second one
 to start is refused.
@@ -223,6 +213,22 @@ unless it is offloaded. A file with a
 this error every time. Once it names only files that
 `squirrel tombstone <folder>` lists as gone forever, the rest is back: run
 `squirrel index` and carry on.
+
+### SQLite databases
+
+SQLite keeps files beside a database, named after it with `-wal`, `-shm` or
+`-journal` added. They belong to one version of it, and a program that opens
+another version works them into that and breaks it. So also without `--in-place`,
+and in a folder given with `--to`:
+
+- Where a restore brings the database, those on the disk move to
+  `.squirrel-restore-history/` first.
+- Where the disk holds a database that the restore neither replaces nor finds
+  right, such as one you didn't name, those of the backup stay out and are named
+  as failed. Name the database along with them.
+
+Close the programs that have files of the folder open before a restore: what they
+save afterwards can fail, or go into the old files in the history.
 
 ## Mirrors
 

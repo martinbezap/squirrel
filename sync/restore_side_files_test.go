@@ -75,6 +75,37 @@ func TestARestoreMovesTheLogBesideADatabaseAway(t *testing.T) {
 	}
 }
 
+// TestRestoreInPlaceLeavesOutASideFileWhoseDatabaseNobodyNamed. copy.txt gives
+// another machine the log's bytes, as no sync sends it a log.
+func TestRestoreInPlaceLeavesOutASideFileWhoseDatabaseNobodyNamed(t *testing.T) {
+	for name, setup := range databaseCases() {
+		t.Run(name, func(t *testing.T) {
+			c := setup(t)
+			database := filepath.Join(c.src, "n.db")
+			writeFile(t, database, "old rows")
+			writeFile(t, database+"-wal", "old log")
+			writeFile(t, filepath.Join(c.src, "copy.txt"), "old log")
+			c.index(t)
+			c.push(t)
+			writeFile(t, database, "newer rows")
+			if err := os.Remove(database + "-wal"); err != nil {
+				t.Fatal(err)
+			}
+
+			for _, dryRun := range []bool{true, false} {
+				rep, err := c.restore(t, RestoreOptions{InPlace: true, DryRun: dryRun, Paths: []string{"n.db-wal"}})
+
+				if err == nil || len(rep.Transfer.FailedFiles) != 1 || !strings.Contains(rep.Transfer.FailedFiles[0].Message, "it belongs to n.db") {
+					t.Errorf("dry run %v: restore = (%+v, %v), want the log left out", dryRun, rep.Transfer, err)
+				}
+			}
+			if _, err := os.Lstat(database + "-wal"); !os.IsNotExist(err) {
+				t.Errorf("n.db-wal is there (%v)", err)
+			}
+		})
+	}
+}
+
 // TestARestoredDatabaseKeepsItsRestoredLog, whichever of the two is placed
 // first, and the old two are together in the history.
 func TestARestoredDatabaseKeepsItsRestoredLog(t *testing.T) {

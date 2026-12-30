@@ -42,7 +42,9 @@ type restorePlacer struct {
 	dryRun   bool
 	// landed maps the folded spelling of each path holding its content to
 	// that path.
-	landed  map[string]string
+	landed map[string]string
+	// coming holds the folded spelling of each path which settled left to fetch.
+	coming  map[string]bool
 	cleared map[string]bool
 	// replaced holds each path whose file moved to the restore history.
 	replaced map[string]bool
@@ -158,10 +160,10 @@ func holdsSize(path string, size int64) bool {
 // hashing to want already counts as correct. Without preserve, a path which
 // holds anything else, or lies below a file, fails, unless this restore put it
 // there under another spelling, which place answers for. So does a side file
-// whose database is on the disk in a version this restore neither placed nor
+// whose database is on the disk in a version this restore neither places nor
 // found right, which takes the database to be judged first. Where no file is at
 // rel, the files beside it move away first, so a restored one of them can land.
-func (pl restorePlacer) settled(rep *Report, rel string, size int64, want []byte) bool {
+func (pl *restorePlacer) settled(rep *Report, rel string, size int64, want []byte) bool {
 	if HoldsContent(pl.path(rel), size, want) {
 		pl.land(rel)
 		rep.Transfer.Checked++
@@ -173,22 +175,27 @@ func (pl restorePlacer) settled(rep *Report, rel string, size int64, want []byte
 			return true
 		}
 	}
-	if pl.preserve || pl.hasLanded(pl.path(rel)) {
+	if pl.hasLanded(pl.path(rel)) {
 		return false
 	}
 	info, err := os.Lstat(pl.path(rel))
 	switch {
-	case errors.Is(err, syscall.ENOTDIR):
+	case !pl.preserve && errors.Is(err, syscall.ENOTDIR):
 		err = errors.New("a file is where a folder of this path belongs, and it stays")
-	case err == nil:
+	case !pl.preserve && err == nil:
 		err = pl.keptError(info)
 	default:
 		err = pl.sideFileError(rel)
 	}
 	if err != nil {
 		recordRestoreFailure(rep, rel, err)
+		return true
 	}
-	return err != nil
+	if pl.coming == nil {
+		pl.coming = map[string]bool{}
+	}
+	pl.coming[foldedName(rel)] = true
+	return false
 }
 
 // databaseOf is the path of the SQLite database whose changes the file at rel
@@ -203,11 +210,11 @@ func databaseOf(rel string) (string, bool) {
 }
 
 // sideFileError fails a side file whose database the disk holds, unless this
-// restore placed that or found it right: the next program that opens a database
+// restore places that or found it right: the next program that opens a database
 // of another version works the side file into it, and its newer content is lost.
 func (pl restorePlacer) sideFileError(rel string) error {
 	db, ok := databaseOf(rel)
-	if !ok || pl.hasLanded(pl.path(db)) {
+	if !ok || pl.coming[foldedName(db)] || pl.hasLanded(pl.path(db)) {
 		return nil
 	}
 	if info, err := os.Lstat(pl.path(db)); err != nil || !info.Mode().IsRegular() {

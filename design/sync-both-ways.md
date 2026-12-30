@@ -468,6 +468,10 @@ and says why, and the next sync tries again.
   file. They stay in the index and go into backups, and `status` counts them as
   missing on a destination alone. So a database arrives without files that
   belong to another state of it.
+- **A restore places none beside another version.** While the disk holds `X` and
+  the restore neither brings `X` nor finds it right, the backup's `X-wal`,
+  `X-shm` and `X-journal` stay out and are named as failed, with and without
+  `--in-place`. So a restore judges every database before the files beside it.
 - **A restore moves them away.** Where it gives a file its place at `X`, the
   files `X-wal`, `X-shm` and `X-journal` move to the restore history first,
   unless this restore put them there or found them right: SQLite would work them
@@ -1130,8 +1134,9 @@ Known limits:
 - The hub's own disk has none of the look of 3.6: a push from a laptop replaces
   a database that a program on the hub has open. A `-journal` that such a
   program left there can reach a laptop.
-- A `-wal` file that a restore brings back beside a database which stays on the
-  disk breaks it.
+- A backup whose copy of a database is damaged while its `-wal` file isn't,
+  restored with `--in-place`, brings that file beside the database on the disk
+  and breaks it.
 - A program that opens a database with a conflict between the look and the
   rename keeps it at its name, with the rename already recorded. The next scan
   lists it there again.
