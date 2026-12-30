@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/mbertschler/squirrel/config"
@@ -23,7 +24,8 @@ func fullIndexCadence(cfg *config.Config) time.Duration {
 }
 
 // evaluateFullIndex starts the next full index that is due beside the loop, one
-// at a time. The volumes take turns.
+// at a time. The volumes take turns. One whose sync is queued or running waits:
+// the index gate would refuse a queued sync.
 func (s *scheduler) evaluateFullIndex(ctx context.Context) {
 	if s.fullIndexEvery == 0 {
 		return
@@ -45,6 +47,9 @@ func (s *scheduler) evaluateFullIndex(ctx context.Context) {
 }
 
 func (s *scheduler) startFullIndexIfDue(ctx context.Context, vol *config.Volume) bool {
+	if slices.ContainsFunc(vol.SyncTo, func(dest string) bool { return s.dispatch.inFlight(dest, vol.Name) }) {
+		return false
+	}
 	v, err := s.resolveVolume(ctx, vol.Name, vol.Path)
 	if err != nil {
 		s.logger.Error("scheduler.error", "kind", "index", "volume", vol.Name, "err", err.Error())

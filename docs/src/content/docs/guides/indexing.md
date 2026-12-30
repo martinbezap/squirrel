@@ -63,10 +63,11 @@ full_index_every = "720h"
 The agent then indexes every folder reading every file, once the last index of the
 folder that did so is that old, whether the agent or you ran it. A folder that was
 never read in full is due at once. Folders take turns, one at a time, beside the
-syncs of the others. A full index that failed is tried again after 24 hours, or
-after the cadence where that is shorter. Without the setting the agent never reads
-every file again. The agent's log line for each index counts the files added,
-modified and missing.
+syncs of the others, and a folder that is syncing gets its turn after the sync.
+Its next sync starts when the full index has finished. A full index that failed
+is tried again after 24 hours, or after the cadence where that is shorter. Without
+the setting the agent never reads every file again. The agent's log line for each
+index counts the files added, modified and missing.
 
 `index` can't tell damage from an edit. A file with different content counts as a
 new version, and the old one stays at the destinations. When a machine that
