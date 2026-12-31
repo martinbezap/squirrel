@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/mbertschler/squirrel/config"
+	"github.com/mbertschler/squirrel/offload"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/volmark"
 )
@@ -230,6 +231,63 @@ func TestADeletionOfAFreedFileIsHeardAfterTheIndexForgot(t *testing.T) {
 	}
 
 	laptop.requireNothing(t, copiedFilm)
+}
+
+// TestARestoreBringsAFreedFileOfWhichOnlyAnotherVersionWasDeleted: the laptop pushed
+// its own film to a mirror alone and offloaded it. What was deleted at that path,
+// before or after that, is an earlier film.
+func TestARestoreBringsAFreedFileOfWhichOnlyAnotherVersionWasDeleted(t *testing.T) {
+	const own = "a film which only the mirror has"
+	freesOwn := func(t *testing.T, laptop *machine) *config.Destination {
+		laptop.adds(t, copiedFilm, own)
+		dest := laptop.destination(t, "format = \"mirror\"\n")
+		if rep, err := RunPair(t.Context(), laptop.store, Pair{Volume: laptop.vol, Destination: dest}, Options{}); err != nil || rep.Status != store.RunStatusSuccess {
+			t.Fatalf("push = %+v, %v", rep, err)
+		}
+		rep, err := offload.Offload(t.Context(), laptop.store, laptop.vol.Path, offload.Options{
+			Name: "pics", Paths: []string{copiedFilm}, Require: []string{dest.Name},
+			RequireDests: declared(dest), Looks: looking(declared(dest), laptop.vol.Path),
+		})
+		if err != nil || rep.Offloaded != 1 {
+			t.Fatalf("offload = %+v, %v", rep, err)
+		}
+		return dest
+	}
+	cases := map[string]func(t *testing.T, laptop, desktop *machine) *config.Destination{
+		"before": func(t *testing.T, laptop, _ *machine) *config.Destination {
+			laptop.remove(t, copiedFilm)
+			laptop.syncs(t)
+			return freesOwn(t, laptop)
+		},
+		"after": func(t *testing.T, laptop, desktop *machine) *config.Destination {
+			dest := freesOwn(t, laptop)
+			desktop.remove(t, copiedFilm)
+			desktop.syncs(t)
+			return dest
+		},
+		"after, with nothing agreed": func(t *testing.T, laptop, desktop *machine) *config.Destination {
+			dest := freesOwn(t, laptop)
+			laptop.forgets(t)
+			desktop.remove(t, copiedFilm)
+			desktop.syncs(t)
+			return dest
+		},
+	}
+	for name, bring := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, laptop, desktop := withFilmAndSong(t)
+			dest := bring(t, laptop, desktop)
+			laptop.sync(t, Options{})
+
+			if _, err := Restore(t.Context(), laptop.store, laptop.vol, dest, RestoreOptions{InPlace: true}); err != nil {
+				t.Fatal(err)
+			}
+
+			if got := laptop.visible(t)[copiedFilm]; got != own {
+				t.Errorf("the film = %q, want the one which nobody deleted", got)
+			}
+		})
+	}
 }
 
 // TestAFolderGoneAsAWholeComesBackWithItsFreedFiles by its name, from the hub.

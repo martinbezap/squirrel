@@ -168,7 +168,8 @@ func (f *nodeFetch) standsAt(rel string) bool {
 }
 
 // decideDeletion decides for a path at which the machine deleted file. It returns
-// this machine's row, or one with the machine's content where it has none. A machine
+// this machine's row, or one with the machine's content where it has none. The deletion
+// concerns a file here which is the deleted version, or the one last agreed on. A machine
 // without the file hears of the deletion as well: one added there later is then put
 // back on purpose.
 func (f *nodeFetch) decideDeletion(file peerFile) (deletionAction, store.FileRow, error) {
@@ -183,18 +184,19 @@ func (f *nodeFetch) decideDeletion(file peerFile) (deletionAction, store.FileRow
 		return deletionLeft, here, fmt.Errorf("look up %s: %w", file.rel, err)
 	}
 	same := bytes.Equal(here.Blake3, file.digest)
+	concerns := same || bytes.Equal(here.Blake3, agreed.Blake3)
 	switch state := deletions.StateOf(here.Status, agreed); {
 	case state == deletions.PutBack, state == deletions.Deleted, state == deletions.FreedAndDeleted:
 		return deletionLeft, here, nil
 	case state == deletions.Freed, here.Status == "":
-		if !f.standsAt(file.rel) {
+		if concerns && !f.standsAt(file.rel) {
 			return deletionKnown, here, nil
 		}
 	case here.Status == store.StatusMissing:
 		if state != deletions.Unshared || same || !f.standsAt(file.rel) {
 			return deletionHeard, here, nil
 		}
-	case same || bytes.Equal(here.Blake3, agreed.Blake3):
+	case concerns:
 		return deletionDone, here, nil
 	}
 	return deletionLeft, here, nil

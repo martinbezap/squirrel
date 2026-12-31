@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"slices"
@@ -11,8 +12,9 @@ import (
 )
 
 // leaveDeletedElsewhere takes out of rows the files which were offloaded here and
-// deleted elsewhere since, and returns their paths. A file stays in rows where a
-// path names it, and where listed reports that the source has it at that path.
+// deleted elsewhere since, and returns their paths. A file stays in rows where only
+// another version was deleted, where a path names it, and where listed reports that
+// the source has a file at that path.
 func leaveDeletedElsewhere(ctx context.Context, s *store.Store, volumeID int64, named pathselect.Selection,
 	rows []store.PathDelta, listed func(store.PathDelta) bool) (kept []store.PathDelta, left []string, err error) {
 	agreed, err := s.ListAgreedOnOffloaded(ctx, volumeID)
@@ -21,7 +23,7 @@ func leaveDeletedElsewhere(ctx context.Context, s *store.Store, volumeID int64, 
 	}
 	kept = slices.DeleteFunc(rows, func(r store.PathDelta) bool {
 		deleted := slices.ContainsFunc(agreed[r.Path], func(a store.Agreement) bool {
-			return deletions.StateOf(r.Status, a) == deletions.FreedAndDeleted
+			return bytes.Equal(a.Blake3, r.Blake3) && deletions.StateOf(r.Status, a) == deletions.FreedAndDeleted
 		})
 		if !deleted || named.Names(r.Path) || listed(r) {
 			return false

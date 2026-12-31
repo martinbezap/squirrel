@@ -356,7 +356,7 @@ with `W'`. The fetch replaces and removes first, then takes.
 | missing, agreed `A` | record `C` as agreed and leave; the push proposes the deletion. A keeper **takes** `X` | `X = A`: as the cell to the left, without the record. Else **take** `X`: an edit wins over a deletion | record the deletion |
 | missing, never agreed | leave | `X` was here before: leave. Else **take** `X` | `W = C`, or nothing on the disk: record the deletion. Else leave |
 | marked deleted with `W'` | agreed as deleted: **take**, it was put back elsewhere. Otherwise stay deleted; the push passes the deletion on (4.1) | **take** `X` | set the agreement to deleted |
-| offloaded, tombstoned or lost | record `C` as agreed | leave; it keeps its version | nothing on the disk: set the agreement to deleted, with `C`; the row stays. A file there: leave |
+| offloaded, tombstoned or lost | record `C` as agreed | leave; it keeps its version | `W = C` or `A = C`, and nothing on the disk: set the agreement to deleted, with `C`; the row stays. Else leave |
 
 - A path the hub lists neither as a file nor as deleted: nothing. The push
   sends it.
@@ -855,6 +855,9 @@ hub's history. A copy there that is damaged or gone fails the file.
 - From a machine, a folder that is gone there as a whole comes back by its name with
   such files in it, as with deleted files (`addDeleted`). From a mirror or a packed
   destination they stay out.
+- A freed file counts as deleted elsewhere only in the version that was deleted or last
+  agreed on. One which reached only a destination comes back with its folder, also
+  where an earlier file at its path was deleted.
 - From a machine, a named folder also takes the files below it that the index
   records as `missing` and that machine lists, in the version it has now. So a
   folder whose deletions still wait comes back by its name. A restore without a
