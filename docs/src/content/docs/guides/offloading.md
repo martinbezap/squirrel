@@ -505,10 +505,8 @@ A killed offload can leave one file on disk that is already recorded
 [ends the offload's run](/squirrel/concepts/runs/#runs-of-a-killed-process) and
 records the file `present`, and after the next sync offload can free it.
 
-A killed offload also makes the next sync or offload of the folder forget which versions
-this machine last shared with the others, so that no freed file is deleted elsewhere.
-[What that costs](/squirrel/guides/peer-sync/#after-an-older-index-was-installed): delete
-again what you had deleted here and not synced.
+A killed offload also has [a cost for files you deleted or edited here and had not
+synced](/squirrel/guides/peer-sync/#after-an-older-index-was-installed).
 
 The indexer treats an offloaded row's on-disk absence as expected (it never
 becomes `missing`), and re-acquiring the bytes
