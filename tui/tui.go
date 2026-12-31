@@ -1,8 +1,6 @@
-// Package tui implements squirrel's terminal UI. It is a read-mostly view
-// over the local SQLite index (via the store package) with a thin HTTP
-// client to the local agent for write actions like "kick an index run". The
-// agent is required for actions; browsing the index works fine when the
-// agent is down.
+// Package tui implements squirrel's terminal UI. It is a view over the local
+// SQLite index (via the store package) that asks the local agent whether it
+// runs. It starts nothing.
 //
 // The TUI follows the Bubble Tea Elm pattern: one root [model] holds the
 // shared state (store handle, config, agent client, terminal size, current
@@ -51,12 +49,10 @@ type tickMsg time.Time
 type errMsg struct{ err error }
 
 // Run launches the TUI and blocks until the user quits or the context is
-// cancelled. The caller owns the store and config (the TUI does not close
-// either). cfg may be nil — Browse and most read paths still work; the
-// agent client falls back to a no-agent stub that surfaces a "configure an
-// agent to kick runs from the TUI" error to the user when they try an
-// action.
-func Run(ctx context.Context, s *store.Store, cfg *config.Config) error {
+// cancelled. The caller owns the store (the TUI does not close it). cfg is what
+// the file at configPath holds, nil where there is none — Browse and most read
+// paths still work. The dashboard reads the file again at each refresh.
+func Run(ctx context.Context, s *store.Store, configPath string, cfg *config.Config) error {
 	// The store has one connection. A count holds it for seconds, so it gets a
 	// second one and the ticks keep theirs.
 	counter, err := store.Open(s.Path())
@@ -66,6 +62,7 @@ func Run(ctx context.Context, s *store.Store, cfg *config.Config) error {
 	defer counter.Close()
 	root := newRootModel(s, cfg)
 	root.dashboard.counter = counter
+	root.dashboard.configPath = configPath
 	prog := tea.NewProgram(
 		root,
 		tea.WithContext(ctx),
@@ -76,9 +73,9 @@ func Run(ctx context.Context, s *store.Store, cfg *config.Config) error {
 }
 
 // rootModel is the top-level Bubble Tea model. It owns the per-screen
-// models, the terminal size, and the status bar; the SQLite store, config,
-// and agent client are passed down to whichever screens need them at
-// construction time rather than parked on the root.
+// models, the terminal size, and the status bar; the SQLite store and config
+// are passed down to whichever screens need them at construction time rather
+// than parked on the root.
 type rootModel struct {
 	width, height int
 	active        screen
@@ -95,12 +92,9 @@ type rootModel struct {
 }
 
 func newRootModel(s *store.Store, cfg *config.Config) *rootModel {
-	client := newAgentClient(cfg)
-	dash := newDashboardModel(s, cfg)
-	dash.attachClient(client)
 	return &rootModel{
 		active:    screenDashboard,
-		dashboard: dash,
+		dashboard: newDashboardModel(s, cfg),
 		runs:      newRunsModel(s),
 		volumes:   newVolumesModel(s),
 		browse:    newBrowseModel(s),

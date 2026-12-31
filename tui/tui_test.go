@@ -4,8 +4,6 @@ import (
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
-
-	"github.com/mbertschler/squirrel/config"
 )
 
 // TestNewRootModelInitProducesCmd exercises the construction path end to
@@ -20,20 +18,6 @@ func TestNewRootModelInitProducesCmd(t *testing.T) {
 	}
 	if cmd := root.Init(); cmd == nil {
 		t.Fatal("rootModel.Init returned nil cmd — at minimum the tick should be armed")
-	}
-}
-
-func TestNewRootModelWithAgentConfig(t *testing.T) {
-	// Sanity check that an [agent] block doesn't cause the constructor to
-	// fall over — exercises newAgentClient's TLS-detection branch and the
-	// dashboard.attachClient call site.
-	s := openTestStore(t)
-	cfg := &config.Config{
-		Agent: &config.Agent{Listen: "127.0.0.1:12345", Token: "secret"},
-	}
-	root := newRootModel(s, cfg)
-	if !root.dashboard.client.configured() {
-		t.Errorf("agent client should report configured when an [agent] block is present")
 	}
 }
 
