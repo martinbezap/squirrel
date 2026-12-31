@@ -190,6 +190,18 @@ func (s *Store) ForgetAgreed(ctx context.Context, peer Peer) error {
 	return nil
 }
 
+// ForgetAgreedOnMissing drops what is agreed with every peer about the files which
+// the index records as missing, so that none of them travels as a deletion.
+func (s *Store) ForgetAgreedOnMissing(ctx context.Context, volumeID int64) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM agreed_files WHERE volume_id = ?1 AND path IN (
+		SELECT `+pathFromFolderAndName+` FROM `+fileFromJoin+`
+		WHERE fo.volume_id = ?1 AND f.status = 'missing')`, volumeID)
+	if err != nil {
+		return fmt.Errorf("forget what was agreed on the missing files: %w", err)
+	}
+	return nil
+}
+
 // ForgetSharedState drops what this machine agreed on with every peer about the
 // volume, and which of its paths were deleted.
 func (s *Store) ForgetSharedState(ctx context.Context, volumeID int64) error {

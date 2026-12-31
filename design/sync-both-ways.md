@@ -210,6 +210,11 @@ forgets again. Without the entry, the offloaded files would be deleted on every 
 and stay in the hub's history and its backups.
 Not noticed: a marker that was copied back together with the index.
 
+The marker is written under the folder's offload lock (`store.LockOffload`), by an
+offload, a restore and a sync, so that none of them writes over what another noted. A
+sync which finds the lock taken forgets and leaves the marker as it is: it sends no
+deletion, and the next sync forgets again.
+
 An offload that was killed shows no end either, so its index forgets too, though
 nothing went back. The cost: files deleted on this machine and not synced yet stay on
 the other machines and stay away here, until `squirrel delete` names them (15.3), and
@@ -707,6 +712,7 @@ Deletions from before a path was agreed never spread. That covers every
 | A file a scan could not read | `index.finalizeMissing` marks nothing unless the whole walk was clean. |
 | A folder that moved | It is deletions at the old paths and new files at the new ones. The hub copies content it has. |
 | A file gone from a keeper | 4.1. |
+| A restore wrote a new marker into an empty folder | The new marker has no `last_offload`, so an index which went back would count as current (2.4). Before it writes the marker, the restore drops the agreements of the rows that the index has as `missing` (`store.ForgetAgreedOnMissing`). A deletion of which no machine had heard then doesn't travel: the file stays on the other machines and stays away here, as "missing, never agreed" (3.2), until a restore names it or another version of it arrives. |
 
 ### 4.3 Deletions that wait
 

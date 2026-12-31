@@ -326,7 +326,7 @@ func (f *nodeFetch) compareLastOffload() error {
 		older, f.agreesOnNothing = !knows, !knows
 	} else {
 		var err error
-		if older, err = deletions.ForgetBeforeLastOffload(f.ctx, f.store, f.vol.Path, f.volID, f.report.RunID); err != nil {
+		if older, err = f.forgetBeforeLastOffload(); err != nil {
 			return err
 		}
 	}
@@ -335,4 +335,24 @@ func (f *nodeFetch) compareLastOffload() error {
 			"files deleted here and not synced yet are not deleted elsewhere")
 	}
 	return nil
+}
+
+// forgetBeforeLastOffload is deletions.ForgetBeforeLastOffload under the folder's
+// offload lock, which everyone who writes the marker holds. Where another holds
+// it, the index forgets and the marker stays as it is, so that the next sync
+// forgets again.
+func (f *nodeFetch) forgetBeforeLastOffload() (bool, error) {
+	knows, err := deletions.KnowsLastOffload(f.ctx, f.store, f.vol.Path)
+	if err != nil || knows {
+		return false, err
+	}
+	lock, err := f.store.LockOffload(f.volID)
+	if errors.Is(err, store.ErrOffloadRunning) {
+		return true, f.store.ForgetSharedState(f.ctx, f.volID)
+	}
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = lock.Close() }()
+	return deletions.ForgetBeforeLastOffload(f.ctx, f.store, f.vol.Path, f.volID, f.report.RunID)
 }

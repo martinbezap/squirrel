@@ -59,7 +59,7 @@ func markUnfinished(ctx context.Context, s *store.Store, vol *config.Volume, run
 	var err error
 	switch {
 	case claim && reached:
-		err = claimFolder(ctx, s, vol, run.unfinished)
+		err = claimFolder(ctx, s, run.volID, vol, run.unfinished)
 	case !claim && run.unfinished != "":
 		err = volmark.SetUnfinishedRestore(vol.Path, run.unfinished)
 	default:
