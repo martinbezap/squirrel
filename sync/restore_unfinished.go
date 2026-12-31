@@ -84,9 +84,6 @@ func (run restoreRun) settle(ctx context.Context, s *store.Store, rep *Report, r
 	if err == nil {
 		err = volmark.SetUnfinishedRestore(run.root, "")
 	}
-	if errors.Is(err, volmark.ErrMissing) {
-		err = nil
-	}
 	if err != nil {
 		rep.Warnings = append(rep.Warnings, fmt.Sprintf("the folder still waits for this restore: %v", err))
 		return

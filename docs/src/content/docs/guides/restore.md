@@ -154,9 +154,8 @@ sync first.
 If a volume lies on a disk of its own, mount that disk first. Otherwise a volume
 whose folder is gone or empty needs nothing first: `restore` creates the folder
 and writes its `.squirrel-volume` marker, which notes that the restore is
-[unfinished](#a-restore-that-didnt-finish). The marker stays when the restore
-fails, also before its first file. A folder that holds files without a marker is
-refused: move them elsewhere first, or restore with `--to`.
+[unfinished](#a-restore-that-didnt-finish). A folder that holds files without a
+marker is refused: move them elsewhere first, or restore with `--to`.
 
 `squirrel index` refuses a folder of an indexed volume too, when it has no marker
 and holds none of the volume's files, so a new or unmounted disk is never recorded as
