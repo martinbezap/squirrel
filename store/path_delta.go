@@ -90,28 +90,28 @@ func (s *Store) ListPathDeltaSince(ctx context.Context, volumeID, sinceRunID int
 const restorableStatusFilter = `f.status IN ('present', 'offloaded')`
 
 // ListRestorableContent returns the volume's live 'present' and 'offloaded'
-// rows, and those a restore gave up, as (path, content) references, what a
-// restore brings back: the offloaded ones first, then the others, each by path.
-// An offloaded path has no local copy, so it gets a name two rows can't both
-// have. The reserved sync subtrees are excluded (they never travel to a
-// destination), matching ListPathDeltaSince.
+// rows, and the 'missing' rows which a restore gave up, as (path, content)
+// references, what a restore from a destination or a machine goes by: the
+// offloaded ones first, then the others, each by path. An offloaded path has no
+// local copy, so it gets a name two rows can't both have. The reserved sync
+// subtrees are excluded (they never travel to a destination), matching
+// ListPathDeltaSince.
 func (s *Store) ListRestorableContent(ctx context.Context, volumeID int64) ([]PathDelta, error) {
 	return queryRows(ctx, s.db, `
 		SELECT `+pathFromFolderAndName+`, f.folder_id, f.content_id, c.blake3, c.size_bytes, f.mtime_ns, f.status
-		FROM `+fileFromJoin+`
-		WHERE fo.volume_id = ?
-		  AND (`+restorableStatusFilter+` OR `+givenUpByRestore+`)
-		  AND `+reservedSubtreeFilter+`
-		ORDER BY f.status != 'offloaded', `+pathFromFolderAndName, scanPathDelta, volumeID)
+		`+restorableRows(restorableStatusFilter+` OR `+givenUpByRestore), scanPathDelta, volumeID)
 }
 
-// restorableRows is the rows of one volume a restore brings back, in order.
-const restorableRows = `
+// restorableRows reads the rows of one volume which pass the filter on their
+// status, the offloaded ones first, then by path.
+func restorableRows(statusFilter string) string {
+	return `
 		FROM ` + fileFromJoin + `
 		WHERE fo.volume_id = ?
-		  AND ` + restorableStatusFilter + `
+		  AND (` + statusFilter + `)
 		  AND ` + reservedSubtreeFilter + `
 		ORDER BY f.status != 'offloaded', ` + pathFromFolderAndName
+}
 
 // ListContentMissingOnDestination returns the volume's present rows, the
 // ones with local bytes to upload, whose
