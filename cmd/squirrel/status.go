@@ -120,6 +120,9 @@ func renderStatusNode(w io.Writer, rep status.Report) {
 func renderStatusVolume(w io.Writer, v status.VolumeStatus) {
 	fmt.Fprintf(w, "\n%s  %s  [%s]\n", v.Name, v.Path, status.TrafficLight(v.Level()))
 	fmt.Fprintf(w, "  index: %s\n", status.IndexLabel(v))
+	if line := status.UnfinishedRestoreLabel(v); line != "" {
+		fmt.Fprintf(w, "  %s\n", line)
+	}
 	renderStatusTargets(w, v.Targets)
 	for _, t := range v.Targets {
 		if line := status.InterruptedLabel(v.Name, t); line != "" {

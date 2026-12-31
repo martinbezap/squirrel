@@ -150,10 +150,8 @@ func buildVolume(ctx context.Context, s *store.Store, cfg *config.Config, self s
 	if err != nil {
 		return VolumeStatus{}, err
 	}
-	markerErr := volmark.Validate(vol.Path, vol.Name)
-	vs.MarkerMissing = vs.LastIndexAgo != nil && errors.Is(markerErr, volmark.ErrMissing)
-	if mismatch, ok := errors.AsType[*volmark.ErrMismatch](markerErr); ok {
-		vs.MarkerVolume = mismatch.Found
+	if err := vs.readMarker(vol); err != nil {
+		return VolumeStatus{}, err
 	}
 	ev, err := readFleetEvidence(ctx, s, dbVol.ID)
 	if err != nil {
@@ -177,6 +175,22 @@ func buildVolume(ctx context.Context, s *store.Store, cfg *config.Config, self s
 		return VolumeStatus{}, err
 	}
 	return vs, nil
+}
+
+// readMarker fills in what the marker of an indexed volume's folder says.
+func (v *VolumeStatus) readMarker(vol *config.Volume) error {
+	err := volmark.Validate(vol.Path, vol.Name)
+	v.MarkerMissing = v.LastIndexAgo != nil && errors.Is(err, volmark.ErrMissing)
+	if mismatch, ok := errors.AsType[*volmark.ErrMismatch](err); ok {
+		v.MarkerVolume = mismatch.Found
+	}
+	if err != nil {
+		return nil
+	}
+	if v.UnfinishedRestore, err = volmark.UnfinishedRestore(vol.Path); err != nil {
+		return fmt.Errorf("read the marker of volume %q: %w", vol.Name, err)
+	}
+	return nil
 }
 
 func (o Options) counts(ctx context.Context, s *store.Store, cfg *config.Config, vol *config.Volume, volID int64, ev fleetEvidence, refusal offload.KeyRefusal) (Counts, error) {

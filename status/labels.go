@@ -8,6 +8,7 @@ import (
 	"unicode"
 
 	"github.com/mbertschler/squirrel/store"
+	"github.com/mbertschler/squirrel/volmark"
 )
 
 // This file holds the neutral text labels every surface renders from a
@@ -138,6 +139,15 @@ func InterruptedLabel(volume string, t TargetStatus) string {
 		next = fmt.Sprintf("run `squirrel runs fail %d`, then `squirrel sync %s --to %s`", t.OpenRun, volume, t.Name)
 	}
 	return fmt.Sprintf("%s: a sync was interrupted before it finished: %s", t.Name, next)
+}
+
+// UnfinishedRestoreLabel is the line for a volume whose restore is unfinished,
+// and "" for any other.
+func UnfinishedRestoreLabel(v VolumeStatus) string {
+	if v.UnfinishedRestore == "" {
+		return ""
+	}
+	return volmark.UnfinishedRestoreSentence(v.Name, v.UnfinishedRestore)
 }
 
 // VerifyFailureLabel is the line under the grid for a VerifyFailure: which

@@ -214,3 +214,11 @@ func TestDashboardShowsKeyFileLines(t *testing.T) {
 		}
 	}
 }
+
+func TestTheDashboardNamesAnUnfinishedRestore(t *testing.T) {
+	got := (&dashboardModel{}).renderVolumeCoverage(status.VolumeStatus{Name: "pics", UnfinishedRestore: "nas"})
+
+	if !strings.Contains(got, "restore of pics is unfinished") {
+		t.Errorf("missing the unfinished restore in:\n%s", got)
+	}
+}
