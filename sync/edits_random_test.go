@@ -132,13 +132,18 @@ func (p *play) damageHistory(t *testing.T) {
 }
 
 // loseConnection drops the machine's calls from the n-th on, that one with or
-// without the hub hearing it.
-func (p *play) loseConnection(n int, heard bool) {
+// without the hub hearing it. Or the hub hears the n-th call, only its answer is
+// lost, and the calls after it arrive.
+func (p *play) loseConnection(n int) {
+	heard, oneAnswer := p.random.IntN(2) == 0, p.random.IntN(3) == 0
+	if oneAnswer {
+		p.note("only the answer to call %d is lost", n)
+	}
 	p.intercept = func(w http.ResponseWriter, r *http.Request) bool {
-		if n--; n > 0 {
+		if n--; n > 0 || n < 0 && oneAnswer {
 			return false
 		}
-		if n == 0 && heard {
+		if n == 0 && (heard || oneAnswer) {
 			p.server.ServeHTTP(httptest.NewRecorder(), r)
 		}
 		http.Error(w, "connection lost", http.StatusBadGateway)
@@ -172,7 +177,7 @@ func (p *play) syncNow(t *testing.T, m *machine, cutAt int) {
 	}
 	before, here, onHub := p.everywhere(t), m.visible(t), p.listedOnHub(t)
 	if cutAt > 0 {
-		p.loseConnection(cutAt, p.random.IntN(2) == 0)
+		p.loseConnection(cutAt)
 	}
 	rep, err := SyncNode(context.Background(), m.store, m.vol, p.node, Options{})
 	p.intercept = nil
@@ -293,6 +298,9 @@ func (p *play) step(t *testing.T) {
 		return
 	case 2:
 		p.losesAnOffload(t, m)
+		return
+	case 11, 12:
+		p.offloadsBeforeADeletion(t)
 		return
 	}
 	switch what := p.random.IntN(20); {
@@ -466,7 +474,7 @@ func (p *play) changesTheHub(t *testing.T, m *machine, n int) {
 		cutAt := 0
 		if p.random.IntN(2) == 0 {
 			cutAt = 1 + p.random.IntN(12)
-			p.loseConnection(cutAt, p.random.IntN(2) == 0)
+			p.loseConnection(cutAt)
 		}
 		before := p.everywhere(t)
 		rep, err := SyncNode(context.Background(), m.store, m.vol, p.node, Options{})
