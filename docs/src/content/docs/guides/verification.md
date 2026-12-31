@@ -32,8 +32,7 @@ on its next tick.
 
 A check that was killed, stopped with Ctrl-C or ended by a power cut holds nothing
 back: the operating system drops its lock, so the next check starts at once. It
-can show as `running` in [`squirrel runs`](/squirrel/concepts/runs/) until the
-agent next starts, which
+can show as `running` in [`squirrel runs`](/squirrel/concepts/runs/) until the agent
 [ends it as `aborted`](/squirrel/concepts/runs/#runs-of-a-killed-process). After Ctrl-C the
 losses it had found are recorded, alarm included. A check that is
 still at work when its run is closed with `squirrel runs fail <id>` vouches for

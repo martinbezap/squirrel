@@ -53,7 +53,7 @@ folded — their change count is unknown, and squirrel does not guess.
 | `partial` | Completed, but not with every file: some failed, a sync to a machine could not fetch a file, or that machine has [a newer version](/squirrel/guides/peer-sync/#an-old-copy-never-replaces-a-newer-version) of one, or [other edits of it](/squirrel/guides/peer-sync/#the-same-file-edited-on-two-machines). |
 | `failed` | A mid-flight failure. The error is recorded on the row. |
 | `refused` | A preflight refusal: a missing `.squirrel-volume` marker, a format guard, or anything else that stops a sync before it starts, such as a volume `path` in the config that differs from the index. The run row exists so the refusal is visible in the audit trail, `squirrel status` and the TUI, not only on the agent's stderr. A dry run records none, and neither does a sync that another run blocks, or one of a volume that no index run has seen yet. |
-| `aborted` | A run stopped before it completed: a `squirrel index` or `squirrel sync` that was cancelled, as by Ctrl-C or by stopping the agent, or one whose [process is gone](#runs-of-a-killed-process) without having ended it. A cancelled sync is recorded once its push has returned: it stays `running` while a call to the destination hangs, and after the push gave up on a call that has not returned. A cancelled `squirrel verify` stays `running` until the agent next starts. |
+| `aborted` | A run stopped before it completed: a `squirrel index` or `squirrel sync` that was cancelled, as by Ctrl-C or by stopping the agent, or one whose [process is gone](#runs-of-a-killed-process) without having ended it. A cancelled sync is recorded once its push has returned: it stays `running` while a call to the destination hangs, and after the push gave up on a call that has not returned. A cancelled `squirrel verify` reads `running` until the agent [ends its run](#runs-of-a-killed-process). |
 
 A `refused` run consumes its cadence window like any other terminal status, which
 is what backs the scheduler off a dead destination instead of re-minting an
@@ -100,11 +100,12 @@ A run whose process was killed, or ended by a crash or a power cut, stays
 
 - A command or the agent that finds such a run in the way of its own start ends
   it and goes on. The next sync of a folder after a killed index run just starts.
-- The agent ends all of them when it starts.
+- The agent ends all of them when it starts, and every half minute while it has
+  anything to do on a schedule.
 
-The row keeps the reason, and the run's audit trail gets an `abort` entry. Until
-one of the two happens, as for a killed restore that stands in nobody's way,
-`squirrel runs` still shows the run as `running`.
+The row keeps the reason, and the run's audit trail gets an `abort` entry. On a
+machine without an agent, a killed restore that stands in nobody's way still
+reads `running` in `squirrel runs`.
 
 The process of a running run holds a lock of the operating system for as long as
 it works, so squirrel never takes a working run for a dead one, and leaves one

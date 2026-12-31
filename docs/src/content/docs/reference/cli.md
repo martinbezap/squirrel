@@ -236,7 +236,7 @@ the way on:
 ```
 
 A sync stopped with Ctrl-C, or by stopping the agent, ends as `aborted`. A killed
-one can still read `running`, until the next sync or the agent's next start
+one can still read `running`, until the next sync or the agent
 [ends it](/squirrel/concepts/runs/#runs-of-a-killed-process). The line reads the
 same for both.
 

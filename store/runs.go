@@ -971,7 +971,7 @@ type ReapedRuns struct {
 // append-only trail records who moved the row and why. It returns the ids
 // reaped and those left, so the caller can log them.
 //
-// The agent calls it at startup (#157, F14), so that the run list and the TUI
+// The agent calls it at startup and on each tick (#157, F14), so that the run list and the TUI
 // show as running only what still works.
 func (s *Store) AbortDeadRuns(ctx context.Context, reason string) (ReapedRuns, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
