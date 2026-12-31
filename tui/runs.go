@@ -194,13 +194,14 @@ func (m *runsModel) renderDetail(r store.Run) string {
 		{"Status", lipgloss.NewStyle().Foreground(statusColour(r.Status)).Render(glyphForStatus(r.Status) + " " + r.Status)},
 		{"Started", fmt.Sprintf("%s  (%s)", time.Unix(0, r.StartedAtNs).Format(time.RFC3339), humanDuration(now.Sub(time.Unix(0, r.StartedAtNs)))+" ago")},
 	}
-	if r.EndedAtNs.Valid {
+	switch {
+	case r.EndedAtNs.Valid:
 		end := time.Unix(0, r.EndedAtNs.Int64)
 		lines = append(lines,
 			[2]string{"Ended", fmt.Sprintf("%s  (%s)", end.Format(time.RFC3339), humanDuration(now.Sub(end))+" ago")},
 			[2]string{"Duration", humanDuration(end.Sub(time.Unix(0, r.StartedAtNs)))},
 		)
-	} else {
+	case r.Status == store.RunStatusRunning:
 		lines = append(lines,
 			[2]string{"Ended", styleMuted.Render("—  (still running)")},
 			[2]string{"Elapsed", humanDuration(now.Sub(time.Unix(0, r.StartedAtNs)))},

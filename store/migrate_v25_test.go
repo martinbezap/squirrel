@@ -65,9 +65,9 @@ func TestMigrateV24ToV25PreservesRunsAndWidensStatus(t *testing.T) {
 	wantStatus := map[int64]string{
 		1: RunStatusSuccess, 2: RunStatusFailed, 3: RunStatusPartial, 4: RunStatusRunning,
 	}
-	runs, err := s.ListRuns(ctx, ListRunsOpts{})
+	runs, err := queryRows(ctx, s.db, `SELECT `+runColumns+` FROM runs`, scanRunRow)
 	if err != nil {
-		t.Fatalf("ListRuns: %v", err)
+		t.Fatalf("read runs: %v", err)
 	}
 	if len(runs) != len(wantStatus) {
 		t.Fatalf("runs after migration = %d, want %d", len(runs), len(wantStatus))

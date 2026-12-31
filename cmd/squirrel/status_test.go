@@ -3,10 +3,8 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -387,9 +385,11 @@ func TestCLIStatusNamesTheWayOnAfterAKilledSync(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetVolumeByName: %v", err)
 	}
-	id, _, err := s.BeginSyncRunIfClear(ctx, store.SyncRunSpec{VolumeID: vol.ID, Destination: "scratch"})
-	if err != nil {
+	if _, _, err := s.BeginSyncRunIfClear(ctx, store.SyncRunSpec{VolumeID: vol.ID, Destination: "scratch"}); err != nil {
 		t.Fatalf("BeginSyncRunIfClear: %v", err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
 	}
 
 	out, err := runCLIExpectErr(t, "--config", cfg, "status")
@@ -397,12 +397,11 @@ func TestCLIStatusNamesTheWayOnAfterAKilledSync(t *testing.T) {
 	if !errors.As(err, &ec) || ec.code != 1 {
 		t.Fatalf("status = %v, want exit code 1:\n%s", err, out)
 	}
-	want := fmt.Sprintf("run `squirrel runs fail %d`, then `squirrel sync pics --to scratch`", id)
+	want := "run `squirrel sync pics --to scratch`"
 	if !strings.Contains(out, "interrupted") || !strings.Contains(out, want) {
 		t.Fatalf("output lacks \"interrupted\" or %q:\n%s", want, out)
 	}
 
-	runCLI(t, "--config", cfg, "runs", "fail", strconv.FormatInt(id, 10))
 	runCLI(t, "--config", cfg, "sync", "pics")
 	if out := runCLI(t, "--config", cfg, "status"); !strings.Contains(out, "overall: green") {
 		t.Fatalf("after the way on it named, want green:\n%s", out)

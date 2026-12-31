@@ -348,7 +348,7 @@ func offloadByHand(l replaceLaptop, rel string) {
 func beginRunByHand(l replaceLaptop) {
 	l.t.Helper()
 	s, volume := openLaptopStore(l)
-	defer s.Close()
+	l.t.Cleanup(func() { _ = s.Close() })
 	if _, _, err := s.BeginDeleteRunIfClear(context.Background(), volume.ID); err != nil {
 		l.t.Fatal(err)
 	}

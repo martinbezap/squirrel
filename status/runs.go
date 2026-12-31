@@ -3,6 +3,7 @@ package status
 import (
 	"context"
 	"database/sql"
+	"slices"
 	"time"
 
 	"github.com/mbertschler/squirrel/config"
@@ -41,31 +42,10 @@ func markInterrupted(ctx context.Context, s *store.Store, volID int64, t *Target
 	if err != nil {
 		return err
 	}
-	for _, run := range runs {
-		if run.Status == store.RunStatusRunning {
-			abandoned, err := abandonedRun(ctx, s, run.ID)
-			if err != nil {
-				return err
-			}
-			if !abandoned {
-				continue
-			}
-			t.OpenRun = run.ID
-		}
-		t.Interrupted = true
-	}
+	t.Interrupted = slices.ContainsFunc(runs, func(run store.Run) bool {
+		return run.Status == store.RunStatusAborted
+	})
 	return nil
-}
-
-// abandonedRun reports whether the run still reads running after no sync was
-// found at work. A sync ends its run before it lets go of its mark, so asked in
-// this order a run that has just ended never counts.
-func abandonedRun(ctx context.Context, s *store.Store, id int64) (bool, error) {
-	if !s.NoSyncWorks() {
-		return false, nil
-	}
-	run, err := s.GetRun(ctx, id)
-	return run.Status == store.RunStatusRunning, err
 }
 
 // newestPush returns the newest of the runs find reports for a target of kind,

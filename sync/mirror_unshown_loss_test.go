@@ -11,6 +11,7 @@ import (
 
 	"github.com/mbertschler/squirrel/status"
 	"github.com/mbertschler/squirrel/store"
+	"github.com/mbertschler/squirrel/store/storetest"
 )
 
 // atTakeBack runs during once, when the pass that carries it turns to the
@@ -176,7 +177,7 @@ func TestAHeldMirrorVerifyLeavesNoLossSilent(t *testing.T) {
 	rep, err := VerifyRemote(&atTakeBack{Context: context.Background(), during: func() {
 		held = true
 		f.ackRefused(t)
-		if _, err := f.store.AbortRunningRuns(context.Background(), "ended from outside"); err != nil {
+		if err := storetest.EndRunningRuns(context.Background(), f.store); err != nil {
 			t.Fatal(err)
 		}
 		f.mustPush(t)

@@ -2,41 +2,54 @@ package store
 
 import (
 	"context"
-	"errors"
-	"slices"
 	"testing"
 )
 
-// TestAbortRunningRuns reaps every in-flight run to 'aborted', leaves
-// terminal rows untouched, is idempotent, and records an 'abort'
-// transition per reaped row.
-func TestAbortRunningRuns(t *testing.T) {
+// openOtherStore stands for another process on the index of s. Closing it
+// lets go of the locks of its runs, as the process's end does.
+func openOtherStore(t *testing.T, s *Store) *Store {
+	t.Helper()
+	other, err := Open(s.Path())
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	t.Cleanup(func() { _ = other.Close() })
+	return other
+}
+
+// TestAbortDeadRuns reaps every run whose process is gone to 'aborted', leaves
+// terminal rows untouched, is idempotent, and records an 'abort' transition per
+// reaped row.
+func TestAbortDeadRuns(t *testing.T) {
 	s := openTestStore(t)
 	ctx := context.Background()
 	vol, err := s.CreateVolume(ctx, "v", "/v")
 	if err != nil {
 		t.Fatalf("CreateVolume: %v", err)
 	}
-
-	idx, err := s.BeginIndexRun(ctx, vol.ID, true)
+	killed := openOtherStore(t, s)
+	idx, err := killed.BeginIndexRun(ctx, vol.ID, true)
 	if err != nil {
 		t.Fatalf("BeginIndexRun: %v", err)
 	}
-	syncing, err := s.BeginRun(ctx, RunKindSync, vol.ID, "offsite")
+	syncing, err := killed.BeginRun(ctx, RunKindSync, vol.ID, "offsite")
 	if err != nil {
 		t.Fatalf("BeginRun sync: %v", err)
 	}
-	done, err := s.BeginRun(ctx, RunKindSync, vol.ID, "other")
+	done, err := killed.BeginRun(ctx, RunKindSync, vol.ID, "other")
 	if err != nil {
 		t.Fatalf("BeginRun done: %v", err)
 	}
-	if err := s.FinishRun(ctx, done, RunStatusSuccess, "", 5); err != nil {
+	if err := killed.FinishRun(ctx, done, RunStatusSuccess, "", 5); err != nil {
 		t.Fatalf("FinishRun done: %v", err)
 	}
+	if err := killed.Close(); err != nil {
+		t.Fatal(err)
+	}
 
-	reaped, err := s.AbortRunningRuns(ctx, "killed")
+	reaped, err := s.AbortDeadRuns(ctx, "killed")
 	if err != nil {
-		t.Fatalf("AbortRunningRuns: %v", err)
+		t.Fatalf("AbortDeadRuns: %v", err)
 	}
 	if ids := reaped.Aborted; len(ids) != 2 || ids[0] != idx || ids[1] != syncing {
 		t.Fatalf("reaped ids = %v, want [%d %d]", ids, idx, syncing)
@@ -67,46 +80,12 @@ func TestAbortRunningRuns(t *testing.T) {
 	}
 
 	// Idempotent: a second reap finds nothing.
-	again, err := s.AbortRunningRuns(ctx, "killed")
+	again, err := s.AbortDeadRuns(ctx, "killed")
 	if err != nil {
-		t.Fatalf("second AbortRunningRuns: %v", err)
+		t.Fatalf("second AbortDeadRuns: %v", err)
 	}
 	if len(again.Aborted) != 0 {
 		t.Fatalf("second reap returned %v, want none", again)
-	}
-}
-
-// TestAbortRunningRunsLeavesAWorkingOffload: an offload's record stays open
-// while its process holds the folder's lock, and ends once that is gone.
-func TestAbortRunningRunsLeavesAWorkingOffload(t *testing.T) {
-	s := openTestStore(t)
-	ctx := context.Background()
-	vol, err := s.CreateVolume(ctx, "v", "/v")
-	if err != nil {
-		t.Fatalf("CreateVolume: %v", err)
-	}
-	lock, err := s.LockOffload(vol.ID)
-	if err != nil {
-		t.Fatalf("LockOffload: %v", err)
-	}
-	if _, err := s.LockOffload(vol.ID); !errors.Is(err, ErrOffloadRunning) {
-		t.Fatalf("a second lock = %v, want %v", err, ErrOffloadRunning)
-	}
-	offload, _, err := s.BeginOffloadRunIfClear(ctx, vol.ID)
-	if err != nil {
-		t.Fatalf("BeginOffloadRunIfClear: %v", err)
-	}
-
-	reaped, err := s.AbortRunningRuns(ctx, "an agent started")
-	if err != nil || len(reaped.Aborted) != 0 || !slices.Equal(reaped.Offloading, []int64{offload}) {
-		t.Fatalf("while it works: %+v, %v; want run %d left alone", reaped, err, offload)
-	}
-	if err := lock.Close(); err != nil {
-		t.Fatal(err)
-	}
-	reaped, err = s.AbortRunningRuns(ctx, "an agent started")
-	if err != nil || !slices.Equal(reaped.Aborted, []int64{offload}) || len(reaped.Offloading) != 0 {
-		t.Fatalf("once its process is gone: %+v, %v; want run %d aborted", reaped, err, offload)
 	}
 }
 
@@ -137,11 +116,12 @@ func TestLatestFinishedRunStatusScope(t *testing.T) {
 		t.Fatalf("LatestFinishedPush = %+v, want the refused run", got)
 	}
 
-	if _, err := s.BeginRun(ctx, RunKindSync, vol.ID, "crashed"); err != nil {
+	crashed, err := s.BeginRun(ctx, RunKindSync, vol.ID, "crashed")
+	if err != nil {
 		t.Fatalf("BeginRun crashed: %v", err)
 	}
-	if _, err := s.AbortRunningRuns(ctx, "killed"); err != nil {
-		t.Fatalf("AbortRunningRuns: %v", err)
+	if err := s.FinishRun(ctx, crashed, RunStatusAborted, "killed", 0); err != nil {
+		t.Fatalf("FinishRun crashed: %v", err)
 	}
 	if _, err := s.LatestFinishedPush(ctx, vol.ID, "crashed", PushToDestination); !IsNotFound(err) {
 		t.Fatalf("aborted run must not count as a finished run, got %v", err)

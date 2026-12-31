@@ -174,15 +174,31 @@ the event. A latch raised for a pending restart is its own `audit` run, and the
 clear is recorded against that same run — restart, revert, or reload, the trail
 says which resolved it.
 
-## Orphaned runs are reaped at startup
+## One agent per index
 
-A run interrupted by a killed agent would otherwise sit at `running` forever. At
-startup the agent marks each such run
+One agent runs on an index. A second `squirrel agent` on the same index exits
+with an error that says so and changes nothing, with or without a `listen`
+address. The first holds a lock of the operating system on the empty file
+`….agent.lock` next to the index database, so a killed agent holds nothing back.
+
+## Runs of a killed process
+
+At startup the agent marks every run whose
+[process is gone](/squirrel/concepts/runs/#runs-of-a-killed-process)
 [`aborted`](/squirrel/concepts/runs/#run-statuses), a status which, unlike the
-others, does *not* consume the cadence window, so the work is tried again. That
-also hits a command you started by hand and that still works: it finishes, but a
-sync doesn't count and has to run again, so start the agent after it. It leaves a
-working [`squirrel offload`](/squirrel/guides/offloading/) alone, and logs that.
+others, does *not* consume the cadence window, so the work is tried again. It
+leaves the runs of commands that still work alone, such as a `squirrel sync` or
+`restore` you started by hand, and logs that. While it runs, it ends such a run
+when the run stands in the way of its own work.
+
+## A folder that isn't there
+
+The agent indexes a folder right before it syncs it. When that index fails, as
+for a disk that isn't plugged in, it records one `failed` run, and the sync
+waits for `sync_every` as after a failed sync. Once the folder's
+`.squirrel-volume` marker can be read again, the sync is due at once, within
+half a minute. A folder that was never indexed has no marker yet, so there it is
+enough that the folder can be read.
 
 ## Listener-less (cadence-only) machines
 

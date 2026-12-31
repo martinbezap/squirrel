@@ -140,11 +140,7 @@ func InterruptedLabel(volume string, t TargetStatus) string {
 	if !t.Interrupted {
 		return ""
 	}
-	next := fmt.Sprintf("run `squirrel sync %s --to %s`", volume, t.Name)
-	if t.OpenRun != 0 {
-		next = fmt.Sprintf("run `squirrel runs fail %d`, then `squirrel sync %s --to %s`", t.OpenRun, volume, t.Name)
-	}
-	return fmt.Sprintf("%s: a sync was interrupted before it finished: %s", t.Name, next)
+	return fmt.Sprintf("%s: a sync was interrupted before it finished: run `squirrel sync %s --to %s`", t.Name, volume, t.Name)
 }
 
 // VerifyFailureLabel is the line under the grid for a VerifyFailure: which

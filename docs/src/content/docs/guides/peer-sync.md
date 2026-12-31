@@ -385,8 +385,8 @@ afterwards. To get the new one there, run `squirrel restore pictures cat.jpg --f
 which brings the old one back, then `squirrel index pictures` and `squirrel sync pictures`,
 which replace it with the new one.
 
-A command that was killed leaves its run `running`, and the volume's index runs and syncs
-wait until you end it with `squirrel runs fail <id>`, or until the agent starts again:
+A command that was killed holds nothing up: the volume's next index run or sync
+[ends its run](/squirrel/concepts/runs/#runs-of-a-killed-process) and starts.
 
 - Then run `squirrel index pictures` before `squirrel sync pictures`. In an archive the
   replacement can still be undone, after a kill right after the rename or by a sync without
@@ -643,9 +643,9 @@ To free the volume sooner, run
 receiving machine with the id of its running sync. The agent ends the session
 within a minute, once no call of the sender is in progress.
 
-A `squirrel sync` that was killed also leaves its run `running` on the sender,
-which refuses a new sync until that run is ended: by the sender's agent at its
-next start, or by `squirrel runs fail` there.
+On the sender, the run of a killed `squirrel sync` reads
+[`aborted`](/squirrel/concepts/runs/#runs-of-a-killed-process) and holds nothing
+up: the next sync of the folder from there just starts.
 
 ## What the other machine holds
 

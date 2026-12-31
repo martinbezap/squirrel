@@ -45,14 +45,10 @@ func (s *Store) BeginRestoreRun(ctx context.Context, volumeID int64, source stri
 	if newHere {
 		floor = clockRunIDFloor()
 	}
-	res, err := s.db.ExecContext(ctx, `
+	return s.beginRunning(ctx, "restore run", `
 		INSERT INTO runs (id, kind, volume_id, destination, started_at_ns, status, file_count, shallow)
 		VALUES (`+runIDAtLeast+`, 'restore', ?, ?, ?, 'running', 0, 0)
 	`, floor, volumeID, sql.NullString{String: source, Valid: source != ""}, NowNs())
-	if err != nil {
-		return 0, fmt.Errorf("insert restore run: %w", err)
-	}
-	return res.LastInsertId()
 }
 
 // RestorableFile is one row of ListRestorableContent, and which run of a given

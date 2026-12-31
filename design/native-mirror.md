@@ -560,8 +560,8 @@ marker that is there as it is. Everything the push plans from, the records and
 what the destination holds at the paths, is read under the lock. The lock ends
 with the process too, however it ends.
 
-The run guard alone is not enough: an agent's start and `squirrel runs fail` end
-a sync's run without knowing whether its process lives. So a sync that finds the lock
+The run guard alone is not enough: `squirrel runs fail` ends a sync's run without
+knowing whether its process lives. So a sync that finds the lock
 held waits a few seconds, which outlasts a verify pass taking a copy back, and
 then refuses: another process still works there. A sync that gets the lock after its own run was
 ended does nothing: another sync may have run since, and an index or an offload

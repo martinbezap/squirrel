@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/mbertschler/squirrel/store"
+	"github.com/mbertschler/squirrel/store/storetest"
 )
 
 // atReadBack runs during once, when the pass or push that carries it has a
@@ -32,7 +33,7 @@ func (c *atReadBack) Err() error {
 // start do.
 func endRuns(t *testing.T, s *store.Store) func() {
 	return func() {
-		if _, err := s.AbortRunningRuns(context.Background(), "ended from outside"); err != nil {
+		if err := storetest.EndRunningRuns(context.Background(), s); err != nil {
 			t.Error(err)
 		}
 	}

@@ -392,8 +392,8 @@ equal it.
     went since the pass read it stays lost (tested). It also stamps a record
     only while it carries the loss it carried when the pass listed it, so a
     first loss recorded meanwhile stands (tested).
-  - A pass whose run has ended, by `runs fail` or an agent's start, may have
-    read its files long ago. The statements that stamp take its run and change
+  - A pass whose run has ended, as by `runs fail`, may have read its files long
+    ago. The statements that stamp take its run and change
     nothing then, so no loss ends. What it finds wrong still takes the proof
     away and raises the alarm (tested).
 - **A destination holding only acknowledged losses is not checked.** A pass in

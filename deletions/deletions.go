@@ -146,8 +146,8 @@ func BeginRun(ctx context.Context, s *store.Store, volume store.Volume, verb str
 		return 0, fmt.Errorf("%s %s: %w", verb, volume.Name, err)
 	}
 	if blocker != nil {
-		return 0, fmt.Errorf("%s %s refused: %s run %d is already running (started %s); if its process is gone, run `squirrel runs fail %d`",
-			verb, volume.Name, blocker.Kind, blocker.ID, time.Unix(0, blocker.StartedAtNs).UTC().Format(time.RFC3339), blocker.ID)
+		return 0, fmt.Errorf("%s %s refused: %s run %d is already running (started %s); wait until it has ended, or end its process, then run the command again",
+			verb, volume.Name, blocker.Kind, blocker.ID, time.Unix(0, blocker.StartedAtNs).UTC().Format(time.RFC3339))
 	}
 	return runID, nil
 }

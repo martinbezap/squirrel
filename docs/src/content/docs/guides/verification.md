@@ -32,10 +32,11 @@ on its next tick.
 
 A check that was killed, stopped with Ctrl-C or ended by a power cut holds nothing
 back: the operating system drops its lock, so the next check starts at once. It
-can show as `running` in [`squirrel runs`](/squirrel/concepts/runs/) until the
-agent next starts or you close it with `squirrel runs fail <id>`. After Ctrl-C the
+reads [`aborted`](/squirrel/concepts/runs/#runs-of-a-killed-process) in
+[`squirrel runs`](/squirrel/concepts/runs/). After Ctrl-C the
 losses it had found are recorded, alarm included. A check that is
-still at work when its run is closed that way vouches for nothing from then on:
+still at work when its run is closed with `squirrel runs fail <id>` vouches for
+nothing from then on:
 it verifies no copy, takes no lost one back and ends no alarm, and it still
 records what it finds wrong. The lock is an
 empty `….verify-….lock` file next to the index database, one per destination.
@@ -305,9 +306,9 @@ version it is. The next pass counts it there. Other bytes move into
 
 A copy stays lost while a newer one holds its place, and while a sync of its
 volume to that destination is at work: the next pass takes it. A sync holds a
-lock for as long as its process works, so a killed one holds nothing back, and a
-run ended with [`squirrel runs fail`](/squirrel/reference/cli/#squirrel-runs-fail)
-or by the agent's start doesn't count as a stopped sync. The lock is an empty
+lock for as long as its process works, so a killed one holds nothing back, and
+ending a run with [`squirrel runs fail`](/squirrel/reference/cli/#squirrel-runs-fail)
+doesn't stop its sync. The lock is an empty
 `….sync-….lock` file next to the index database, one per volume and destination.
 Leave these files in place.
 

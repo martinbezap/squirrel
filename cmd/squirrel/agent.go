@@ -40,14 +40,14 @@ func runAgent(cmd *cobra.Command) error {
 	if cfg.Agent == nil {
 		return fmt.Errorf("no [agent] block in %s", cfg.Path)
 	}
-	s, err := openAgentStore(cmd, cfg)
+	s, unlock, err := openAgentStore(cmd, cfg)
 	if err != nil {
 		return err
 	}
-	defer s.Close()
+	defer unlock()
 
 	logger := slog.New(slog.NewTextHandler(cmd.ErrOrStderr(), &slog.HandlerOptions{Level: slog.LevelInfo}))
-	if err := reapOrphanedRunsAtStartup(cmd.Context(), s, logger); err != nil {
+	if err := reapDeadRunsAtStartup(cmd.Context(), s, logger); err != nil {
 		return err
 	}
 	srv, err := agent.New(buildAgentConfig(cfg, s, logger), s)
@@ -110,24 +110,21 @@ func serveAgent(cmd *cobra.Command, cfg *config.Config, srv *agent.Server, logge
 	return srv.Serve(cmd.Context(), ln)
 }
 
-// reapOrphanedRunsAtStartup transitions any 'running' run left behind by a
-// previously-killed agent to 'aborted' before the schedulers start (#157,
-// F14). A freshly started agent has kicked nothing yet, so every 'running'
-// row necessarily predates it; leaving them would block the run gates
-// forever and render as a live, elapsed-ticking banner in the TUI hours
-// later. The reap is loud — one info line naming the reaped ids — because
+// reapDeadRunsAtStartup transitions every 'running' run whose process is gone
+// to 'aborted' before the schedulers start (#157, F14), which records its end and
+// the reason. The reap is loud — one line naming the reaped ids — because
 // automatic recovery must never be invisible (ux-principle 5).
-func reapOrphanedRunsAtStartup(ctx context.Context, s *store.Store, logger *slog.Logger) error {
-	reaped, err := s.AbortRunningRuns(ctx, "reaped at agent startup: the agent that owned this run was killed mid-run")
+func reapDeadRunsAtStartup(ctx context.Context, s *store.Store, logger *slog.Logger) error {
+	reaped, err := s.AbortDeadRuns(ctx, "reaped at agent startup: its process is gone")
 	if err != nil {
-		return fmt.Errorf("reap orphaned runs: %w", err)
+		return fmt.Errorf("reap dead runs: %w", err)
 	}
 	if ids := reaped.Aborted; len(ids) > 0 {
 		logger.Warn("reaped orphaned runs",
 			"count", len(ids), "run_ids", ids, "status", store.RunStatusAborted)
 	}
-	if ids := reaped.Offloading; len(ids) > 0 {
-		logger.Info("left running offloads alone: their processes still work", "run_ids", ids)
+	if ids := reaped.Alive; len(ids) > 0 {
+		logger.Info("left running runs alone: their processes still work", "run_ids", ids)
 	}
 	return nil
 }
@@ -145,15 +142,30 @@ func logSchedulerOnlyStartup(logger *slog.Logger) {
 // agent block. The orphan-volume warning is intentionally skipped here
 // — the agent process is long-running and a single-shot stderr advisory
 // at startup would either spam or get lost in journald output.
-func openAgentStore(cmd *cobra.Command, cfg *config.Config) (*store.Store, error) {
+//
+// It takes the agent lock before it opens the index, so that a second agent
+// changes nothing. unlock closes the store and then lets go of the lock.
+func openAgentStore(cmd *cobra.Command, cfg *config.Config) (_ *store.Store, unlock func(), err error) {
 	dbPath, err := resolveAgentDBPath(cmd, cfg)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := os.MkdirAll(filepath.Dir(dbPath), 0o755); err != nil {
-		return nil, fmt.Errorf("create db directory: %w", err)
+		return nil, nil, fmt.Errorf("create db directory: %w", err)
 	}
-	return store.OpenWithOptions(dbPath, store.OpenOptions{NodeName: cfg.NodeName})
+	lock, err := store.LockAgent(dbPath)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%s: %w", dbPath, err)
+	}
+	s, err := store.OpenWithOptions(dbPath, store.OpenOptions{NodeName: cfg.NodeName})
+	if err != nil {
+		_ = lock.Close()
+		return nil, nil, err
+	}
+	return s, func() {
+		_ = s.Close()
+		_ = lock.Close()
+	}, nil
 }
 
 func resolveAgentDBPath(cmd *cobra.Command, cfg *config.Config) (string, error) {

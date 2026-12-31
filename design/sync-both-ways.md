@@ -1222,8 +1222,8 @@ write is told by what the history listed first. A write before the first index
 run has listed the file is taken for the original: the file stays in the history,
 and each sync warns of it and gives the command that brings it back.
 
-A killed command leaves its run `running`, which holds up index runs and syncs
-of the volume until `squirrel runs fail` or the agent's next start. Then:
+A killed command leaves its run `running`, which the next index run or sync of
+the volume ends as `aborted`. Then:
 
 - Killed after step 1, an archive brings the original back. A mutable folder
   sends the deletion.

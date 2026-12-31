@@ -222,21 +222,14 @@ type Report struct {
 // one-liner. A push that fails before it has a runs row gets a refused one
 // (see RecordUnstarted), unless it is a dry run.
 //
-// It holds store.ShareSyncing from before the push records its run until after
-// the run is finished, so that status can tell an abandoned run from a working
-// one. A push that can't take it runs all the same.
-//
 // Concurrency: every handler allocates the 'running' kind='sync' row
 // via store.BeginSyncRunIfClear, which does the check + insert
 // atomically inside a BEGIN IMMEDIATE transaction. Two concurrent
 // RunPair calls against the same (volume, target) cannot both win — the
 // loser sees the winner's row and returns the "already running"
-// diagnostic from alreadyRunningErr. Stale 'running' rows from crashed
-// runs keep blocking here until cleared by `squirrel runs fail` (#37).
+// diagnostic from alreadyRunningErr. A 'running' row whose process is gone is
+// ended there and blocks nothing.
 func RunPair(ctx context.Context, s *store.Store, p Pair, opts Options) (Report, error) {
-	if working, err := s.ShareSyncing(); err == nil {
-		defer func() { _ = working.Close() }()
-	}
 	rep, err := pushPair(ctx, s, p, opts)
 	if err != nil && rep.RunID == 0 && !opts.DryRun {
 		return RecordUnstarted(ctx, s, p, rep, err)
@@ -264,9 +257,9 @@ func alreadyRunningErr(volName, target string, blocker *store.Run) error {
 	if blocker.Kind == store.RunKindIndex {
 		why = ErrIndexRunning
 	}
-	return fmt.Errorf("sync of %s → %s %w (run=%d, started %s); if its process is gone, run `squirrel runs fail %d`",
+	return fmt.Errorf("sync of %s → %s %w (run=%d, started %s); wait until it has ended, or end its process, then run the command again",
 		volName, target, why, blocker.ID,
-		time.Unix(0, blocker.StartedAtNs).UTC().Format(time.RFC3339), blocker.ID)
+		time.Unix(0, blocker.StartedAtNs).UTC().Format(time.RFC3339))
 }
 
 // captureDurabilityAdvance snapshots the volume's present-set origin

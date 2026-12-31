@@ -342,10 +342,8 @@ type TargetStatus struct {
 	// a failed transfer precisely, distinct from an aged-out success.
 	LastOutcome string
 	// Interrupted is set when a push to this target, later than the last one to
-	// end, was cut off. OpenRun is the id of its run while that still reads
-	// running, which keeps the next push from starting.
+	// end, was cut off.
 	Interrupted bool
-	OpenRun     int64
 	// SyncLevel is the severity of the coverage dimension alone (freshness,
 	// standing state, VerifyFailed and Unverified); durability is scored
 	// separately in Durability.

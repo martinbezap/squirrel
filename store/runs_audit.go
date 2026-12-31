@@ -35,10 +35,10 @@ const (
 	// CHECK keeps destination NULL on audit rows, so this entry is where
 	// the audit trail names the verified destination.
 	TransitionVerifyDestination = "verify-destination"
-	// TransitionAbort records a 'running' row reaped to 'aborted' by
-	// AbortRunningRuns at agent startup (#157, F14). The note carries the
-	// reap reason so a forensic reader can tell a crash-reap apart from a
-	// real failure.
+	// TransitionAbort records a 'running' row whose process was gone, reaped to
+	// 'aborted' by AbortDeadRuns at agent startup or by a later run it was in
+	// the way of (#157, F14). The note carries the reap reason so a forensic
+	// reader can tell a crash-reap apart from a real failure.
 	TransitionAbort = "abort"
 	// TransitionAlarmRaise records a destination_alarms latch being raised
 	// against the verify run that detected the mismatch (#157, F30). The
