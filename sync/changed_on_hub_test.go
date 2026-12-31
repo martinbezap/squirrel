@@ -561,8 +561,8 @@ func TestTheReportNamesTheOriginalsWhichAreGone(t *testing.T) {
 
 			rep := laptop.syncs(t)
 
-			want := []string{"plan.txt was changed on hub itself, which no longer has the original at that name. " +
-				"The changed version keeps the name until a machine that has the original syncs."}
+			want := []string{"plan.txt was changed on hub itself, and the version that was offloaded or removed here " +
+				"is no longer at that name there. A machine that still has it sends it back with its next sync."}
 			if !slices.Equal(rep.Warnings, want) {
 				t.Errorf("warnings = %q, want %q", rep.Warnings, want)
 			}
@@ -585,8 +585,8 @@ func TestTheReportCountsSeveralOriginalsWhichAreGone(t *testing.T) {
 
 	rep := laptop.syncs(t)
 
-	want := []string{`2 files were changed on hub itself, which no longer has the originals at those names, such as "cat.txt", "plan.txt". ` +
-		"The changed versions keep the names until a machine that has the originals syncs."}
+	want := []string{`2 files were changed on hub itself, and the versions that were offloaded or removed here are no longer at those names there, ` +
+		`such as "cat.txt", "plan.txt". A machine that still has them sends them back with its next sync.`}
 	if !slices.Equal(rep.Warnings, want) {
 		t.Errorf("warnings = %q, want %q", rep.Warnings, want)
 	}

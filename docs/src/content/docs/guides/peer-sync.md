@@ -102,7 +102,7 @@ changed version beside it.
   file until a laptop with the original has synced:
 
   ```
-    warning: cat.jpg was changed on nas itself, which no longer has the original at that name. The changed version keeps the name until a machine that has the original syncs.
+    warning: cat.jpg was changed on nas itself, and the version that was offloaded or removed here is no longer at that name there. A machine that still has it sends it back with its next sync.
   ```
 
 - A change on the hub which also leaves a copy of the original under another name, as some

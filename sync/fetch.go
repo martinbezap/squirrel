@@ -476,12 +476,12 @@ func (f *nodeFetch) warnWrittenOver() {
 		}
 	}
 	if len(over) == 1 {
-		f.report.Warnings = append(f.report.Warnings, fmt.Sprintf("%s was changed on %s itself, which no longer has the original at that name. "+
-			"The changed version keeps the name until a machine that has the original syncs.", Printable(over[0]), f.node.Name))
+		f.report.Warnings = append(f.report.Warnings, fmt.Sprintf("%s was changed on %s itself, and the version that was offloaded or removed here "+
+			"is no longer at that name there. A machine that still has it sends it back with its next sync.", Printable(over[0]), f.node.Name))
 		return
 	}
-	warnFiles(f.report, over, "%[2]d files were changed on %[1]s itself, which no longer has the originals at those names, such as %[3]s. "+
-		"The changed versions keep the names until a machine that has the originals syncs.")
+	warnFiles(f.report, over, "%[2]d files were changed on %[1]s itself, and the versions that were offloaded or removed here "+
+		"are no longer at those names there, such as %[3]s. A machine that still has them sends them back with its next sync.")
 }
 
 // bringAll brings each file. A failure costs its own file, unless nothing after

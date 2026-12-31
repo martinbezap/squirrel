@@ -1281,12 +1281,12 @@ original that returned: "cat.jpg was changed on nas itself. The original is back
 there, and that version is kept as cat (edited on nas, 31 December).jpg."
 
 A machine which offloaded or removed an original can't send it back. Where the
-hub wrote over it, the fetch warns: "cat.jpg was changed on nas itself, which no
-longer has the original at that name. The changed version keeps the name until a
-machine that has the original syncs." It gives one line for several files, with
-their number. It asks about all of them in one request, without `read` and with
-`not_written_over`, and sends none where no such file differs from the hub's.
-The agent logs each warning of a scheduled sync.
+hub wrote over it, the fetch warns: "cat.jpg was changed on nas itself, and the
+version that was offloaded or removed here is no longer at that name there. A
+machine that still has it sends it back with its next sync." It gives one line
+for several files, with their number. It asks about all of them in one request,
+without `read` and with `not_written_over`, and sends none where no such file
+differs from the hub's. The agent logs each warning of a scheduled sync.
 
 **`status`** asks `deletions.Find` with the stored setting, so it names no
 deletion that an archive won't send. The agent indexes by itself, so `status` and
