@@ -14,6 +14,7 @@ import (
 	"github.com/mbertschler/squirrel/sqlitefiles"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/syncproto"
+	"github.com/mbertschler/squirrel/volmark"
 )
 
 // DeletionResult is what a sync with a machine told it about files deleted here.
@@ -55,6 +56,9 @@ func (r DeletionResult) WhyWaiting(volume string) string {
 func (d *nodeSyncDriver) collectDeletions() ([]syncproto.DeletedFile, error) {
 	if d.agreesOnNothing {
 		return nil, nil
+	}
+	if from, err := volmark.UnfinishedRestore(d.vol.Path); err != nil || from != "" {
+		return nil, err
 	}
 	found, err := deletions.Find(d.ctx, d.store, d.vol.Path, d.peer(), d.mode, d.opts.ConfirmDeletions)
 	if err != nil {

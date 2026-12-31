@@ -226,3 +226,11 @@ func TestDashboardSaysThatAnArchiveHasEditedFiles(t *testing.T) {
 		t.Errorf("the block lacks %q:\n%s", want, out)
 	}
 }
+
+func TestTheDashboardNamesAnUnfinishedRestore(t *testing.T) {
+	got := (&dashboardModel{}).renderVolumeCoverage(status.VolumeStatus{Name: "pics", UnfinishedRestore: "nas"})
+
+	if !strings.Contains(got, "restore of pics is unfinished") {
+		t.Errorf("missing the unfinished restore in:\n%s", got)
+	}
+}

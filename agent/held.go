@@ -190,21 +190,34 @@ func notHeld(why string) syncproto.HeldAnswer {
 
 // heldOnDisk compares the file on disk with its index row.
 func heldOnDisk(root *os.Root, row store.FileRow) syncproto.HeldAnswer {
+	differs, err := compareOnDisk(root, row)
+	switch {
+	case err != nil:
+		return notHeld(err.Error())
+	case differs != "":
+		return notHeld(differs)
+	}
+	return syncproto.HeldAnswer{Held: true}
+}
+
+// compareOnDisk says how the file on disk differs from its index row, and is
+// empty where it is still good. It fails where the disk doesn't tell.
+func compareOnDisk(root *os.Root, row store.FileRow) (differs string, err error) {
 	fi, err := root.Lstat(row.Path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return notHeld("the file is gone from its disk")
+		return "the file is gone from its disk", nil
 	case err != nil:
-		return notHeld("it can't look at the file: " + err.Error())
+		return "", fmt.Errorf("it can't look at the file: %w", err)
 	}
 	same, err := sameContent(fi, filepath.Join(root.Name(), row.Path), row.SizeBytes, row.MtimeNs, row.Blake3)
 	switch {
 	case err != nil:
-		return notHeld("it can't read the file: " + err.Error())
+		return "", fmt.Errorf("it can't read the file: %w", err)
 	case !same:
-		return notHeld("the file on its disk changed since it was indexed")
+		return "the file on its disk changed since it was indexed", nil
 	}
-	return syncproto.HeldAnswer{Held: true}
+	return "", nil
 }
 
 // heldAfterRead is heldOnDisk for a peer that gives up its own copy: it also reads

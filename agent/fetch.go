@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/syncproto"
+	"github.com/mbertschler/squirrel/volmark"
 )
 
 // handleFiles implements POST /v1/sync/files: what this node holds of a volume,
@@ -203,9 +205,12 @@ func (r *peerSyncRouter) handleFetch(w http.ResponseWriter, req *http.Request) {
 	}
 	f, size, err := r.openContent(req.Context(), vol, volumeID, digest)
 	var none noGoodCopyError
+	var unread unreadCopyError
 	switch {
 	case errors.As(err, &none):
 		writeError(w, http.StatusGone, none.Error())
+	case errors.As(err, &unread):
+		writeError(w, http.StatusUnprocessableEntity, unread.Error())
 	case err != nil:
 		writeError(w, http.StatusInternalServerError, err.Error())
 	default:
@@ -216,13 +221,21 @@ func (r *peerSyncRouter) handleFetch(w http.ResponseWriter, req *http.Request) {
 	}
 }
 
-// noGoodCopyError says why this node can't send a content.
+// noGoodCopyError says why this node doesn't have a content: its index has no
+// file with it, or every such file is gone or changed. The asker may give the
+// content up on it.
 type noGoodCopyError string
 
 func (e noGoodCopyError) Error() string { return string(e) }
 
+// unreadCopyError says why this node can't tell whether it has a content: a file
+// with it couldn't be looked at, opened or read.
+type unreadCopyError struct{ error }
+
 // openContent opens the first present file of the volume with the digest which
-// is still good on disk (see heldOnDisk), inside the volume's folder.
+// is still good on disk, inside the volume's folder. A folder without the volume's
+// marker says nothing about the files that aren't in it: its disk may not be
+// mounted.
 func (r *peerSyncRouter) openContent(ctx context.Context, vol *config.Volume, volumeID int64, digest []byte) (*os.File, int64, error) {
 	rows, err := r.srv.store.ListPresentByContent(ctx, volumeID, digest)
 	if err != nil {
@@ -233,17 +246,43 @@ func (r *peerSyncRouter) openContent(ctx context.Context, vol *config.Volume, vo
 		return nil, 0, err
 	}
 	defer func() { _ = root.Close() }()
-	why := noGoodCopyError("its index has no file with this content")
-	for _, row := range rows {
-		answer := heldOnDisk(root, row)
-		if answer.Held {
-			f, err := root.Open(row.Path)
-			if err == nil {
-				return f, row.SizeBytes, nil
-			}
-			answer.Why = "it can't open the file: " + err.Error()
-		}
-		why = noGoodCopyError(row.Path + ": " + answer.Why)
+	if len(rows) == 0 {
+		return nil, 0, noGoodCopyError("its index has no file with this content")
 	}
-	return nil, 0, why
+	var why noGoodCopyError
+	var unread error
+	for _, row := range rows {
+		f, err := openGoodCopy(root, row)
+		var none noGoodCopyError
+		switch {
+		case err == nil:
+			return f, row.SizeBytes, nil
+		case errors.As(err, &none):
+			why = noGoodCopyError(row.Path + ": " + string(none))
+		default:
+			unread = unreadCopyError{fmt.Errorf("%s: %w", row.Path, err)}
+		}
+	}
+	if err := volmark.Validate(vol.Path, vol.Name); err != nil {
+		return nil, 0, fmt.Errorf("it can't tell whether it still has %s: %w; mount the disk of volume %q, or, if it is mounted, run `squirrel index %[3]s` on that machine",
+			rows[0].Path, err, vol.Name)
+	}
+	return nil, 0, cmp.Or(unread, error(why))
+}
+
+// openGoodCopy opens the file of row where it is still good on disk. A
+// noGoodCopyError says that it is gone or changed.
+func openGoodCopy(root *os.Root, row store.FileRow) (*os.File, error) {
+	differs, err := compareOnDisk(root, row)
+	if err != nil {
+		return nil, err
+	}
+	if differs != "" {
+		return nil, noGoodCopyError(differs)
+	}
+	f, err := root.Open(row.Path)
+	if err != nil {
+		return nil, fmt.Errorf("it can't open the file: %w", err)
+	}
+	return f, nil
 }

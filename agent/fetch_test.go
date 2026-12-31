@@ -18,6 +18,7 @@ import (
 	"github.com/mbertschler/squirrel/index"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/syncproto"
+	"github.com/mbertschler/squirrel/volmark"
 )
 
 // fetch asks srv for the content of body and returns the status and the reply.
@@ -49,14 +50,33 @@ func TestFetchSendsOnlyWhatTheDiskStillHolds(t *testing.T) {
 		"bytes of freed":     "no file with this content",
 		"bytes of missing":   "no file with this content",
 		"bytes of never":     "no file with this content",
-		"bytes of linked/in": "linked/in",
 	} {
 		if code, got := fetch(t, srv, "pics", body); code != http.StatusGone || !strings.Contains(got, why) {
 			t.Errorf("fetch %q = %d %q, want 410 saying %q", body, code, got, why)
 		}
 	}
+	if code, got := fetch(t, srv, "pics", "bytes of linked/in"); code != http.StatusUnprocessableEntity || !strings.Contains(got, "can't look at the file") {
+		t.Errorf("fetch through a link which leads out = %d %q", code, got)
+	}
 	if code, got := fetch(t, srv, "unknown", "bytes of kept"); code != http.StatusNotFound || !strings.Contains(got, `"error"`) {
 		t.Errorf("fetch of an unknown folder = %d %q", code, got)
+	}
+}
+
+// TestAFolderWithoutItsMarkerLacksNothing: its disk may not be mounted, so the
+// asker isn't told to give a file up.
+func TestAFolderWithoutItsMarkerLacksNothing(t *testing.T) {
+	srv := heldServer(t)
+	root := srv.cfg.Live.Get().Volumes["pics"].Path
+	if err := os.Remove(volmark.Path(root)); err != nil {
+		t.Fatal(err)
+	}
+
+	if code, got := fetch(t, srv, "pics", "bytes of gone"); code != http.StatusInternalServerError || !strings.Contains(got, "mount the disk") {
+		t.Errorf("fetch of a file that is gone = %d %q", code, got)
+	}
+	if code, got := fetch(t, srv, "pics", "bytes of kept"); code != http.StatusOK || got != "bytes of kept" {
+		t.Errorf("fetch of a file that is there = %d %q", code, got)
 	}
 }
 

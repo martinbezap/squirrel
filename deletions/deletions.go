@@ -8,6 +8,7 @@ import (
 
 	"github.com/mbertschler/squirrel/pathselect"
 	"github.com/mbertschler/squirrel/store"
+	"github.com/mbertschler/squirrel/volmark"
 )
 
 // Deletions wait for a person where there are more than manyFiles of them and more
@@ -36,11 +37,14 @@ func Sentence(volume string, n int, why string) string {
 // Find looks for the files of the volume in root which this machine and the peer
 // both had and whose deletion travels: those which were deleted here and are
 // mutable by mode, the peer's mode of the volume, or which were moved. A machine
-// that others sync to finds none: a file which leaves it is lost. With confirmed,
-// none of them waits.
+// that others sync to finds none: a file which leaves it is lost. A folder with an
+// unfinished restore has none. With confirmed, none of them waits.
 func Find(ctx context.Context, s *store.Store, root string, peer store.Peer, mode pathselect.Mode, confirmed bool) (Found, error) {
 	receives, err := s.ReceivesSyncs(ctx, peer.VolumeID)
 	if err != nil || receives {
+		return Found{}, err
+	}
+	if from, err := volmark.UnfinishedRestore(root); err != nil || from != "" {
 		return Found{}, err
 	}
 	gone, err := s.ListGone(ctx, peer)

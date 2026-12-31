@@ -19,8 +19,9 @@ A restore brings back every path the index records as `present` or `offloaded`,
 that is removed here to free up space.
 A path that is `missing` (it left the disk without squirrel deleting it) or
 `superseded` stays out, except a missing file that you
-[name](#single-files-and-folders) or whose newer version a machine holds
-[after an older index](#from-another-machine). A file
+[name](#single-files-and-folders), one that an earlier restore
+[couldn't bring back](#a-restore-that-didnt-finish), or one whose newer version a
+machine holds [after an older index](#from-another-machine). A file
 [offloaded](/squirrel/guides/offloading/) before the chosen destination ever
 received it can't come back from there: the restore names it as failed and ends
 `partial`.
@@ -151,10 +152,10 @@ sync first.
 ## A missing or empty folder
 
 If a volume lies on a disk of its own, mount that disk first. Otherwise a volume
-whose folder is gone or empty needs nothing first: `restore` creates the
-folder and writes its `.squirrel-volume` marker, and takes the marker back if it
-places no file. A folder that holds files without a marker is refused: move them
-elsewhere first, or restore with `--to`.
+whose folder is gone or empty needs nothing first: `restore` creates the folder
+and writes its `.squirrel-volume` marker, which notes that the restore is
+[unfinished](#a-restore-that-didnt-finish). A folder that holds files without a
+marker is refused: move them elsewhere first, or restore with `--to`.
 
 `squirrel index` refuses a folder of an indexed volume too, when it has no marker
 and holds none of the volume's files, so a new or unmounted disk is never recorded as
@@ -207,16 +208,44 @@ A restore into the volume's folder and an
 [offload](/squirrel/guides/offloading/) of it exclude each other: the second one
 to start is refused.
 
-When a restore of the whole folder into the volume's folder fails or is
-interrupted, run it again with `--in-place`. Until then keep the agent stopped
-and don't run `squirrel index` and then `squirrel sync`, which would record the
-files not yet restored as `missing`. If a file can't be brought back at all,
-restore the rest and then run `squirrel index`, which records it as missing
-unless it is offloaded. A file with a
-[tombstone](/squirrel/reference/cli/#squirrel-tombstone) ends the restore with
-this error every time. Once it names only files that
-`squirrel tombstone <folder>` lists as gone forever, the rest is back: run
-`squirrel index` and carry on.
+### A restore that didn't finish
+
+A restore of the whole folder into the volume's folder notes in the
+`.squirrel-volume` marker what it reads from, and takes the note out when it ends
+as a success. A restore that fails, is interrupted or is killed leaves it, also
+one that placed no file. From a machine that can't be reached, a restore into a
+missing or empty folder without a marker creates and notes nothing, and
+`squirrel index` still refuses that folder. While the note is there:
+
+- an index records no file of the folder as `missing`, since it may be one that
+  isn't restored yet. New and changed files are recorded as usual.
+- a sync sends no deletion of this folder, so no machine loses a file.
+- `squirrel status` reads amber and names the command that finishes the restore,
+  as do `squirrel index` and the [terminal interface](/squirrel/reference/cli/#squirrel-tui).
+
+The agent can keep running. Run the same restore again, with `--in-place`, to
+bring back the rest. A file that you delete in the folder meanwhile comes back
+with it, so delete it once the restore is done.
+
+A restore that works through its whole list, and can't bring back only files
+which the destination or machine lacks or has only damaged, ends the waiting by
+itself, still names them and doesn't end as a success. It records them as
+`missing` and never passes that on as a deletion. A later restore tries them
+again, and a sync brings one back once the machine it syncs with has it again.
+On a machine that others sync to, they also count as
+[lost](/squirrel/guides/peer-sync/#a-file-that-vanishes-from-the-hub). A file
+with a [tombstone](/squirrel/reference/cli/#squirrel-tombstone) is one of these,
+and every restore of the folder names it.
+
+Any other failure keeps the folder waiting: a broken connection, a full disk, a
+file in the way or one that can't be read. So does a machine whose own folder has
+no marker, as with a disk that isn't mounted there, and one that can't look at,
+open or read a file; in the last case the restore goes on with the other files.
+A file that a destination or machine can't read keeps the folder waiting for as
+long as it is there, so move it away from there and restore again.
+
+A restore of named files, one into another folder with `--to` and `--dry-run`
+note nothing.
 
 ### SQLite databases
 

@@ -542,7 +542,9 @@ a whole-computer restore or `db restore`, this exception waits for the next succ
 Run `squirrel index <folder>` when you changed or deleted a file on purpose (on a
 machine that others sync to, delete with `squirrel delete`), and
 `squirrel restore <folder> --from <machine> --in-place` when it should be there,
-with its path after it to bring back that file alone.
+with its path after it to bring back that file alone. In a folder whose
+[restore is unfinished](/squirrel/guides/restore/#a-restore-that-didnt-finish),
+the warning names the command that finishes it, and no deletion is sent.
 A folder without its `.squirrel-volume` marker, or with another folder's, is
 refused before the run begins.
 

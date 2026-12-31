@@ -86,6 +86,9 @@ Indexing by raw path is not supported. See [Indexing](/squirrel/guides/indexing/
 A folder of an indexed volume that has no `.squirrel-volume` marker and holds none
 of its files is refused, and nothing is recorded as missing: see
 [a missing or empty folder](/squirrel/guides/restore/#a-missing-or-empty-folder).
+While a [restore of the folder is unfinished](/squirrel/guides/restore/#a-restore-that-didnt-finish),
+it records no file as missing, and says so with the command that finishes the
+restore.
 While a sync from another machine is being received into the volume, the command
 is refused: it exits non-zero, records no run and names the sync's run. See
 [indexing beside a sync](/squirrel/guides/indexing/#beside-a-sync-from-another-machine).
@@ -543,7 +546,7 @@ check without parsing the grid:
 | Exit | Level | Meaning |
 |---|---|---|
 | `0` | green / neutral | Caught up within cadence and durable where policy requires; nothing to report. |
-| `1` | amber | Not caught up yet, needs a one-time bootstrap, a sync was interrupted, `offload` would refuse a file on a required target, the agent's config has drifted from the file on disk, the key file needs attention, a destination's or machine's last `verify` did not succeed, a destination has not been verified since a whole-computer restore or `db restore`, a destination or machine that holds offloaded files has had no successful check for `verify_warn_after`, an offloaded file has no proven copy and no accepted loss, or a volume's index is never indexed, incomplete or failing, its folder is missing or not the one indexed, or its `path` differs from the index. Recoverable and expected. |
+| `1` | amber | Not caught up yet, needs a one-time bootstrap, a sync was interrupted, `offload` would refuse a file on a required target, the agent's config has drifted from the file on disk, the key file needs attention, a destination's or machine's last `verify` did not succeed, a destination has not been verified since a whole-computer restore or `db restore`, a destination or machine that holds offloaded files has had no successful check for `verify_warn_after`, an offloaded file has no proven copy and no accepted loss, a folder's restore is unfinished, or a volume's index is never indexed, incomplete or failing, its folder is missing or not the one indexed, or its `path` differs from the index. Recoverable and expected. |
 | `2` | red | A latched alarm, a failed or regressed sync, or a pair far past its cadence. |
 
 Passing a volume name scopes both the grid and the exit code to that volume, so
@@ -1050,7 +1053,10 @@ machine also when a folder above it is, and a path with no file to restore write
 nothing. See [Restoring](/squirrel/guides/restore/).
 A [missing or empty folder](/squirrel/guides/restore/#a-missing-or-empty-folder)
 is created and claimed first; one that holds files without a `.squirrel-volume`
-marker is refused.
+marker is refused. A restore of a whole folder into its own place that starts and
+doesn't end as a success leaves the folder
+[waiting for it](/squirrel/guides/restore/#a-restore-that-didnt-finish): no file
+there counts as missing and no deletion of it is sent.
 
 [From a machine](/squirrel/guides/restore/#from-another-machine), a folder that
 is new to this index gets every file that the machine holds for it, except the

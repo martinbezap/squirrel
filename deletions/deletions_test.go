@@ -11,6 +11,7 @@ import (
 
 	"github.com/mbertschler/squirrel/pathselect"
 	"github.com/mbertschler/squirrel/store"
+	"github.com/mbertschler/squirrel/volmark"
 )
 
 // fixture is a volume of which a machine and its hub both had some files.
@@ -159,6 +160,21 @@ func TestAMachineThatReceivesSyncsDeletesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.requireFound(t, true, nil, nil)
+}
+
+// TestAFolderWithAnUnfinishedRestoreHasNoDeletions: what isn't there may not be
+// restored yet.
+func TestAFolderWithAnUnfinishedRestoreHasNoDeletions(t *testing.T) {
+	f := newFixture(t)
+	f.lists(t, store.StatusMissing, "a")
+	if err := volmark.Write(f.root, volmark.Marker{Volume: "pics", UnfinishedRestore: "hub"}); err != nil {
+		t.Fatal(err)
+	}
+	f.requireFound(t, true, nil, nil)
+	if err := volmark.SetUnfinishedRestore(f.root, ""); err != nil {
+		t.Fatal(err)
+	}
+	f.requireFound(t, true, []string{"a"}, nil)
 }
 
 func TestDeletionsWaitAboveBothNumbers(t *testing.T) {

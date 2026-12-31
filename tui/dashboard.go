@@ -306,7 +306,11 @@ func (m *dashboardModel) renderVolumeCoverage(v status.VolumeStatus) string {
 	title := fmt.Sprintf("%s %s  %s", dot, v.Name, styleMuted.Render(v.Path))
 	meta := styleMuted.Render(fmt.Sprintf("index %s · %s",
 		status.IndexLabel(v), status.OffloadLabel(v.Offload)))
-	blocks := []string{title, meta, renderVolumeTargets(v.Targets)}
+	blocks := []string{title, meta}
+	if line := status.UnfinishedRestoreLabel(v); line != "" {
+		blocks = append(blocks, styleWarn.Render(line))
+	}
+	blocks = append(blocks, renderVolumeTargets(v.Targets))
 	for _, t := range v.Targets {
 		if line := status.InterruptedLabel(v.Name, t); line != "" {
 			blocks = append(blocks, styleWarn.Render(line))

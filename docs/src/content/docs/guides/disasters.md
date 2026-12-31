@@ -306,17 +306,22 @@ the error offers another index copy of it.
 Interrupting the restore stops it at once, except at a `[y/N]` prompt, where it
 stops only after you press Enter.
 
-Until then, keep the agent stopped, and don't run `squirrel index` and then
-`squirrel sync`; the agent does both on its own. That records the files not yet
-restored as missing and uploads that index, and the restore then leaves them out.
-If that happened, pass `--snapshot` with a snapshot taken before the failed run,
-while the destination still holds one.
-If a file can't be brought back at all, restore the rest and then run
-`squirrel index`, which records it as missing unless it is offloaded. A file you
-gave a [tombstone](/squirrel/reference/cli/#squirrel-tombstone) can't come back,
-so the restore ends with this error every time. Once it names only such files, run
-`squirrel index` and the commands of phase 3 yourself, then
-[renew the proof](#renew-the-proof-before-you-offload).
+Once phase 2 has claimed the folders, each of them
+[waits for its restore](/squirrel/guides/restore/#a-restore-that-didnt-finish)
+until that ends: it counts no file as missing and passes on no deletion, so the
+agent can run, and `squirrel status` names it. A run that ends earlier, at a
+`[y/N]` prompt or at a folder it can't claim, leaves the folders as they were.
+Keep the agent stopped until you have run it through, and don't run
+`squirrel index` and then `squirrel sync`; the agent does both on its own. That
+records the files not yet restored as missing and uploads that index, and the
+restore then leaves them out. If that happened, pass `--snapshot` with a snapshot
+taken before the failed run, while the destination still holds one.
+
+A file that the destination lacks or has only damaged doesn't keep a volume
+waiting: its restore names it and ends in an error. A file you gave a
+[tombstone](/squirrel/reference/cli/#squirrel-tombstone) is one. Once the errors
+name only such files, run `squirrel index` and the commands of phase 3 yourself,
+then [renew the proof](#renew-the-proof-before-you-offload).
 
 ### Offloaded files the new index would forget
 

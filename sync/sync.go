@@ -147,9 +147,14 @@ type Report struct {
 	// correctly but the audit-trail row got stuck in 'running'. Callers
 	// should surface this distinctly from Transfer errors.
 	FinishErr error
-	// InPlace is set on a restore of the whole folder that started writing into
-	// the volume's own folder.
-	InPlace bool
+	// UnfinishedRestore is set on a restore of the whole folder into its own
+	// place which has noted in the folder's marker that it is unfinished, and
+	// hasn't taken the note out. It names what the restore reads from.
+	UnfinishedRestore string
+	// lacked counts the failures of a restore which say that its source lacks a
+	// file, and lacking names the paths of those files.
+	lacked  int64
+	lacking []string
 	// Warnings is a list of non-fatal advisories the CLI should surface.
 	// Currently used for "source volume contains a reserved
 	// .squirrel-history directory" so the user knows that content was
@@ -613,6 +618,9 @@ type restoreRun struct {
 	// newHere is store.NewHere for the volume.
 	newHere bool
 	named   pathselect.Selection
+	// root is the volume's folder, and unfinished names what the restore reads
+	// from. Both are set in a restore of the whole folder into its own place.
+	root, unfinished string
 }
 
 // restoreInto takes the steps every restore shares, whatever it reads from, and
@@ -659,12 +667,11 @@ func restoreInto(ctx context.Context, s *store.Store, vol *config.Volume, opts R
 	if run.id, err = beginRestoreRun(context.WithoutCancel(ctx), s, opts.DryRun, v.ID, rep.Destination, run.newHere && reached && len(paths) == 0); err != nil {
 		return err
 	}
-	rep.InPlace = targetInPlace && !opts.DryRun && len(paths) == 0
-	if claim && reached {
-		if err := claimFolder(ctx, s, vol); err != nil {
-			return fmt.Errorf("volume %q: %w", vol.Name, err)
-		}
-		defer unclaimIfNothingLanded(vol, rep)
+	if targetInPlace && !opts.DryRun && len(paths) == 0 {
+		run.root, run.unfinished = vol.Path, rep.Destination
+	}
+	if err := markUnfinished(ctx, s, vol, run, claim, reached, rep); err != nil {
+		return fmt.Errorf("volume %q: %w", vol.Name, err)
 	}
 	return pull(run)
 }
@@ -792,14 +799,6 @@ func checkRestoreTarget(vol *config.Volume, opts RestoreOptions, named bool) (in
 		return true, false, fmt.Errorf("volume %q at %s is not empty — pass --in-place to overwrite (a per-run history of replaced files lands under %s/run-<id>/) or --to <scratch-path> to restore into a different directory", vol.Name, vol.Path, RestoreHistoryDirName)
 	}
 	return true, false, nil
-}
-
-// unclaimIfNothingLanded takes the marker back from a folder the restore
-// claimed and then put no file into, so that `squirrel index` still refuses it.
-func unclaimIfNothingLanded(vol *config.Volume, rep *Report) {
-	if rep.Transfer.Transferred == 0 {
-		_ = os.Remove(volmark.Path(vol.Path))
-	}
 }
 
 // isInPlaceRestore reports whether the restore target equals

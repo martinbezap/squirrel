@@ -2,6 +2,7 @@ package index
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -61,6 +62,9 @@ type Report struct {
 	// Lost names the files of those counted as Missing which count as lost
 	// (store.MarkLost), in a folder which other machines sync to.
 	Lost []string
+	// UnfinishedRestore is volmark.UnfinishedRestore of the folder. Where it is
+	// set, the run records no file as missing.
+	UnfinishedRestore string
 	// Errors is the count of per-file errors encountered during the walk.
 	Errors int
 	// ErrorList contains the actual errors. Callers (CLI, tests) decide how
@@ -185,6 +189,9 @@ func Index(ctx context.Context, s *store.Store, root string, opts Options) (repo
 	if err = idx.ensureMarker(); err != nil {
 		return report, err
 	}
+	if idx.unfinishedRestore, err = volmark.UnfinishedRestore(idx.absRoot); err != nil {
+		return report, err
+	}
 
 	idx.startWorkers()
 	idx.startWalker()
@@ -214,6 +221,8 @@ type indexer struct {
 	volumeExists bool
 	opts         Options
 	startedAtNs  int64
+	// unfinishedRestore is volmark.UnfinishedRestore as the walk began.
+	unfinishedRestore string
 	// runID is the row in the runs table for this invocation. Zero in DryRun
 	// mode; non-dry-run callers must always have a valid run.
 	runID int64
@@ -670,12 +679,16 @@ func (i *indexer) vanished(r resultItem) bool {
 // errors) leaves some files un-touched even though they exist on disk, so
 // MarkMissing is skipped and report.Missing stays at zero in that case.
 //
-// A brand-new dry-run volume (volumeExists=false) has no rows to flip.
+// A brand-new dry-run volume (volumeExists=false) has no rows to flip. A restore
+// which is unfinished as the walk begins or ends may still bring back what the
+// walk didn't find, so those rows stay as they are.
 func (i *indexer) finalizeMissing(report *Report) error {
-	if !i.volumeExists {
-		return nil
+	atEnd, err := volmark.UnfinishedRestore(i.absRoot)
+	if err != nil {
+		return err
 	}
-	if report.Errors > 0 {
+	report.UnfinishedRestore = cmp.Or(i.unfinishedRestore, atEnd)
+	if !i.volumeExists || report.Errors > 0 || report.UnfinishedRestore != "" {
 		return nil
 	}
 	if !i.opts.DryRun {

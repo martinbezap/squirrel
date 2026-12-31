@@ -39,6 +39,12 @@ func (f *nodeFetch) decide(file peerFile) (fetchAction, store.FileRow, error) {
 		return what, store.FileRow{}, err
 	}
 	here := rows[live]
+	if agreed.Blake3 == nil {
+		wanted, err := f.store.GivenUpByRestore(f.ctx, here)
+		if err != nil || wanted {
+			return fetchNew, here, err
+		}
+	}
 	if here.Status == store.StatusMissing && agreed.Blake3 != nil {
 		back, err := f.comesBack(file.rel, agreed.Blake3)
 		if err != nil || back {

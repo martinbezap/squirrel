@@ -171,24 +171,31 @@ func TestFolderHoldingOtherFilesIsLeftAlone(t *testing.T) {
 	}
 }
 
-// TestFailedRestoreLeavesALostFolderUnclaimed: a restore that places nothing
-// keeps index refusing the folder, and works once its cause is gone.
-func TestFailedRestoreLeavesALostFolderUnclaimed(t *testing.T) {
+// TestARestoreThatPlacesNothingKeepsTheFolderWaiting: index records none of its
+// files as missing, index and status name the unfinished restore, and the same
+// restore works once its cause is gone.
+func TestARestoreThatPlacesNothingKeepsTheFolderWaiting(t *testing.T) {
 	m := newSplitMachine(t, "encrypted")
 	m.emptyDocs(t, true)
 	away := m.otherDest() + ".away"
 	if err := os.Rename(m.otherDest(), away); err != nil {
 		t.Fatal(err)
 	}
+	restore := []string{"--config", m.cfgPath, "restore", "docs"}
+	const unfinished = "restore of docs is unfinished"
 
-	_, _ = runCLIExpectErr(t, "--config", m.cfgPath, "restore", "docs")
+	_, _ = runCLIExpectErr(t, restore...)
+	indexed := runCLI(t, "--config", m.cfgPath, "index", "docs")
+	status, _ := runAnyway([]string{"--config", m.cfgPath, "status", "docs"})
 
-	_, _ = runCLIExpectErr(t, "--config", m.cfgPath, "index", "docs")
+	wantContains(t, indexed, "missing=0", unfinished)
+	wantContains(t, status, unfinished)
 	if err := os.Rename(away, m.otherDest()); err != nil {
 		t.Fatal(err)
 	}
-	runCLI(t, "--config", m.cfgPath, "restore", "docs")
+	runCLI(t, restore...)
 	m.checkNewestDocs(t)
+	requireUnfinishedFrom(t, m.path("docs"), "")
 }
 
 // TestIndexRefusalSaysBothWaysOut: the refusal of an emptied folder names the
@@ -226,6 +233,13 @@ func TestUnfinishedRestoreWarns(t *testing.T) {
 	if err := os.Remove(filepath.Join(m.path("docs"), "sub", "b.txt")); err != nil {
 		t.Fatal(err)
 	}
+	blocked := filepath.Join(m.path("docs"), "a.txt")
+	if err := os.Remove(blocked); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(blocked, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	restore := []string{"--config", m.cfgPath, "restore", "docs"}
 
 	_, failed := runCLIExpectErr(t, append(restore, "--in-place")...)
@@ -242,21 +256,26 @@ func TestUnfinishedRestoreWarns(t *testing.T) {
 	}
 }
 
-// TestRestoreOfADamagedOnlyCopyCanBeClosed: the way out the warning names
-// records the file as missing, and the restore then ends.
-func TestRestoreOfADamagedOnlyCopyCanBeClosed(t *testing.T) {
+// TestRestoreOfADamagedOnlyCopyEndsTheWaiting: nothing can bring the file back,
+// so the folder stops waiting. A later restore still reports it.
+func TestRestoreOfADamagedOnlyCopyEndsTheWaiting(t *testing.T) {
 	m := newMachine(t, "format = \"mirror\"\n", "docs")
 	m.indexAndSync(t, "--init")
 	writeTestFile(t, filepath.Join(m.dest, "docs", "sub", "b.txt"), "damaged")
 	m.emptyDocs(t, true)
 	restore := []string{"--config", m.cfgPath, "restore", "docs", "--in-place"}
 
-	_, failed := runCLIExpectErr(t, restore...)
+	out, failed := runCLIExpectErr(t, restore...)
 	indexed := runCLI(t, "--config", m.cfgPath, "index", "docs")
-	runCLI(t, restore...)
+	_, again := runCLIExpectErr(t, restore...)
 
-	if failed == nil || !strings.Contains(indexed, "unchanged=1 missing=1") {
-		t.Errorf("a restore with a damaged file = %v, then index:\n%s", failed, indexed)
+	wantContains(t, out, "the restore no longer waits for them")
+	wantContains(t, indexed, "unchanged=1 missing=0")
+	if strings.Contains(failed.Error(), unfinishedRestoreWarning) {
+		t.Errorf("after a restore with a damaged file = %v; the folder no longer waits", failed)
+	}
+	if again == nil {
+		t.Error("a later restore leaves the damaged file out without a word")
 	}
 }
 

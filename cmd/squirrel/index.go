@@ -12,6 +12,7 @@ import (
 	"github.com/mbertschler/squirrel/index"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/sync"
+	"github.com/mbertschler/squirrel/volmark"
 )
 
 // newIndexCmd returns the `squirrel index <volume>` cobra command. The
@@ -94,6 +95,9 @@ func runIndex(cmd *cobra.Command, volumeName string, progress bool, opts index.O
 	// three anonymous count lines (friction F11a).
 	fmt.Fprintf(cmd.OutOrStdout(), "%s%s: added=%d modified=%d unchanged=%d missing=%d errors=%d\n",
 		prefix, vol.Name, rep.Added, rep.Modified, rep.Unchanged, rep.Missing, rep.Errors)
+	if rep.UnfinishedRestore != "" {
+		fmt.Fprintln(cmd.OutOrStdout(), volmark.UnfinishedRestoreSentence(vol.Name, rep.UnfinishedRestore))
+	}
 	if !opts.DryRun {
 		if err := printChanges(cmd, s, vol); err != nil {
 			return err

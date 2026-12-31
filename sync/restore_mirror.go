@@ -42,9 +42,9 @@ type mirrorRestore struct {
 // kind='restore' runs row's terminal state.
 func restoreMirror(ctx context.Context, s *store.Store, vol *config.Volume, dest *config.Destination, run restoreRun, opts RestoreOptions, rep *Report) error {
 	rep.RunID = run.id
-	tr, _, err := openReadOnly(ctx, dest, vol.Name)
+	tr, names, err := openReadOnly(ctx, dest, vol.Name)
 	if err != nil {
-		finishRestore(ctx, s, opts.DryRun, run.id, rep, err)
+		finishRestore(ctx, s, run, rep, err)
 		return err
 	}
 	defer func() { _ = tr.Close() }()
@@ -53,8 +53,9 @@ func restoreMirror(ctx context.Context, s *store.Store, vol *config.Volume, dest
 		placer: newRestorePlacer(vol, run, opts), dryRun: opts.DryRun,
 	}
 	runErr := mr.run(ctx, rep)
+	confirmSource(ctx, tr, dest, names, vol.Name, rep)
 	mr.placer.warnReplaced(rep)
-	finishRestore(ctx, s, opts.DryRun, run.id, rep, runErr)
+	finishRestore(ctx, s, run, rep, runErr)
 	return runErr
 }
 
@@ -72,7 +73,7 @@ func (mr *mirrorRestore) run(ctx context.Context, rep *Report) error {
 		return err
 	}
 	if rep.Transfer.Errors > 0 {
-		return fmt.Errorf("restore of %q from %q: %d file(s) failed", mr.vol.Name, mr.dest.Name, rep.Transfer.Errors)
+		return fmt.Errorf("restore of %q from %q: %d file(s) %w", mr.vol.Name, mr.dest.Name, rep.Transfer.Errors, errSomeFailed)
 	}
 	return nil
 }
@@ -167,26 +168,29 @@ func (mr *mirrorRestore) restoreOne(ctx context.Context, rep *Report, rel string
 func (mr *mirrorRestore) fetch(ctx context.Context, name, rel string, want []byte, mtime time.Time) (int64, error) {
 	rc, err := mr.tr.Get(ctx, name)
 	if err != nil {
-		return 0, fmt.Errorf("fetch from %q: %w", mr.dest.Name, err)
+		return 0, fmt.Errorf("fetch from %q: %w", mr.dest.Name, sourceReadError(err))
 	}
 	defer func() { _ = rc.Close() }()
 	return mr.placer.place(rel, ctxReader{ctx: ctx, r: rc}, want, mtime)
 }
 
 // fetchCopy places rel from any live or displaced copy of its content the
-// index records on the mirror. When none yields it, the error is the last
-// copy's, or ownErr, why rel's own path did not, if there is no copy.
+// index records on the mirror. When none does, it returns the first failure
+// which doesn't say that the mirror lacks the content, ownErr of rel's own path
+// included, and ownErr where every try says so.
 func (mr *mirrorRestore) fetchCopy(ctx context.Context, contentID int64, rel string, want []byte, mtime time.Time, ownErr error) (int64, error) {
 	copies, err := mr.store.ListStoredContentCopies(ctx, mr.dest.Name, contentID)
 	if err != nil {
-		return 0, errors.Join(ownErr, err)
+		return 0, fmt.Errorf("%s; look for another copy: %w", ownErr.Error(), err)
 	}
 	for _, c := range copies {
 		n, err := mr.fetch(ctx, storedCopyName(c), rel, want, mtime)
 		if err == nil || errors.Is(err, fs.ErrExist) {
 			return n, err
 		}
-		ownErr = err
+		if sourceLacks(ownErr) {
+			ownErr = err
+		}
 	}
 	return 0, ownErr
 }

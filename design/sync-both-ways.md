@@ -377,6 +377,8 @@ with `W'`. The fetch replaces and removes first, then takes.
   agreements, or one renamed before its first sync. The hub's `X` stays away
   only when the laptop's index has a row for `X` at this path. Otherwise a name
   used once, such as that of a screenshot, would keep out every later file.
+  A file that a restore couldn't bring back (4.2) was never lost on purpose: the
+  laptop takes it, the same content too.
 
 ### 3.3 Replacing a file on the laptop
 
@@ -620,6 +622,7 @@ A deletion of a path, with the agreed content as `W`, when all of this holds:
 - the path is mutable, or its agreed content is at another present path of the
   folder (15.2),
 - this machine is no keeper,
+- no restore of the folder is unfinished (4.2),
 - its directory has no entry with exactly this name, or a folder in which the index
   lists files: the file became a folder. The directory is read,
   because `Lstat` also finds another spelling on a disk that ignores case,
@@ -669,6 +672,7 @@ Deletions from before a path was agreed never spread. That covers every
 | The folder's disk is not mounted | `index.refuseStrangeFolder` and `index.ensureVolumeMarker` refuse the scan, and `SyncNode` checks `volmark.Validate`. |
 | A disk mounted inside the folder is gone | Its mount point is an empty directory: 4.3. |
 | A directory was replaced by a link or a file | 4.1, last condition. |
+| A restore of the folder hasn't finished | The marker says so (`volmark.Marker.UnfinishedRestore`) until a restore of the whole folder ends it. An index marks nothing as `missing` meanwhile, and no deletion or mark is sent. A file that the source lacks or has only damaged ends the waiting: it is marked `missing` under the restore run and its agreements go, so it is never proposed, and the fetch takes it again (`store.GivenUpByRestore`). |
 | A file a scan could not read | `index.finalizeMissing` marks nothing unless the whole walk was clean. |
 | A folder that moved | It is deletions at the old paths and new files at the new ones. The hub copies content it has. |
 | A file gone from a keeper | 4.1. |
