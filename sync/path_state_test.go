@@ -61,6 +61,9 @@ func TestWhatASyncAndARestoreDoInEveryState(t *testing.T) {
 			_, _ = SyncNode(context.Background(), laptop.store, laptop.vol, f.node, Options{})
 			f.intercept = nil
 		}, deletions.Told, false, false, false},
+		{"deleted here by a sync, not told", func(t *testing.T, _ *fleet, laptop, _ *machine) {
+			laptop.receivesDeletion(t, copiedFilm)
+		}, deletions.Untold, false, false, false},
 		{"deleted", deleted, deletions.Deleted, false, false, false},
 		{"freed here", freed, deletions.Freed, true, false, true},
 		{"freed here, deleted elsewhere", func(t *testing.T, f *fleet, laptop, desktop *machine) {
@@ -94,6 +97,32 @@ func TestWhatASyncAndARestoreDoInEveryState(t *testing.T) {
 			}
 			requireFilm(t, "the laptop after a restore", laptop, tc.laptopAfterRestore)
 		})
+	}
+}
+
+// receivesDeletion does what a sync to the machine does with a file that was deleted
+// on the sending one.
+func (m *machine) receivesDeletion(t *testing.T, rel string) {
+	t.Helper()
+	ctx, vol := t.Context(), m.volumeID(t)
+	row, err := m.store.GetByPath(ctx, vol, rel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := m.store.BeginRun(ctx, store.RunKindSync, vol, "usb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.remove(t, rel)
+	err = m.store.SupersedeLivePath(ctx, vol, run, rel)
+	if err == nil {
+		err = m.store.MarkDeleted(ctx, vol, run, store.AgreedFile{Path: rel, Blake3: row.Blake3})
+	}
+	if err == nil {
+		err = m.store.FinishRun(ctx, run, store.RunStatusSuccess, "", 1)
+	}
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 

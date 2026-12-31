@@ -160,7 +160,7 @@ the hub lists as deleted (3.2), and a restore for a freed file (8).
 | --- | --- | --- |
 | never shared | any or none | nothing agreed |
 | shared | `present` | agreed |
-| gone here, not told yet | `missing` | agreed |
+| gone here, not told yet | `missing` or none | agreed |
 | told, no answer | `missing` | agreed as deleted |
 | deleted | none | agreed as deleted |
 | freed here | `offloaded` | any but deleted |

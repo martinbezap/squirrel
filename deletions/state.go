@@ -40,10 +40,8 @@ func StateOf(status string, agreed store.Agreement) State {
 		return Deleted
 	case agreed.Blake3 == nil:
 		return Unshared
-	case status == store.StatusMissing:
-		return Untold
 	case status == store.StatusPresent:
 		return Shared
 	}
-	return Unshared
+	return Untold
 }
