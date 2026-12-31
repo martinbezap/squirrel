@@ -21,7 +21,9 @@ A path that is `missing` (it left the disk without squirrel deleting it) or
 `superseded` stays out, except a missing file that you
 [name](#single-files-and-folders), one that an earlier restore
 [couldn't bring back](#a-restore-that-didnt-finish), or one whose newer version a
-machine holds [after an older index](#from-another-machine). A file
+machine holds [after an older index](#from-another-machine). A file which you
+offloaded and [deleted elsewhere](#offloaded-files-that-were-deleted-elsewhere) stays out
+too. A file
 [offloaded](/squirrel/guides/offloading/) before the chosen destination ever
 received it can't come back from there: the restore names it as failed and ends
 `partial`.
@@ -148,6 +150,24 @@ and the file stays deleted. When the other machine's copy is damaged or gone, th
 named as failed and nothing is written at its path. When this machine's index, or the
 other one's, is older than their last sync, the restore writes nothing and asks you to
 sync first.
+
+### Offloaded files that were deleted elsewhere
+
+You offloaded a film on the laptop, and later deleted or renamed it on the desktop. The
+laptop's next sync hears of that. From then on a restore of the whole folder, or of a
+folder above the film, leaves it out, from a machine and from a destination, so it doesn't
+return to every machine. A warning counts such files and gives the command for one:
+
+```
+  warning: 1 file(s) which were offloaded from this machine were deleted or renamed elsewhere since, such as "films/film.mov": they are left out. To bring one back, name it, as in `squirrel restore videos "films/film.mov" --from nas`
+```
+
+Name the file and it comes back, and counts as put back on purpose. A restore from a
+machine that has the file again at that path, with the same content, takes it without
+being named. The folder doesn't wait for the files left out.
+
+A restore knows of the deletion only after this machine has synced with a machine that
+passed it on. Before that, the file comes back, and the next sync removes it again.
 
 ## A missing or empty folder
 

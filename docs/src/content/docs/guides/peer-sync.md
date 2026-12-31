@@ -287,6 +287,12 @@ copy, so none of them is deleted elsewhere. One with a later version than the co
 comes back here. Delete such a file on another machine, or
 [restore](/squirrel/guides/restore/#single-files-and-folders) it here by its name.
 
+The same happens after an [offload](/squirrel/guides/offloading/) that was killed, as by a
+power cut, because its index can't tell how far it got. No file is deleted elsewhere for
+it. Files which you deleted here and had not synced yet stay on the other machines: name
+them with [`squirrel delete`](#deleting-with-squirrel-delete). A file which you edited
+here since the last sync ends as two versions.
+
 ## A database that a program has open
 
 A program with a SQLite database open keeps its newest writes in files beside it, such
@@ -599,6 +605,13 @@ hour without a call.
 Either way the run on the receiver is recorded `failed` with the reason, and the
 volume is free. A sender that returns to an ended sync is refused and records its
 own run as `failed`.
+
+At its end a sync asks the receiver what it holds, and the sender records that as the
+version both last had. So an edit that arrived counts as sent, also where the answer to
+its upload got lost, and turning the edit back is a new edit. Where the connection stays
+down until the sync gives up, that question gets no answer. Turn such an edit back before
+the next sync, and it looks like an old copy: the sync replaces it with the version that
+arrived, and moves your file to `.squirrel-history/run-<id>/` in your folder.
 
 A push from the receiver to a destination records less evidence while a sync to
 the receiver is unfinished: still open, or ended `partial`, `failed` or

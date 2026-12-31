@@ -1045,7 +1045,9 @@ squirrel restore --whole-computer --from <destination>
 ```
 
 Without a path it brings back every path the index records as `present` or
-`offloaded`. With paths it brings back [only those files and
+`offloaded`, except
+[offloaded files that were deleted elsewhere](/squirrel/guides/restore/#offloaded-files-that-were-deleted-elsewhere).
+With paths it brings back [only those files and
 folders](/squirrel/guides/restore/#single-files-and-folders), and replaces nothing
 without `--in-place`. A restore of a whole folder that holds files needs the flag
 too. A file indexed as `missing` comes back when its own path is named, from a
