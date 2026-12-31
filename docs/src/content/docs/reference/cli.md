@@ -89,6 +89,12 @@ of its files is refused, and nothing is recorded as missing: see
 While a sync from another machine is being received into the volume, the command
 is refused: it exits non-zero, records no run and names the sync's run. See
 [indexing beside a sync](/squirrel/guides/indexing/#beside-a-sync-from-another-machine).
+A file or folder that can't be read is skipped. The command names each one, exits
+non-zero and records the run as `partial` with the first of them, so
+[`squirrel status`](#squirrel-status) reads `incomplete` until an index run has read
+everything. No vanished file of the folder is recorded as missing meanwhile. A file
+that only vanished while the run worked is named too, but the run stays `success`, and
+the next run records what is gone.
 On a machine that others sync to, the command warns about files that are
 [gone from its disk](/squirrel/guides/peer-sync/#a-file-that-vanishes-from-the-hub),
 and names the first.
@@ -223,6 +229,28 @@ docs  /home/you/Documents  [amber]
   offload: no policy
 overall: amber
 ```
+
+The index line also says whether the last index run read the whole folder. It goes by
+the last run that ended as `success`, `partial` or `failed`. A run that still works or
+was [`aborted`](/squirrel/concepts/runs/), such as at a restart of the agent, changes
+nothing.
+
+| `index:` | Level | Meaning |
+|---|---|---|
+| `never indexed` | amber | No index run of the folder has ended yet. |
+| `2h ago` | by the rest | The last index run read everything. |
+| `2h ago, incomplete: …` | amber | The last index run couldn't read some files or folders. The line names the first three and how many there are. Deletions in this folder wait until they can be read, as no vanished file is recorded as missing meanwhile. |
+| `2h ago, failing: …` | amber | The last index run failed, with this error. The age is that of the last run that got through, or `never indexed`. |
+
+```
+  index: 2h ago, incomplete: couldn't read 2 paths: "2026", "new-photo.jpg"; deletions in this folder wait until they can be read
+```
+
+A sync still copies what the index holds, so its row can read `ok` beside an amber
+folder. Let the user of `squirrel` read the paths, or take them out of the folder, then
+run `squirrel index <volume>` or wait for the agent's next one. A machine that only
+receives syncs indexes on its own only with `index_every` or `full_index_every`:
+without one, its folders read `never indexed` until you run `squirrel index` once.
 
 A volume with [deletions that wait](/squirrel/guides/peer-sync/#many-deletions-wait-for-you)
 is amber, and a line says how many and what to do.
@@ -519,7 +547,7 @@ check without parsing the grid:
 | Exit | Level | Meaning |
 |---|---|---|
 | `0` | green / neutral | Caught up within cadence and durable where policy requires; nothing to report. |
-| `1` | amber | Not caught up yet, needs a one-time bootstrap, a sync was interrupted, `offload` would refuse a file on a required target, the agent's config has drifted from the file on disk, the key file needs attention, a destination's or machine's last `verify` did not succeed, a destination has not been verified since a whole-computer restore or `db restore`, a destination or machine that holds offloaded files has had no successful check for `verify_warn_after`, an offloaded file has no proven copy and no accepted loss, or a volume was never indexed, its folder is missing or not the one indexed, or its `path` differs from the index. Recoverable and expected. |
+| `1` | amber | Not caught up yet, needs a one-time bootstrap, a sync was interrupted, `offload` would refuse a file on a required target, the agent's config has drifted from the file on disk, the key file needs attention, a destination's or machine's last `verify` did not succeed, a destination has not been verified since a whole-computer restore or `db restore`, a destination or machine that holds offloaded files has had no successful check for `verify_warn_after`, an offloaded file has no proven copy and no accepted loss, or a volume's index is never indexed, incomplete or failing, its folder is missing or not the one indexed, or its `path` differs from the index. Recoverable and expected. |
 | `2` | red | A latched alarm, a failed or regressed sync, or a pair far past its cadence. |
 
 Passing a volume name scopes both the grid and the exit code to that volume, so

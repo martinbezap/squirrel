@@ -35,6 +35,14 @@ every file with one of the
 [ignored names](/squirrel/reference/configuration/#ignored-names), on a Mac by
 default `.DS_Store`.
 
+## What can't be read
+
+A file or folder without read permission is skipped, and the run ends `partial` with
+the names in its error. A [sync](/squirrel/guides/syncing/) still copies the rest.
+[`squirrel status`](/squirrel/reference/cli/#squirrel-status) reads amber and names
+them until an index run has read everything, and no vanished file of the folder is
+recorded as missing meanwhile. The agent's log names them in an `index.unread` line.
+
 ## Flags
 
 | Flag | Default | Meaning |

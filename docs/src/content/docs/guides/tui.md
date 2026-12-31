@@ -48,7 +48,8 @@ routine state, so a healthy fleet is a short screen.
   state, durability, verify method, and evidence age, each cell coloured by
   severity. This is the per-(volume × destination) grid: a target that has been
   failing for a week cannot hide behind a fresh ✓ earned by a different one.
-  Each volume's header line carries its index freshness and offload readiness.
+  Each volume's header line carries its index freshness and state
+  [as in `squirrel status`](/squirrel/reference/cli/#squirrel-status), and offload readiness.
   A target whose sync was
   [interrupted](/squirrel/reference/cli/#squirrel-status) gets an amber line
   under the grid with the way on.
@@ -89,7 +90,7 @@ Use `status` when you want an exit code; use the TUI when you want to look.
 |---|---|---|
 | Dashboard | `1` | The "am I safe?" screen above. |
 | Runs | `2` | The [audit trail](/squirrel/concepts/runs/), newest first — drill into an individual run and what it touched. After `db restore` or a whole-computer restore, a line under the list names the backup the index came from, as [`squirrel runs`](/squirrel/reference/cli/#squirrel-runs) does. |
-| Volumes | `3` | Declared volumes; browse the indexed tree **ncdu-style**, walking by size the way [ncdu](https://dev.yorhel.nl/ncdu) explores disk usage. |
+| Volumes | `3` | Declared volumes, with `incomplete` or `failing` under last index where [the index is](/squirrel/reference/cli/#squirrel-status); browse the indexed tree **ncdu-style**, walking by size the way [ncdu](https://dev.yorhel.nl/ncdu) explores disk usage. |
 
 :::note[Every row carries an "as of"]
 Fleet rows describe another machine as of the last exchange with it, not as of
