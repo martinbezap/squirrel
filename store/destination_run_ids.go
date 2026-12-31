@@ -253,7 +253,7 @@ func (s *Store) advanceVector(ctx context.Context, volumeID int64, destination, 
 // are destination-global) from minting a vector component for a volume whose
 // path→hash manifest isn't known to be there.
 func (s *Store) UpgradeDestinationVectorToFingerprintVerified(ctx context.Context, volumeID int64, destination string, selfNodeID int64) (bool, error) {
-	if _, err := s.LatestSyncSinceReset(ctx, volumeID, destination, PushToDestination); err != nil {
+	if _, err := s.LatestSuccessfulSyncSinceReset(ctx, volumeID, destination, PushToDestination); err != nil {
 		if IsNotFound(err) {
 			return false, nil
 		}

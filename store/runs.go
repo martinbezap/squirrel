@@ -918,10 +918,9 @@ func (s *Store) LatestSuccessfulSyncRun(ctx context.Context, volumeID int64, des
 	return scanRun(row.Scan)
 }
 
-// LatestSyncSinceReset is LatestSuccessfulSyncRun among the runs since the last
-// reset of destination: the sync that what the index records about the
-// destination now builds on.
-func (s *Store) LatestSyncSinceReset(ctx context.Context, volumeID int64, destination string, to PushKind) (Run, error) {
+// LatestSuccessfulSyncSinceReset is LatestSuccessfulSyncRun, or sql.ErrNoRows
+// when that run is older than the last reset of destination.
+func (s *Store) LatestSuccessfulSyncSinceReset(ctx context.Context, volumeID int64, destination string, to PushKind) (Run, error) {
 	reset, err := s.LatestDestinationResetRunID(ctx, destination)
 	if err != nil {
 		return Run{}, err

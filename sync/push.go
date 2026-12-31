@@ -233,7 +233,7 @@ func planPush[O operations](ctx context.Context, t pushTarget, l layout[O], rep 
 //     destination no longer shows would silently skip content; with
 //     withdraw set, the destination's records lose their proof.
 func pushWatermark[O operations](ctx context.Context, t pushTarget, l layout[O], volID int64, withdraw bool) (int64, error) {
-	last, err := t.store.LatestSyncSinceReset(ctx, volID, t.dest.Name, store.PushToDestination)
+	last, err := t.store.LatestSuccessfulSyncSinceReset(ctx, volID, t.dest.Name, store.PushToDestination)
 	if store.IsNotFound(err) {
 		return 0, l.firstPush(ctx, volID)
 	}

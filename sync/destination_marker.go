@@ -111,7 +111,7 @@ func (h *destinationRoot) volumeSyncedBefore(ctx context.Context) bool {
 	if err != nil {
 		return false
 	}
-	_, err = h.store.LatestSyncSinceReset(ctx, v.ID, h.dest.Name, store.PushToDestination)
+	_, err = h.store.LatestSuccessfulSyncSinceReset(ctx, v.ID, h.dest.Name, store.PushToDestination)
 	return err == nil
 }
 

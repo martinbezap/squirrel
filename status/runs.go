@@ -103,7 +103,7 @@ func coverageAge(ctx context.Context, s *store.Store, volID int64, t TargetStatu
 		return ageOf(lastSync, now), nil
 	}
 	current, err := newestPush(t.Kind, func(to store.PushKind) (store.Run, error) {
-		return s.LatestSyncSinceReset(ctx, volID, t.Name, to)
+		return s.LatestSuccessfulSyncSinceReset(ctx, volID, t.Name, to)
 	})
 	if err != nil {
 		return nil, err

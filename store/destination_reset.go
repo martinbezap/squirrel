@@ -105,7 +105,7 @@ func (s *Store) DestinationMayHoldUnrecorded(ctx context.Context, volumeID int64
 	if err != nil {
 		return false, err
 	}
-	_, syncErr := s.LatestSyncSinceReset(ctx, volumeID, destination, PushToDestination)
+	_, syncErr := s.LatestSuccessfulSyncSinceReset(ctx, volumeID, destination, PushToDestination)
 	if syncErr != nil && !IsNotFound(syncErr) {
 		return false, fmt.Errorf("lookup syncs of volume %d to %q: %w", volumeID, destination, syncErr)
 	}
