@@ -845,14 +845,22 @@ func (i *indexer) ensureMarker() error {
 // leave the existing marker untouched.
 //
 // The fresh one names no offload, so an index which went back would count as
-// current: the files which it records as missing lose their agreements first.
+// current. It forgets first, as before an offload which it doesn't know. A machine
+// that others sync to forgets nothing: it proposes no missing file for deletion, and
+// the others hear from its index what was deleted.
 func (i *indexer) ensureVolumeMarker(nodeName string) error {
 	err := volmark.Validate(i.absRoot, i.opts.Name)
 	if !errors.Is(err, volmark.ErrMissing) {
 		return err
 	}
-	if err := i.store.ForgetAgreedOnMissing(i.ctx, i.volumeID); err != nil {
+	receives, err := i.store.ReceivesSyncs(i.ctx, i.volumeID)
+	if err != nil {
 		return err
+	}
+	if !receives {
+		if err := i.store.ForgetSharedState(i.ctx, i.volumeID); err != nil {
+			return err
+		}
 	}
 	return volmark.Write(i.absRoot, volmark.Marker{
 		Volume:    i.opts.Name,

@@ -357,7 +357,7 @@ with `W'`. The fetch replaces and removes first, then takes.
 | present, unchanged (`C = A`) | record `C` as agreed | **replace** `C` by `X` (3.3) | **remove** (3.4), whatever `W` is |
 | present, other: edited, never agreed, or agreed as deleted | record `C` as agreed | leave; the push decides (3.1) | agreed as deleted: leave, the push puts the file back. Else `W = C`: **remove** (3.4). Else leave; the push decides |
 | missing, agreed `A` | record `C` as agreed and leave; the push proposes the deletion. A keeper **takes** `X` | `X = A`: as the cell to the left, without the record. Else **take** `X`: an edit wins over a deletion | record the deletion |
-| missing, never agreed | leave | `X` was here before: leave. Else **take** `X` | `W = C`, or nothing on the disk: record the deletion. Else leave |
+| missing, never agreed | leave. A keeper **takes** `X`, and so does an archive (15) | `X` was here before: as the cell to the left. Else **take** `X` | `W = C`, or nothing on the disk: record the deletion. Else leave |
 | marked deleted with `W'` | agreed as deleted: **take**, it was put back elsewhere. Otherwise stay deleted; the push passes the deletion on (4.1) | **take** `X` | set the agreement to deleted |
 | offloaded, tombstoned or lost | record `C` as agreed | leave; it keeps its version | `W = C` or `A = C`, and nothing on the disk: set the agreement to deleted, with `C`; the row stays. Else leave |
 
@@ -407,8 +407,9 @@ with `W'`. The fetch replaces and removes first, then takes.
   file, and the push decides (3.1). That goes before the cells "replace". A file that
   is missing here has nothing to keep, so it takes `X`.
 - **Missing and never agreed** is a file deleted before the first sync with
-  agreements, or one renamed before its first sync. The hub's `X` stays away
-  only when the laptop's index has a row for `X` at this path. Otherwise a name
+  agreements, one renamed before its first sync, or one whose agreement was forgotten
+  (2.4, 4.2). On a keeper and in an archive it comes back like an agreed one, by the
+  content of its own row. Elsewhere the hub's `X` stays away only when the laptop's index has a row for `X` at this path. Otherwise a name
   used once, such as that of a screenshot, would keep out every later file.
   A file that a restore couldn't bring back (4.2) was never lost on purpose: the
   laptop takes it, the same content too.
@@ -712,7 +713,8 @@ Deletions from before a path was agreed never spread. That covers every
 | A file a scan could not read | `index.finalizeMissing` marks nothing unless the whole walk was clean. |
 | A folder that moved | It is deletions at the old paths and new files at the new ones. The hub copies content it has. |
 | A file gone from a keeper | 4.1. |
-| A restore or an index run wrote a new marker into a folder without one | The new marker has no `last_offload`, so an index which went back would count as current (2.4). Before it writes the marker, either drops the agreements of the rows that the index has as `missing` (`store.ForgetAgreedOnMissing`). A deletion of which no machine had heard then doesn't travel: the file stays on the other machines and stays away here, as "missing, never agreed" (3.2), until a restore names it or another version of it arrives. |
+| A restore wrote a new marker into an empty folder | The new marker has no `last_offload`, so an index which went back would count as current (2.4). Before it writes the marker, the restore drops the agreements of the rows that the index has as `missing` (`store.ForgetAgreedOnMissing`), and keeps what it knows of freed files deleted elsewhere (8). A deletion of which no machine had heard then doesn't travel: the file stays on the other machines, and here it is "missing, never agreed" (3.2). |
+| An index run wrote a new marker into a folder without one, as after a copy to a new disk | As above, and the run can record more files as missing after it. So the index forgets everything first, as in 2.4 and at the same cost. A keeper forgets nothing: it proposes no missing file (4.1), and its marks tell the other machines what was deleted. |
 
 ### 4.3 Deletions that wait
 
@@ -1067,6 +1069,11 @@ Known limits:
   up, neither the answer to the upload nor the last check arrives. Turning that edit
   back before the next sync counts as holding an old copy, and the sync replaces it.
   The replaced file goes to this machine's `.squirrel-history` (3.3).
+- With two hubs that both heard of a deletion, a freed file which was put back on one
+  of them and synced here since is left out of a folder restore from that hub until it
+  is named.
+- One folder in use by an offload, another restore or a sync stops the restore of a
+  whole computer before it starts.
 - A machine that once received a push is a keeper for good.
 - From a destination, a deleted file comes back only to a machine that had it, and
   only by its own name.
@@ -1163,7 +1170,7 @@ CREATE TABLE peer_modes (
 
 | The laptop has ↓ (3.2) | The hub lists | Mutable | Archive |
 | --- | --- | --- | --- |
-| missing, agreed `A`, and `A` at no other present path here | the same content | leave; the push proposes the deletion | **take**, as a keeper does (`f.keeper` in `decide`), with a line in the report |
+| missing, agreed `A` or with nothing agreed and `A` in its row, and `A` at no other present path here | the same content | leave; the push proposes the deletion | **take**, as a keeper does (`f.keeper` in `decide`), with a line in the report |
 | present, unchanged (`C = A`) | other content `X` | replace (3.3) | replace only when the hub answers that it has `A` and did not write over it, asked with `read` and `not_written_over` before the folder lock, on a keeper too. It has `A` after a deletion or a replacement, which moved it to the history, and says no after an edit on its own disk. Otherwise leave: the push sends `A` |
 
 - **An entry that says `agreed_deleted` replaces.** Its sender deleted the

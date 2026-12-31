@@ -186,7 +186,11 @@ marker is refused: move them elsewhere first, or restore with `--to`.
 When a restore or an index run writes a new marker, the files which this index already
 records as `missing` are not deleted on another machine, even where no sync had passed
 their deletion on. They stay on the others, and
-[naming one](#single-files-and-folders) brings it back here.
+[naming one](#single-files-and-folders) brings it back here. In an archive the next sync
+brings them back. An index run that writes a new marker, as after you copied the folder to a
+new disk without it, also forgets the rest of what this machine last shared with the
+others, at [the same cost as after a killed
+offload](/squirrel/guides/peer-sync/#after-an-older-index-was-installed).
 
 `squirrel index` refuses a folder of an indexed volume too, when it has no marker
 and holds none of the volume's files, so a new or unmounted disk is never recorded as

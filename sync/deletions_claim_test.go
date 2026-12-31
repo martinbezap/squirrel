@@ -2,6 +2,7 @@ package sync
 
 import (
 	"errors"
+	"os"
 	"reflect"
 	"testing"
 
@@ -11,6 +12,7 @@ import (
 )
 
 var filmAndSong = map[string]string{"plan.txt": "plan", copiedFilm: "a film", copiedSong: "a song"}
+var withHere = map[string]string{"plan.txt": "plan", copiedFilm: "a film", copiedSong: "a song", "here.txt": "still here"}
 
 // loadsAnOlderIndex frees the film and puts back a copy of the index from before,
 // which then records the film as missing.
@@ -41,24 +43,62 @@ func TestARestoreIntoAnEmptyFolderSendsNoDeletion(t *testing.T) {
 	laptop.requireNothing(t, copiedFilm)
 }
 
-// TestAnIndexRunOnAnEmptyFolderSendsNoDeletion: every file was freed, and the older
-// index records each as missing, so the index run takes the new disk for the folder.
-func TestAnIndexRunOnAnEmptyFolderSendsNoDeletion(t *testing.T) {
+// TestAnIndexRunWithANewMarkerSendsNoDeletion: every file was freed, and an older
+// index lists each as present or missing. The folder moves to a new disk without its
+// marker, which named the offload.
+func TestAnIndexRunWithANewMarkerSendsNoDeletion(t *testing.T) {
+	for name, moves := range map[string]func(t *testing.T, laptop *machine, copiesBack func()){
+		"indexed, then an empty disk": func(t *testing.T, laptop *machine, copiesBack func()) {
+			laptop.frees(t, "here.txt")
+			copiesBack()
+			laptop.index(t)
+			laptop.replaceDisk(t)
+		},
+		"copied without the marker": func(t *testing.T, laptop *machine, copiesBack func()) {
+			copiesBack()
+			laptop.losesMarker(t)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, laptop, desktop := withFilmAndSong(t)
+			laptop.adds(t, "here.txt", "still here")
+			laptop.syncs(t)
+			_, copiesBack := laptop.copiesIndex(t)
+			for rel := range filmAndSong {
+				laptop.frees(t, rel)
+			}
+			moves(t, laptop, copiesBack)
+
+			for range 2 {
+				laptop.syncs(t)
+				desktop.syncs(t)
+			}
+
+			requireEverywhere(t, withHere, f.hub, desktop)
+		})
+	}
+}
+
+// TestAHubOnANewDiskStillPassesADeletionOn to a machine that was away meanwhile,
+// although its folder came there without the marker.
+func TestAHubOnANewDiskStillPassesADeletionOn(t *testing.T) {
 	f, laptop, desktop := withFilmAndSong(t)
-	_, copiesBack := laptop.copiesIndex(t)
-	for rel := range filmAndSong {
-		laptop.frees(t, rel)
-	}
-	copiesBack()
-	laptop.index(t)
-	laptop.replaceDisk(t)
+	laptop.remove(t, copiedFilm)
+	laptop.syncs(t)
+	f.hub.losesMarker(t)
+	f.hub.index(t)
 
-	for range 2 {
-		laptop.syncs(t)
-		desktop.syncs(t)
-	}
+	desktop.syncs(t)
+	laptop.syncs(t)
 
-	requireEverywhere(t, filmAndSong, f.hub, desktop)
+	requireEverywhere(t, map[string]string{"plan.txt": "plan", copiedSong: "a song"}, laptop, f.hub, desktop)
+}
+
+func (m *machine) losesMarker(t *testing.T) {
+	t.Helper()
+	if err := os.Remove(m.path(volmark.MarkerName)); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // TestASyncLeavesTheMarkerToWhoeverHoldsTheFolder, as a restore does which is
