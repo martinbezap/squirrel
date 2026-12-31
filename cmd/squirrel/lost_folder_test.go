@@ -171,24 +171,31 @@ func TestFolderHoldingOtherFilesIsLeftAlone(t *testing.T) {
 	}
 }
 
-// TestFailedRestoreLeavesALostFolderUnclaimed: a restore that places nothing
-// keeps index refusing the folder, and works once its cause is gone.
-func TestFailedRestoreLeavesALostFolderUnclaimed(t *testing.T) {
+// TestARestoreThatPlacesNothingKeepsTheFolderWaiting: index records none of its
+// files as missing, index and status name the unfinished restore, and the same
+// restore works once its cause is gone.
+func TestARestoreThatPlacesNothingKeepsTheFolderWaiting(t *testing.T) {
 	m := newSplitMachine(t, "encrypted")
 	m.emptyDocs(t, true)
 	away := m.otherDest() + ".away"
 	if err := os.Rename(m.otherDest(), away); err != nil {
 		t.Fatal(err)
 	}
+	restore := []string{"--config", m.cfgPath, "restore", "docs"}
+	const unfinished = "restore of docs is unfinished"
 
-	_, _ = runCLIExpectErr(t, "--config", m.cfgPath, "restore", "docs")
+	_, _ = runCLIExpectErr(t, restore...)
+	indexed := runCLI(t, "--config", m.cfgPath, "index", "docs")
+	status, _ := runAnyway([]string{"--config", m.cfgPath, "status", "docs"})
 
-	_, _ = runCLIExpectErr(t, "--config", m.cfgPath, "index", "docs")
+	wantContains(t, indexed, "missing=0", unfinished)
+	wantContains(t, status, unfinished)
 	if err := os.Rename(away, m.otherDest()); err != nil {
 		t.Fatal(err)
 	}
-	runCLI(t, "--config", m.cfgPath, "restore", "docs")
+	runCLI(t, restore...)
 	m.checkNewestDocs(t)
+	requireUnfinishedFrom(t, m.path("docs"), "")
 }
 
 // TestIndexRefusalSaysBothWaysOut: the refusal of an emptied folder names the

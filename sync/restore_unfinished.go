@@ -53,19 +53,22 @@ func confirmSource(ctx context.Context, tr transport, dest *config.Destination, 
 }
 
 // markUnfinished claims the folder where the restore has to, and records in its
-// marker that it waits for this restore. It returns what to do after the restore.
-func markUnfinished(ctx context.Context, s *store.Store, vol *config.Volume, run restoreRun, claim, reached bool, rep *Report) (func(), error) {
-	done := func() {}
+// marker that it waits for this restore. The note stays until settle takes it
+// out.
+func markUnfinished(ctx context.Context, s *store.Store, vol *config.Volume, run restoreRun, claim, reached bool, rep *Report) error {
+	var err error
 	switch {
 	case claim && reached:
-		if err := claimFolder(ctx, s, vol, run.unfinished); err != nil {
-			return done, err
-		}
-		return func() { unclaimIfNothingLanded(vol, rep) }, nil
+		err = claimFolder(ctx, s, vol, run.unfinished)
 	case !claim && run.unfinished != "":
-		return done, volmark.SetUnfinishedRestore(vol.Path, run.unfinished)
+		err = volmark.SetUnfinishedRestore(vol.Path, run.unfinished)
+	default:
+		return nil
 	}
-	return done, nil
+	if err == nil {
+		rep.UnfinishedRestore = run.unfinished
+	}
+	return err
 }
 
 // settle ends the unfinished state of a restore of the whole folder which

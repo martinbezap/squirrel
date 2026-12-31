@@ -148,8 +148,8 @@ type Report struct {
 	// should surface this distinctly from Transfer errors.
 	FinishErr error
 	// UnfinishedRestore is set on a restore of the whole folder into its own
-	// place which hasn't ended the folder's unfinished state, and names what it
-	// reads from.
+	// place which has noted in the folder's marker that it is unfinished, and
+	// hasn't taken the note out. It names what the restore reads from.
 	UnfinishedRestore string
 	// lacked counts the failures of a restore which say that its source lacks a
 	// file, and lacking names the paths of those files.
@@ -673,13 +673,10 @@ func restoreInto(ctx context.Context, s *store.Store, vol *config.Volume, opts R
 	}
 	if targetInPlace && !opts.DryRun && len(paths) == 0 {
 		run.root, run.unfinished = vol.Path, rep.Destination
-		rep.UnfinishedRestore = rep.Destination
 	}
-	release, err := markUnfinished(ctx, s, vol, run, claim, reached, rep)
-	if err != nil {
+	if err := markUnfinished(ctx, s, vol, run, claim, reached, rep); err != nil {
 		return fmt.Errorf("volume %q: %w", vol.Name, err)
 	}
-	defer release()
 	return pull(run)
 }
 
@@ -806,14 +803,6 @@ func checkRestoreTarget(vol *config.Volume, opts RestoreOptions, named bool) (in
 		return true, false, fmt.Errorf("volume %q at %s is not empty — pass --in-place to overwrite (a per-run history of replaced files lands under %s/run-<id>/) or --to <scratch-path> to restore into a different directory", vol.Name, vol.Path, RestoreHistoryDirName)
 	}
 	return true, false, nil
-}
-
-// unclaimIfNothingLanded takes the marker back from a folder the restore
-// claimed and then put no file into, so that `squirrel index` still refuses it.
-func unclaimIfNothingLanded(vol *config.Volume, rep *Report) {
-	if rep.Transfer.Transferred == 0 {
-		_ = os.Remove(volmark.Path(vol.Path))
-	}
 }
 
 // isInPlaceRestore reports whether the restore target equals

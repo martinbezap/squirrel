@@ -179,10 +179,8 @@ func TestARestoreThatBreaksOffDeletesNothing(t *testing.T) {
 				if got := len(laptop.visible(t)); got != after {
 					t.Fatalf("%d files arrived, want %d", got, after)
 				}
-				if after > 0 {
-					laptop.requireWaiting(t, true)
-					laptop.agentRuns(t)
-				}
+				laptop.requireWaiting(t, true)
+				laptop.agentRuns(t)
 				desktop.syncs(t)
 				if got := f.hub.visible(t); !maps.Equal(got, want) {
 					t.Fatalf("the hub holds %q", got)
@@ -269,5 +267,48 @@ func TestARestoreWithoutOneFileStopsWaiting(t *testing.T) {
 			desktop.syncs(t)
 			requireEverywhere(t, want, laptop, f.hub, desktop)
 		})
+	}
+}
+
+// TestAFileSavedBesideAFailingRestoreDeletesNothing: the folder is new, and a
+// program saves a file there which an index records before the restore breaks
+// off with nothing restored.
+func TestAFileSavedBesideAFailingRestoreDeletesNothing(t *testing.T) {
+	f, laptop, desktop, want := restoreFleet(t)
+	laptop.replaceDisk(t)
+	f.atFetch(0, func(*http.Request) bool {
+		laptop.write(t, "note.txt", "a note")
+		laptop.agentRuns(t)
+		return true
+	})
+	if _, err := laptop.restores(t, RestoreOptions{}); err == nil {
+		t.Fatal("the restore went through")
+	}
+	f.intercept = nil
+
+	laptop.agentRuns(t)
+	desktop.syncs(t)
+
+	want["note.txt"] = "a note"
+	for name, m := range map[string]*machine{"hub": f.hub, "desktop": desktop} {
+		if got := m.visible(t); !maps.Equal(got, want) {
+			t.Errorf("the %s holds %q, want %q", name, got, want)
+		}
+	}
+}
+
+// TestARestoreThatNeverStartsNotesNothing: the hub is offline and the folder is
+// gone, so there is no marker to note the restore in.
+func TestARestoreThatNeverStartsNotesNothing(t *testing.T) {
+	f, laptop, _, _ := restoreFleet(t)
+	if err := os.RemoveAll(laptop.vol.Path); err != nil {
+		t.Fatal(err)
+	}
+	f.refusing("/v1/sync/files", http.StatusBadGateway, false)
+
+	rep, err := laptop.restores(t, RestoreOptions{})
+
+	if err == nil || rep.UnfinishedRestore != "" {
+		t.Errorf("restore = %v, unfinished from %q; want a failure which notes nothing", err, rep.UnfinishedRestore)
 	}
 }
