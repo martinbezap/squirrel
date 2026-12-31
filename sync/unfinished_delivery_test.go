@@ -17,6 +17,7 @@ import (
 	"github.com/mbertschler/squirrel/offload"
 	"github.com/mbertschler/squirrel/status"
 	"github.com/mbertschler/squirrel/store"
+	"github.com/mbertschler/squirrel/store/storetest"
 )
 
 // losingNas is nas behind a connection that stops in the upload of one content,
@@ -121,7 +122,7 @@ func TestAPushClaimsNothingOfAReceivedSyncThatHasNotFinished(t *testing.T) {
 			return p.nas.FinishRun(ctx, id, store.RunStatusFailed, "marked failed manually", 0)
 		},
 		"aborted at agent start": func(p *peerWord, _ int64) error {
-			return endRunningRuns(ctx, p.nas)
+			return storetest.EndRunningRuns(ctx, p.nas)
 		},
 		"ended by the next sync": nil,
 	}

@@ -19,6 +19,7 @@ import (
 	"github.com/mbertschler/squirrel/index"
 	"github.com/mbertschler/squirrel/pathselect"
 	"github.com/mbertschler/squirrel/store"
+	"github.com/mbertschler/squirrel/store/storetest"
 	squirrelsync "github.com/mbertschler/squirrel/sync"
 	"github.com/mbertschler/squirrel/syncproto"
 )
@@ -130,7 +131,7 @@ func (p *droppedPair) restartAgent(t *testing.T) {
 	t.Helper()
 	ctx := context.Background()
 	p.agent.freeFolderLocks()
-	if err := endRunningRuns(ctx, p.hub); err != nil {
+	if err := storetest.EndRunningRuns(ctx, p.hub); err != nil {
 		t.Fatal(err)
 	}
 	p.startAgent(t)

@@ -12,6 +12,7 @@ import (
 
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/store"
+	"github.com/mbertschler/squirrel/store/storetest"
 )
 
 // TestMirrorPushKeepsItsTreeWhileItsRunIsEnded: a run ended from outside says
@@ -35,7 +36,7 @@ func TestMirrorPushKeepsItsTreeWhileItsRunIsEnded(t *testing.T) {
 	var second Report
 	rep, err := f.pushVia(t, Options{}, func(tr transport) transport {
 		return statHook{transport: tr, name: "pics/a.txt", once: &gosync.Once{}, hook: func() {
-			abortErr = endRunningRuns(ctx, f.store)
+			abortErr = storetest.EndRunningRuns(ctx, f.store)
 			meanwhile, verifyErr = VerifyRemote(ctx, f.store, f.pair.Destination)
 			second, secondErr = f.push(t, Options{})
 			_, dryErr = f.push(t, Options{DryRun: true})
@@ -72,7 +73,7 @@ func TestMirrorPushThatLostItsRunBeforeItStartedIsRefused(t *testing.T) {
 	var meanwhile gosync.Once
 	rep, err := f.push(t, Options{OnRunID: func(int64) {
 		meanwhile.Do(func() {
-			if err := endRunningRuns(context.Background(), f.store); err != nil {
+			if err := storetest.EndRunningRuns(context.Background(), f.store); err != nil {
 				t.Fatal(err)
 			}
 			f.mustPush(t)

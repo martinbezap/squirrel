@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/mbertschler/squirrel/store"
+	"github.com/mbertschler/squirrel/store/storetest"
 	"github.com/mbertschler/squirrel/syncproto"
 )
 
@@ -630,7 +631,7 @@ func (m *machine) backUp(t *testing.T) (goesBack func()) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = s.Close() })
-		if err := endRunningRuns(t.Context(), s); err != nil {
+		if err := storetest.EndRunningRuns(t.Context(), s); err != nil {
 			t.Fatal(err)
 		}
 		m.store = s

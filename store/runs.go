@@ -34,7 +34,7 @@ const (
 // distinct from 'failed', which is a mid-flight failure. 'aborted' is terminal
 // and records that the run was stopped before it completed: an index run whose
 // context was cancelled, or a 'running' row whose process is gone, ended by the
-// agent at its start or by a later run it was in the way of (#157, F14).
+// agent or by a later run it was in the way of (#157, F14).
 const (
 	RunStatusRunning = "running"
 	RunStatusSuccess = "success"

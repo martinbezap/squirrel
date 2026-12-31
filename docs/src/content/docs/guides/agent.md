@@ -182,8 +182,7 @@ At startup and every half minute the agent marks every run whose
 [`aborted`](/squirrel/concepts/runs/#run-statuses), a status which, unlike the
 others, does *not* consume the cadence window, so the work is tried again. It
 leaves the runs of commands that still work alone, such as a `squirrel sync` or
-`restore` you started by hand. An agent with nothing to do on a schedule does so
-at startup only.
+`restore` you started by hand.
 
 ## A folder that isn't there
 
@@ -191,7 +190,8 @@ The agent indexes a folder right before it syncs it. When that index fails, as
 for a disk that isn't plugged in, it records one `failed` run, and the sync
 waits for `sync_every` as after a failed sync. Once the folder's
 `.squirrel-volume` marker can be read again, the sync is due at once, within
-half a minute.
+half a minute. A folder that was never indexed has no marker yet, so there it is
+enough that the folder can be read.
 
 ## Listener-less (cadence-only) machines
 

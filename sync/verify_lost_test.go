@@ -15,6 +15,7 @@ import (
 
 	"github.com/mbertschler/squirrel/offload"
 	"github.com/mbertschler/squirrel/store"
+	"github.com/mbertschler/squirrel/store/storetest"
 	"github.com/mbertschler/squirrel/volmark"
 )
 
@@ -617,7 +618,7 @@ func TestVerifyReapedPassLeavesANewerAlarm(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := endRunningRuns(ctx, f.store); err != nil {
+	if err := storetest.EndRunningRuns(ctx, f.store); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Remove(f.objectPath("a larger file")); err != nil {

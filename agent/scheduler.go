@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"slices"
 	"sort"
 	"sync"
@@ -83,8 +84,8 @@ type scheduler struct {
 	// index started beside the loop.
 	fullIndexEvery time.Duration
 	fullIndex      *runningIndex
-	// folderGone holds, by volume name, whether the folder's marker could not
-	// be read when last looked at after a failed index. The full index writes
+	// folderGone holds, by volume name, whether the folder could not be read
+	// when last looked at after a failed index. The full index writes
 	// it from beside the loop.
 	folderGone sync.Map
 }
@@ -439,7 +440,7 @@ func (s *scheduler) syncDue(ctx context.Context, vol *config.Volume, volumeID in
 		return false, fmt.Errorf("lookup last index: %w", err)
 	}
 	if err == nil && indexed.Status == store.RunStatusFailed && indexed.ID > pushed.ID {
-		return s.folderBack(vol) || s.waitedOut(endOf(indexed), vol.SyncEvery), nil
+		return s.folderBack(ctx, vol, volumeID) || s.waitedOut(endOf(indexed), vol.SyncEvery), nil
 	}
 	return neverPushed || s.waitedOut(endOf(pushed), vol.SyncEvery), nil
 }
@@ -447,8 +448,8 @@ func (s *scheduler) syncDue(ctx context.Context, vol *config.Volume, volumeID in
 // folderBack reports whether the volume's folder can be read after it could not
 // be. A scheduler that has not looked yet, as after a restart, takes a readable
 // folder for one that is back.
-func (s *scheduler) folderBack(vol *config.Volume) bool {
-	if s.folderUnreadable(vol) {
+func (s *scheduler) folderBack(ctx context.Context, vol *config.Volume, volumeID int64) bool {
+	if s.folderUnreadable(ctx, vol, volumeID) {
 		s.folderGone.Store(vol.Name, true)
 		return false
 	}
@@ -456,8 +457,17 @@ func (s *scheduler) folderBack(vol *config.Volume) bool {
 	return !looked || gone.(bool)
 }
 
-func (s *scheduler) folderUnreadable(vol *config.Volume) bool {
-	return volmark.Validate(vol.Path, vol.Name) != nil
+// folderUnreadable looks for the volume's marker. The first index that gets
+// into the folder writes it, so until one succeeds the folder itself is enough.
+func (s *scheduler) folderUnreadable(ctx context.Context, vol *config.Volume, volumeID int64) bool {
+	if volmark.Validate(vol.Path, vol.Name) == nil {
+		return false
+	}
+	if _, err := s.store.LatestSuccessfulIndexRun(ctx, volumeID); !store.IsNotFound(err) {
+		return true
+	}
+	_, err := os.ReadDir(vol.Path)
+	return err != nil
 }
 
 // indexDue mirrors syncDue for kind='index' runs. Pre-sync and
@@ -565,7 +575,7 @@ func (s *scheduler) executeIndex(ctx context.Context, vol *config.Volume, volume
 	}
 	status, ok := indexRunStatus(rep, err)
 	if err != nil {
-		s.folderGone.Store(vol.Name, s.folderUnreadable(vol))
+		s.folderGone.Store(vol.Name, s.folderUnreadable(ctx, vol, volumeID))
 	}
 	s.logger.Info("scheduler.finished",
 		"kind", "index", "volume", vol.Name,

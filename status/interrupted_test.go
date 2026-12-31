@@ -9,6 +9,7 @@ import (
 
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/store"
+	"github.com/mbertschler/squirrel/store/storetest"
 )
 
 // pushedOnce is a volume with one finished push to the destination usb.
@@ -83,7 +84,7 @@ func TestAPushThatNeverFinishedHoldsTheTargetAtAmber(t *testing.T) {
 	p.beginKilled()
 	p.want(LevelWarn, "interrupted", nextSync)
 
-	if err := endRunningRuns(context.Background(), p.s); err != nil {
+	if err := storetest.EndRunningRuns(context.Background(), p.s); err != nil {
 		t.Fatalf("endRunningRuns: %v", err)
 	}
 	p.want(LevelWarn, "interrupted", nextSync)
@@ -103,7 +104,7 @@ func TestAPushAtWorkChangesNothing(t *testing.T) {
 func TestAnAbortedPushStandsWhileTheNextOneRuns(t *testing.T) {
 	p := newPushedOnce(t)
 	p.begin()
-	if err := endRunningRuns(context.Background(), p.s); err != nil {
+	if err := storetest.EndRunningRuns(context.Background(), p.s); err != nil {
 		t.Fatalf("endRunningRuns: %v", err)
 	}
 	next := p.begin()

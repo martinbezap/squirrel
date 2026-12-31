@@ -2,9 +2,11 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"sync"
 	"testing"
+	"time"
 )
 
 // gates are the run starts which refuse beside another run of the folder.
@@ -159,6 +161,35 @@ func TestALivingRunIsNeverReaped(t *testing.T) {
 	wg.Wait()
 	if len(reaped) != 0 {
 		t.Errorf("reaped working runs %v", reaped)
+	}
+}
+
+// TestARunIsSeenOnlyWithItsLock: a start waits out a probe of its lock, and
+// nobody sees its row before it holds that lock.
+func TestARunIsSeenOnlyWithItsLock(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	volumeID := makeVolume(t, s, "/v")
+	other := openOtherStore(t, s)
+	name := runLockName(Run{Kind: RunKindIndex, VolumeID: sql.NullInt64{Int64: volumeID, Valid: true}})
+	probe, held, err := other.lockBeside(name, false)
+	if err != nil || held {
+		t.Fatalf("lockBeside: held=%v err=%v", held, err)
+	}
+
+	started := make(chan error, 1)
+	go func() {
+		_, err := s.BeginIndexRun(ctx, volumeID, true)
+		started <- err
+	}()
+	time.Sleep(50 * time.Millisecond)
+	runs, err := other.ListRuns(ctx, ListRunsOpts{})
+	if err != nil || len(runs) != 0 {
+		t.Errorf("runs seen before the lock is held = %+v, err %v", runs, err)
+	}
+	_ = probe.Close()
+	if err := <-started; err != nil {
+		t.Errorf("start beside a probe: %v", err)
 	}
 }
 

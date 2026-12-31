@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/mbertschler/squirrel/store"
+	"github.com/mbertschler/squirrel/store/storetest"
 )
 
 // receiveAndDie commits rel, a copy of the indexed file from, as a sync from
@@ -47,7 +48,7 @@ func receiveAndDie(t *testing.T, s *store.Store, root, from, rel string) {
 func TestOffloadKeepsFileOfARunThatDiedUnended(t *testing.T) {
 	ends := map[string]func(ctx context.Context, s *store.Store) error{
 		"reaped at agent start": func(ctx context.Context, s *store.Store) error {
-			return endRunningRuns(ctx, s)
+			return storetest.EndRunningRuns(ctx, s)
 		},
 		"failed by hand": func(ctx context.Context, s *store.Store) error {
 			runs, err := s.ListRuns(ctx, store.ListRunsOpts{Descending: true})

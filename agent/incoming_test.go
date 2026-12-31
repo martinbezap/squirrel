@@ -23,6 +23,7 @@ import (
 
 	"github.com/mbertschler/squirrel/index"
 	"github.com/mbertschler/squirrel/store"
+	"github.com/mbertschler/squirrel/store/storetest"
 	"github.com/mbertschler/squirrel/syncproto"
 )
 
@@ -112,7 +113,7 @@ func (f *preStageFixture) indexedPaths(t *testing.T) []string {
 func (f *preStageFixture) restart(t *testing.T) {
 	t.Helper()
 	f.srv.freeFolderLocks()
-	if err := endRunningRuns(context.Background(), f.store); err != nil {
+	if err := storetest.EndRunningRuns(context.Background(), f.store); err != nil {
 		t.Fatal(err)
 	}
 	srv, err := New(Config{Listen: "127.0.0.1:0", Token: "test-token", Version: "test", Live: f.srv.live}, f.store)

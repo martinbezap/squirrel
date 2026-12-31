@@ -70,6 +70,36 @@ func TestSchedulerTriesAnUnpluggedFolderOncePerCadence(t *testing.T) {
 	}
 }
 
+// TestSchedulerSyncsANewFolderOnceItIsThere: a folder which was never indexed
+// has no marker, so its first sync is due as soon as the folder can be read.
+func TestSchedulerSyncsANewFolderOnceItIsThere(t *testing.T) {
+	f := newSchedulerFixture(t, &config.Volume{Name: "pics", SyncTo: []string{"usb"}, SyncEvery: 24 * time.Hour})
+	f.seedFile()
+	root := f.srv.live.Get().Volumes["pics"].Path
+	away := root + ".away"
+	if err := os.Rename(root, away); err != nil {
+		t.Fatal(err)
+	}
+	sch := f.scheduler()
+	tick := func() {
+		sch.tick(context.Background())
+		sch.dispatch.wait()
+		f.clock.Add(30 * time.Second)
+	}
+	for range 10 {
+		tick()
+	}
+	wantFailedRuns(t, f.store, 1)
+
+	if err := os.Rename(away, root); err != nil {
+		t.Fatal(err)
+	}
+	tick()
+	if n := len(f.syncLog.Calls()); n != 1 {
+		t.Errorf("syncs once the folder is there = %d, want 1", n)
+	}
+}
+
 func wantFailedRuns(t *testing.T, s *store.Store, want int) {
 	t.Helper()
 	runs, err := s.ListRuns(context.Background(), store.ListRunsOpts{})

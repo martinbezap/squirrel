@@ -1,4 +1,5 @@
-package sync
+// Package storetest holds what the tests of several packages do to a store.
+package storetest
 
 import (
 	"context"
@@ -6,9 +7,9 @@ import (
 	"github.com/mbertschler/squirrel/store"
 )
 
-// endRunningRuns ends every running run as aborted while its process works on,
+// EndRunningRuns ends every running run as aborted while its process works on,
 // as `squirrel runs fail` ends one from outside.
-func endRunningRuns(ctx context.Context, s *store.Store) error {
+func EndRunningRuns(ctx context.Context, s *store.Store) error {
 	runs, err := s.ListRuns(ctx, store.ListRunsOpts{})
 	if err != nil {
 		return err

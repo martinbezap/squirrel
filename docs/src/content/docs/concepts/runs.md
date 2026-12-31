@@ -100,8 +100,7 @@ A run whose process was killed, or ended by a crash or a power cut, stays
 
 - A command or the agent that finds such a run in the way of its own start ends
   it and goes on. The next sync of a folder after a killed index run just starts.
-- The agent ends all of them when it starts, and every half minute while it has
-  anything to do on a schedule.
+- The agent ends all of them when it starts and every half minute.
 
 The row keeps the reason, and the run's audit trail gets an `abort` entry. On a
 machine without an agent, a killed restore that stands in nobody's way still
