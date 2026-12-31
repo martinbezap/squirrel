@@ -25,9 +25,8 @@ const (
 )
 
 // StateOf names the state of a path by the status of its live row, which is empty
-// where there is none, by what is agreed with the peer, and by whether this
-// machine marks the path as deleted.
-func StateOf(status string, agreed store.Agreement, marked bool) State {
+// where there is none, and by what is agreed with the peer.
+func StateOf(status string, agreed store.Agreement) State {
 	switch {
 	case status == store.StatusOffloaded && agreed.Deleted:
 		return FreedAndDeleted
@@ -39,8 +38,6 @@ func StateOf(status string, agreed store.Agreement, marked bool) State {
 		return Told
 	case agreed.Deleted:
 		return Deleted
-	case status == "" && marked:
-		return Untold
 	case agreed.Blake3 == nil:
 		return Unshared
 	case status == store.StatusMissing:

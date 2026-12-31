@@ -152,16 +152,15 @@ only rows are `superseded` looks the same after a deletion and after a
 replacement whose upload failed. A new value of `files.status` would need a
 rebuild of `files` and a review of every query that reads a status.
 
-**The state of a path** between a machine and one peer follows from three places:
-the live row, the agreement and the mark. `deletions.StateOf` names it, and the
-fetch (3.2) and a restore (8) ask it.
+**The state of a path** between a machine and one peer follows from the live row
+and the agreement. `deletions.StateOf` names it, and the fetch (3.2) and a restore
+(8) ask it.
 
-| State | Live row | Agreement, or mark |
+| State | Live row | Agreement |
 | --- | --- | --- |
 | never shared | any or none | nothing agreed |
 | shared | `present` | agreed |
 | gone here, not told yet | `missing` | agreed |
-| gone here, not told yet | none | a mark |
 | told, no answer | `missing` | agreed as deleted |
 | deleted | none | agreed as deleted |
 | freed here | `offloaded` | any but deleted |

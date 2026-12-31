@@ -183,7 +183,7 @@ func (f *nodeFetch) decideDeletion(file peerFile) (deletionAction, store.FileRow
 		return deletionLeft, here, fmt.Errorf("look up %s: %w", file.rel, err)
 	}
 	same := bytes.Equal(here.Blake3, file.digest)
-	switch state := deletions.StateOf(here.Status, agreed, false); {
+	switch state := deletions.StateOf(here.Status, agreed); {
 	case state == deletions.PutBack, state == deletions.Deleted, state == deletions.FreedAndDeleted:
 		return deletionLeft, here, nil
 	case state == deletions.Freed, here.Status == "":

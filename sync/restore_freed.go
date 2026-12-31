@@ -21,7 +21,7 @@ func leaveDeletedElsewhere(ctx context.Context, s *store.Store, volumeID int64, 
 	}
 	kept = slices.DeleteFunc(rows, func(r store.PathDelta) bool {
 		deleted := slices.ContainsFunc(agreed[r.Path], func(a store.Agreement) bool {
-			return deletions.StateOf(r.Status, a, false) == deletions.FreedAndDeleted
+			return deletions.StateOf(r.Status, a) == deletions.FreedAndDeleted
 		})
 		if !deleted || named.Names(r.Path) || listed(r) {
 			return false

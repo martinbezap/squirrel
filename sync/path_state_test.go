@@ -20,15 +20,11 @@ func (m *machine) stateOf(t *testing.T, rel string) deletions.State {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mark, err := m.store.GetDeleted(t.Context(), vol, rel)
-	if err != nil {
-		t.Fatal(err)
-	}
 	row, err := m.store.GetByPath(t.Context(), vol, rel)
 	if err != nil && !store.IsNotFound(err) {
 		t.Fatal(err)
 	}
-	return deletions.StateOf(row.Status, agreed, mark != nil)
+	return deletions.StateOf(row.Status, agreed)
 }
 
 // TestWhatASyncAndARestoreDoInEveryState brings the film of a laptop into each

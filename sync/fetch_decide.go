@@ -95,7 +95,7 @@ func (f *nodeFetch) decideDeleted(file peerFile, earlier []store.FileRow, agreed
 // was deleted has nothing in common with the machine's. One whose deletion the machine
 // was told of stays told, until it answers.
 func decideListed(here store.FileRow, earlier []store.FileRow, agreement store.Agreement, file peerFile) fetchAction {
-	state := deletions.StateOf(here.Status, agreement, false)
+	state := deletions.StateOf(here.Status, agreement)
 	missing := here.Status == store.StatusMissing
 	agreed := agreement.Blake3
 	if state == deletions.PutBack {
