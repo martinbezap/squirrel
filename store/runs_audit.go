@@ -36,7 +36,7 @@ const (
 	// the audit trail names the verified destination.
 	TransitionVerifyDestination = "verify-destination"
 	// TransitionAbort records a 'running' row whose process was gone, reaped to
-	// 'aborted' by AbortDeadRuns in the agent or by a later run it was in
+	// 'aborted' by AbortDeadRuns at agent startup or by a later run it was in
 	// the way of (#157, F14). The note carries the reap reason so a forensic
 	// reader can tell a crash-reap apart from a real failure.
 	TransitionAbort = "abort"

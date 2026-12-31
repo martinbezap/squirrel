@@ -235,10 +235,8 @@ the way on:
   nas: a sync was interrupted before it finished: run `squirrel sync docs --to nas`
 ```
 
-A sync stopped with Ctrl-C, or by stopping the agent, ends as `aborted`. A killed
-one can still read `running`, until the next sync or the agent
-[ends it](/squirrel/concepts/runs/#runs-of-a-killed-process). The line reads the
-same for both.
+A sync stopped with Ctrl-C, or by stopping the agent, ends as `aborted`, and
+[so does a killed one](/squirrel/concepts/runs/#runs-of-a-killed-process).
 
 A sync that still works changes nothing. `status` tells it from a killed one by
 the [lock its run holds](/squirrel/concepts/runs/#runs-of-a-killed-process).

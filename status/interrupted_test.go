@@ -84,8 +84,8 @@ func TestAPushThatNeverFinishedHoldsTheTargetAtAmber(t *testing.T) {
 	p.beginKilled()
 	p.want(LevelWarn, "interrupted", nextSync)
 
-	if err := storetest.EndRunningRuns(context.Background(), p.s); err != nil {
-		t.Fatalf("endRunningRuns: %v", err)
+	if _, err := p.s.AbortDeadRuns(context.Background(), "the agent started"); err != nil {
+		t.Fatalf("AbortDeadRuns: %v", err)
 	}
 	p.want(LevelWarn, "interrupted", nextSync)
 

@@ -177,12 +177,13 @@ address. The first holds a lock of the operating system on the empty file
 
 ## Runs of a killed process
 
-At startup and every half minute the agent marks every run whose
+At startup the agent marks every run whose
 [process is gone](/squirrel/concepts/runs/#runs-of-a-killed-process)
 [`aborted`](/squirrel/concepts/runs/#run-statuses), a status which, unlike the
 others, does *not* consume the cadence window, so the work is tried again. It
 leaves the runs of commands that still work alone, such as a `squirrel sync` or
-`restore` you started by hand.
+`restore` you started by hand, and logs that. While it runs, it ends such a run
+when the run stands in the way of its own work.
 
 ## A folder that isn't there
 

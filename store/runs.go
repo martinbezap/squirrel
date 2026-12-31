@@ -467,8 +467,8 @@ func scanRunRow(s rowScanner) (Run, error) {
 	return scanRun(s.Scan)
 }
 
-// ListRuns returns runs matching opts. See ListRunsOpts for filter and
-// ordering semantics.
+// ListRuns returns runs matching opts, each as it is shown (see asShown). See
+// ListRunsOpts for filter and ordering semantics.
 func (s *Store) ListRuns(ctx context.Context, opts ListRunsOpts) ([]Run, error) {
 	query := `SELECT ` + runColumns + ` FROM runs`
 	var args []any
@@ -485,7 +485,31 @@ func (s *Store) ListRuns(ctx context.Context, opts ListRunsOpts) ([]Run, error) 
 		query += ` LIMIT ?`
 		args = append(args, opts.Limit)
 	}
-	return queryRows(ctx, s.db, query, scanRunRow, args...)
+	runs, err := queryRows(ctx, s.db, query, scanRunRow, args...)
+	if err != nil {
+		return nil, err
+	}
+	return s.asShown(ctx, runs)
+}
+
+// asShown gives every run whose process is gone the status 'aborted', which it
+// has in the index once something ends it. A process ends its run before it lets
+// go of the run's lock, so a run found without one is read again.
+func (s *Store) asShown(ctx context.Context, runs []Run) ([]Run, error) {
+	for i, r := range runs {
+		if r.Status != RunStatusRunning || s.RunAlive(r) {
+			continue
+		}
+		now, err := s.GetRun(ctx, r.ID)
+		if err != nil {
+			return nil, fmt.Errorf("read run %d again: %w", r.ID, err)
+		}
+		if now.Status == RunStatusRunning {
+			now.Status = RunStatusAborted
+		}
+		runs[i] = now
+	}
+	return runs, nil
 }
 
 // ListRunsByPeer returns kind='sync' runs whose peer_node_id matches
@@ -793,13 +817,17 @@ func (s *Store) LatestFinishedPush(ctx context.Context, volumeID int64, destinat
 
 // UnfinishedPushes returns the pushes this node made of the volume to
 // destination, a target of kind to, that are later than the run afterRunID and
-// read running or aborted.
+// read running or aborted, each as it is shown (see asShown).
 func (s *Store) UnfinishedPushes(ctx context.Context, volumeID int64, destination string, to PushKind, afterRunID int64) ([]Run, error) {
-	return queryRows(ctx, s.db,
+	runs, err := queryRows(ctx, s.db,
 		`SELECT `+runColumns+` FROM runs
 		 WHERE kind = 'sync' AND volume_id = ? AND destination = ? AND id > ?
 		   AND status IN ('running','aborted') AND `+to.runFilter(),
 		scanRunRow, volumeID, destination, afterRunID)
+	if err != nil {
+		return nil, err
+	}
+	return s.asShown(ctx, runs)
 }
 
 // LatestSuccessfulSyncRun returns the most recent push this node made of
@@ -971,8 +999,7 @@ type ReapedRuns struct {
 // append-only trail records who moved the row and why. It returns the ids
 // reaped and those left, so the caller can log them.
 //
-// The agent calls it at startup and on each tick (#157, F14), so that the run list and the TUI
-// show as running only what still works.
+// The agent calls it at startup (#157, F14).
 func (s *Store) AbortDeadRuns(ctx context.Context, reason string) (ReapedRuns, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {

@@ -3,6 +3,7 @@ package status
 import (
 	"context"
 	"database/sql"
+	"slices"
 	"time"
 
 	"github.com/mbertschler/squirrel/config"
@@ -41,30 +42,10 @@ func markInterrupted(ctx context.Context, s *store.Store, volID int64, t *Target
 	if err != nil {
 		return err
 	}
-	for _, run := range runs {
-		if run.Status == store.RunStatusRunning {
-			abandoned, err := abandonedRun(ctx, s, run)
-			if err != nil {
-				return err
-			}
-			if !abandoned {
-				continue
-			}
-		}
-		t.Interrupted = true
-	}
+	t.Interrupted = slices.ContainsFunc(runs, func(run store.Run) bool {
+		return run.Status == store.RunStatusAborted
+	})
 	return nil
-}
-
-// abandonedRun reports whether the run still reads running after its process
-// was found gone. A process ends its run before it lets go of the run's lock, so
-// asked in this order a run that has just ended never counts.
-func abandonedRun(ctx context.Context, s *store.Store, run store.Run) (bool, error) {
-	if s.RunAlive(run) {
-		return false, nil
-	}
-	now, err := s.GetRun(ctx, run.ID)
-	return now.Status == store.RunStatusRunning, err
 }
 
 // newestPush returns the newest of the runs find reports for a target of kind,

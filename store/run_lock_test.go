@@ -193,6 +193,44 @@ func TestARunIsSeenOnlyWithItsLock(t *testing.T) {
 	}
 }
 
+// TestADeadRunIsShownAborted: a listing gives the run of a process that is gone
+// the status aborted, and leaves it running in the index.
+func TestADeadRunIsShownAborted(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	volumeID := makeVolume(t, s, "/v")
+	other := openOtherStore(t, s)
+	id, _, err := other.BeginSyncRunIfClear(ctx, SyncRunSpec{VolumeID: volumeID, Destination: "usb"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantListed := func(want string) {
+		t.Helper()
+		listed, err := s.ListRuns(ctx, ListRunsOpts{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		pushes, err := s.UnfinishedPushes(ctx, volumeID, "usb", PushToDestination, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, runs := range [][]Run{listed, pushes} {
+			if len(runs) != 1 || runs[0].Status != want {
+				t.Errorf("listed = %+v, want one run %s", runs, want)
+			}
+		}
+	}
+
+	wantListed(RunStatusRunning)
+	if err := other.Close(); err != nil {
+		t.Fatal(err)
+	}
+	wantListed(RunStatusAborted)
+	if r, err := s.GetRun(ctx, id); err != nil || r.Status != RunStatusRunning {
+		t.Errorf("run in the index = %s, err %v, want it untouched", r.Status, err)
+	}
+}
+
 // TestOneAgentPerIndex: the second agent is refused until the first has ended.
 func TestOneAgentPerIndex(t *testing.T) {
 	path := openTestStore(t).Path()

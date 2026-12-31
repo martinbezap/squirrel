@@ -231,7 +231,6 @@ func (s *scheduler) run(ctx context.Context) {
 // leave one phase evaluating the new volumes against the old destinations.
 func (s *scheduler) tick(ctx context.Context) {
 	s.refresh()
-	s.endDeadRuns(ctx)
 	for _, name := range sortedVolumeNames(s.volumes) {
 		if ctx.Err() != nil {
 			return
@@ -254,19 +253,6 @@ func (s *scheduler) tick(ctx context.Context) {
 	s.evaluateVerify(ctx)
 	s.evaluateDurabilityPulls(ctx)
 	s.evaluateFullIndex(ctx)
-}
-
-// endDeadRuns ends the runs of killed processes, so that the run list shows
-// within a tick which work is alive.
-func (s *scheduler) endDeadRuns(ctx context.Context) {
-	reaped, err := s.store.AbortDeadRuns(ctx, "ended by the agent: its process is gone")
-	if err != nil {
-		s.logger.Error("scheduler.error", "kind", "dead runs", "err", err.Error())
-		return
-	}
-	if len(reaped.Aborted) > 0 {
-		s.logger.Warn("ended runs of killed processes", "run_ids", reaped.Aborted)
-	}
 }
 
 func sortedVolumeNames(m map[string]*config.Volume) []string {
