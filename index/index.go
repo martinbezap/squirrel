@@ -182,15 +182,15 @@ func Index(ctx context.Context, s *store.Store, root string, opts Options) (repo
 	if err := idx.beginRun(); err != nil {
 		return Report{}, err
 	}
-	if opts.OnRunID != nil && idx.runID != 0 {
-		opts.OnRunID(idx.runID)
-	}
 	defer func() { idx.finishRun(&report, err) }()
 	if err = idx.ensureMarker(); err != nil {
 		return report, err
 	}
 	if idx.unfinishedRestore, err = volmark.UnfinishedRestore(idx.absRoot); err != nil {
 		return report, err
+	}
+	if opts.OnRunID != nil && idx.runID != 0 {
+		opts.OnRunID(idx.runID)
 	}
 
 	idx.startWorkers()
