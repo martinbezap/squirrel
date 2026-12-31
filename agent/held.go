@@ -117,6 +117,16 @@ type diskCheck func(root *os.Root, row store.FileRow) syncproto.HeldAnswer
 func (r *peerSyncRouter) heldByIndex(ctx context.Context, volumeID int64, body syncproto.HeldRequest, digests [][]byte, root *os.Root, check diskCheck) ([]syncproto.HeldAnswer, error) {
 	answers := make([]syncproto.HeldAnswer, len(body.Files))
 	for i, f := range body.Files {
+		if body.NotWrittenOver {
+			over, err := r.srv.store.WrittenOver(ctx, volumeID, f.Path, digests[i])
+			if err != nil {
+				return nil, err
+			}
+			if over {
+				answers[i] = notHeld(syncproto.HeldWhyWrittenOver)
+				continue
+			}
+		}
 		row, err := r.srv.store.GetByPath(ctx, volumeID, f.Path)
 		switch {
 		case store.IsNotFound(err):

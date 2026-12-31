@@ -373,6 +373,167 @@ func TestANameTakenByTheSameSyncIsNotGivenToTheHubsChange(t *testing.T) {
 	f.settled(t, map[string]string{"plan.txt": "plan", hubName(1): "a file of the laptop", hubName(2): "on the hub"}, laptop, desktop)
 }
 
+// TestAnOriginalReturnsThoughTheHubHasItsContentElsewhere: a rename, a
+// replacement or an equal file leaves the content under another name there.
+func TestAnOriginalReturnsThoughTheHubHasItsContentElsewhere(t *testing.T) {
+	cases := map[string]struct {
+		// arrange leaves name with body on the hub and on laptop.
+		arrange    func(t *testing.T, f *fleet, laptop *machine)
+		name, body string
+	}{
+		"renamed to the name": {func(t *testing.T, _ *fleet, laptop *machine) {
+			laptop.write(t, "IMG_1.txt", "a cat")
+			laptop.syncs(t)
+			if err := os.Rename(laptop.path("IMG_1.txt"), laptop.path("cat.txt")); err != nil {
+				t.Fatal(err)
+			}
+		}, "cat.txt", "a cat"},
+		"replaced": {func(t *testing.T, f *fleet, laptop *machine) {
+			laptop.replaces(t, laptop.editedBeside(t), f)
+		}, "plan.txt", "another plan"},
+		"replaced, then put back": {func(t *testing.T, f *fleet, laptop *machine) {
+			laptop.replaces(t, laptop.editedBeside(t), f)
+			laptop.syncs(t)
+			laptop.write(t, ownName("plan", "laptop"), "plan")
+			laptop.syncs(t)
+			laptop.replaces(t, ownName("plan", "laptop"), f)
+		}, "plan.txt", "plan"},
+		"one of two equal files": {func(t *testing.T, _ *fleet, laptop *machine) {
+			laptop.write(t, "cat.txt", "a cat")
+			laptop.write(t, "copy.txt", "a cat")
+		}, "cat.txt", "a cat"},
+	}
+	for how, c := range cases {
+		t.Run(how, func(t *testing.T) {
+			f, laptop, desktop := archivePair(t)
+			c.arrange(t, f, laptop)
+			laptop.syncs(t)
+			desktop.syncs(t)
+			want := f.hub.visible(t)
+			f.hub.adds(t, c.name, "on the hub")
+
+			rep := laptop.syncs(t)
+
+			kept := strings.Replace(hubName(1), "plan", strings.TrimSuffix(c.name, ".txt"), 1)
+			if restored := []NodeConflict{{Path: c.name, KeptAs: kept}}; !slices.Equal(rep.NodeRestored, restored) {
+				t.Errorf("restored %+v, want %+v", rep.NodeRestored, restored)
+			}
+			want[c.name], want[kept] = c.body, "on the hub"
+			f.settled(t, want, laptop, desktop)
+		})
+	}
+}
+
+func TestAnOriginalReturnsOverAFileWrittenInItsPlace(t *testing.T) {
+	cases := map[string]struct {
+		write func(t *testing.T, f *fleet, desktop *machine)
+		over  string
+	}{
+		"after it was deleted by hand": {func(t *testing.T, f *fleet, _ *machine) {
+			f.hub.remove(t, "plan.txt")
+			f.hub.index(t)
+			f.hub.adds(t, "plan.txt", "another file")
+		}, "another file"},
+		"a copy of a file from a laptop": {func(t *testing.T, f *fleet, desktop *machine) {
+			desktop.write(t, "other.txt", "other")
+			desktop.syncs(t)
+			f.hub.adds(t, "plan.txt", "other")
+		}, "other"},
+		"found by a replacement before an index run": {func(t *testing.T, f *fleet, desktop *machine) {
+			edited := desktop.editedBeside(t)
+			f.hub.write(t, "plan.txt", "on the hub")
+			desktop.replaces(t, edited, f)
+			desktop.meets(t)
+		}, "on the hub"},
+	}
+	for how, c := range cases {
+		t.Run(how, func(t *testing.T) {
+			f, laptop, desktop := archivePair(t)
+			c.write(t, f, desktop)
+
+			requireRestored(t, laptop.syncs(t), hubName(1))
+
+			if got := f.hub.visible(t); got["plan.txt"] != "plan" || got[hubName(1)] != c.over {
+				t.Errorf("the hub holds %q, want plan at the name and %q beside it", got, c.over)
+			}
+		})
+	}
+}
+
+// TestAMachineWithTheChangeTakesTheOriginalWhichReturned: the change moved away
+// from the name, and nothing was written over it.
+func TestAMachineWithTheChangeTakesTheOriginalWhichReturned(t *testing.T) {
+	cases := map[string]func(t *testing.T, f *fleet, laptop *machine){
+		"which moved beside the name": func(t *testing.T, _ *fleet, laptop *machine) {
+			requireRestored(t, laptop.syncs(t), hubName(1))
+		},
+		"which moved to the history": func(t *testing.T, f *fleet, laptop *machine) {
+			f.hub.adds(t, hubName(1), "on the hub")
+			requireRestored(t, laptop.syncs(t), hubName(1))
+			f.hub.requireInHistory(t, "plan.txt", "on the hub")
+		},
+		"which the killed hub listed only later": func(t *testing.T, f *fleet, laptop *machine) {
+			f.killedAt(t, 3)
+			f.hub.index(t)
+			laptop.syncs(t)
+		},
+	}
+	for how, returns := range cases {
+		t.Run(how, func(t *testing.T) {
+			f, laptop, desktop := changedOnHub(t)
+			phone := newMachine(t, f, "phone")
+			phone.syncs(t)
+			returns(t, f, laptop)
+
+			phone.syncs(t)
+
+			if got := phone.visible(t)["plan.txt"]; got != "plan" {
+				t.Errorf("the phone has %q at the name, want the original", got)
+			}
+			f.settled(t, map[string]string{"plan.txt": "plan", hubName(1): "on the hub"}, laptop, desktop, phone)
+		})
+	}
+}
+
+func TestAReplacementStaysAfterTheHubsIndexWentBack(t *testing.T) {
+	f, laptop, desktop := archivePair(t)
+	edited := laptop.editedBeside(t)
+	goesBack := f.hub.backUp(t)
+	laptop.replaces(t, edited, f)
+	laptop.syncs(t)
+	goesBack()
+	f.serve(t)
+	f.hub.index(t)
+	desktop.index(t)
+
+	requireNotRestored(t, desktop.sync(t, Options{}))
+
+	if got := f.hub.visible(t); got["plan.txt"] != "another plan" {
+		t.Errorf("the hub holds %q, want the replacement at the name", got)
+	}
+}
+
+// TestAReplacementWhichAHubFetchedStaysThere: the sync of that hub moved the
+// original to its history, and the index run after it listed it.
+func TestAReplacementWhichAHubFetchedStaysThere(t *testing.T) {
+	f, further, laptop, onward := chained(t, archive, archive)
+	onward.syncs(t)
+	other := newMachine(t, further, "other")
+	other.syncs(t)
+	other.replaces(t, other.editedBeside(t), further)
+	other.syncs(t)
+	onward.syncs(t)
+	f.hub.requireFiles(t, f.hub.files(t))
+	laptop.index(t)
+
+	rep := laptop.sync(t, Options{})
+
+	requireNotRestored(t, rep)
+	if got := f.hub.visible(t); got["plan.txt"] != "another plan" {
+		t.Errorf("the hub holds %q, want the replacement at the name", got)
+	}
+}
+
 func TestAFailedUploadLeavesTheHubsChangeAtItsName(t *testing.T) {
 	f, laptop, desktop := changedOnHub(t)
 	f.refusing("/v1/sync/content/", http.StatusConflict, false)

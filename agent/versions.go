@@ -39,19 +39,23 @@ func (r *peerSyncRouter) classify(ctx context.Context, sess *peerSession, relPat
 }
 
 // classifyArchivedOld answers for a version of an archived file which this
-// machine replaced. It stays out while this machine has it anywhere. It returns
-// where this machine's disk wrote over it: this machine never moved it to its
-// history, and what the path has is a later content which came about here. Any
-// other is kept beside.
+// machine replaced. Where this machine's disk wrote over it, it returns if the
+// path has a later content which came about here, and is kept beside otherwise.
+// One which moved stays out while this machine has it anywhere.
 func (r *peerSyncRouter) classifyArchivedOld(ctx context.Context, sess *peerSession, relPath string, entry *sessionEntry, replaced []store.FileRow) (string, error) {
-	copies, err := r.srv.store.ListCopies(ctx, sess.volumeID, entry.blake3)
-	if err != nil || len(copies) > 0 {
-		return syncproto.DispositionBehind, err
+	over, err := r.srv.store.WrittenOver(ctx, sess.volumeID, relPath, entry.blake3)
+	if err != nil {
+		return "", err
 	}
-	moved, err := r.srv.store.HadInHistory(ctx, sess.volumeID, entry.blake3)
-	old, _ := findContent(replaced, entry.blake3)
-	if err != nil || moved || old.FirstSeenRunID >= entry.priorRow.FirstSeenRunID {
-		return syncproto.DispositionConflict, err
+	if !over {
+		copies, err := r.srv.store.ListCopies(ctx, sess.volumeID, entry.blake3)
+		if err != nil || len(copies) > 0 {
+			return syncproto.DispositionBehind, err
+		}
+		return syncproto.DispositionConflict, nil
+	}
+	if old, _ := findContent(replaced, entry.blake3); old.FirstSeenRunID >= entry.priorRow.FirstSeenRunID {
+		return syncproto.DispositionConflict, nil
 	}
 	if entry.priorRow.OriginNodeID.Valid {
 		first, err := r.srv.store.GetRun(ctx, entry.priorRow.FirstSeenRunID)

@@ -4,7 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"path"
+	"slices"
 	"time"
+
+	"github.com/mbertschler/squirrel/syncproto"
 )
 
 // NewHere reports whether this index records neither a successful push of the
@@ -103,18 +107,34 @@ func (s *Store) ListCopies(ctx context.Context, volumeID int64, digest []byte) (
 		scanFileRow, digest, volumeID)
 }
 
-// HadInHistory reports whether the volume's history has had a file with the
-// digest, one which is gone by now included.
-func (s *Store) HadInHistory(ctx context.Context, volumeID int64, digest []byte) (bool, error) {
-	var had bool
-	err := s.db.QueryRowContext(ctx, `
-		SELECT EXISTS (SELECT 1 FROM `+fileFromJoin+`
-			WHERE c.blake3 = ? AND fo.volume_id = ? AND (fo.path = '.squirrel-history' OR fo.path LIKE '.squirrel-history/%'))`,
-		digest, volumeID).Scan(&had)
+// WrittenOver reports whether the version of rel with the digest left that path
+// because other content was written there. A version moved instead where the run
+// which took it out listed it at another name or set it aside in its history, or
+// where it is kept beside rel.
+func (s *Store) WrittenOver(ctx context.Context, volumeID int64, rel string, digest []byte) (bool, error) {
+	rows, err := queryRows(ctx, s.db, `SELECT `+fileSelectColumns+` FROM `+fileFromJoin+`
+		WHERE c.blake3 = ? AND fo.volume_id = ?`, scanFileRow, digest, volumeID)
 	if err != nil {
-		return false, fmt.Errorf("look for the content in the history: %w", err)
+		return false, fmt.Errorf("look up where the content of %s went: %w", rel, err)
 	}
-	return had, nil
+	at := slices.IndexFunc(rows, func(r FileRow) bool { return r.Path == rel && r.Status == StatusSuperseded })
+	if at < 0 {
+		return false, nil
+	}
+	run := rows[at].StatusChangedRunID.Int64
+	return !slices.ContainsFunc(rows, func(r FileRow) bool { return r.Path != rel && movedTo(r, rel, run) }), nil
+}
+
+// movedTo reports whether r is where the content of rel went, which run took out
+// of that path.
+func movedTo(r FileRow, rel string, run int64) bool {
+	if setAsideBy, _, ok := SplitHistoryPath(r.Path); ok && setAsideBy == run {
+		return true
+	}
+	present := r.Status == StatusPresent
+	beside := present && path.Dir(r.Path) == path.Dir(rel) &&
+		syncproto.IsConflictNameOf(path.Base(r.Path), syncproto.Unlabelled(path.Base(rel)))
+	return beside || r.FirstSeenRunID == run || present && r.StatusChangedRunID.Int64 == run
 }
 
 const presentByContent = `SELECT ` + fileSelectColumns + ` FROM ` + fileFromJoin + `
