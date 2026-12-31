@@ -152,10 +152,11 @@ sync first.
 ## A missing or empty folder
 
 If a volume lies on a disk of its own, mount that disk first. Otherwise a volume
-whose folder is gone or empty needs nothing first: `restore` creates the
-folder and writes its `.squirrel-volume` marker, and takes the marker back if it
-places no file. A folder that holds files without a marker is refused: move them
-elsewhere first, or restore with `--to`.
+whose folder is gone or empty needs nothing first: `restore` creates the folder
+and writes its `.squirrel-volume` marker, which notes that the restore is
+[unfinished](#a-restore-that-didnt-finish). The marker stays when the restore
+fails, also before its first file. A folder that holds files without a marker is
+refused: move them elsewhere first, or restore with `--to`.
 
 `squirrel index` refuses a folder of an indexed volume too, when it has no marker
 and holds none of the volume's files, so a new or unmounted disk is never recorded as
@@ -212,8 +213,10 @@ to start is refused.
 
 A restore of the whole folder into the volume's folder notes in the
 `.squirrel-volume` marker what it reads from, and takes the note out when it ends
-as a success. A restore that fails, is interrupted or is killed leaves it. While
-the note is there:
+as a success. A restore that fails, is interrupted or is killed leaves it, also
+one that placed no file. From a machine that can't be reached, a restore into a
+missing or empty folder without a marker creates and notes nothing, and
+`squirrel index` still refuses that folder. While the note is there:
 
 - an index records no file of the folder as `missing`, since it may be one that
   isn't restored yet. New and changed files are recorded as usual.
@@ -236,9 +239,11 @@ with a [tombstone](/squirrel/reference/cli/#squirrel-tombstone) is one of these,
 and every restore of the folder names it.
 
 Any other failure keeps the folder waiting: a broken connection, a full disk, a
-file in the way or one that can't be read. A file on a destination whose disk
-can't read it keeps the folder waiting for as long as it is there, so move it off
-the destination and restore again.
+file in the way or one that can't be read. So does a machine whose own folder has
+no marker, as with a disk that isn't mounted there, and one that can't look at,
+open or read a file; in the last case the restore goes on with the other files.
+A file that a destination or machine can't read keeps the folder waiting for as
+long as it is there, so move it out of that folder and restore again.
 
 A restore of named files, one into another folder with `--to` and `--dry-run`
 note nothing.

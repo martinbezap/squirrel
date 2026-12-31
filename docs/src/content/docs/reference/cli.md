@@ -1006,8 +1006,8 @@ machine also when a folder above it is, and a path with no file to restore write
 nothing. See [Restoring](/squirrel/guides/restore/).
 A [missing or empty folder](/squirrel/guides/restore/#a-missing-or-empty-folder)
 is created and claimed first; one that holds files without a `.squirrel-volume`
-marker is refused. A restore of a whole folder into its own place that doesn't
-end as a success leaves the folder
+marker is refused. A restore of a whole folder into its own place that starts and
+doesn't end as a success leaves the folder
 [waiting for it](/squirrel/guides/restore/#a-restore-that-didnt-finish): no file
 there counts as missing and no deletion of it is sent.
 
