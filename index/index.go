@@ -182,6 +182,9 @@ func Index(ctx context.Context, s *store.Store, root string, opts Options) (repo
 		opts.OnRunID(idx.runID)
 	}
 	defer func() { idx.finishRun(&report, err) }()
+	if err = idx.ensureMarker(); err != nil {
+		return report, err
+	}
 
 	idx.startWorkers()
 	idx.startWalker()
@@ -284,22 +287,8 @@ func newIndexer(ctx context.Context, s *store.Store, root string, opts Options) 
 		}()
 	}
 
-	// Volume marker: identifies absRoot as the squirrel volume named
-	// opts.Name. Index transparently writes it on first contact and
-	// refuses on mismatch — that's the safety property for any future
-	// command (notably restore) that consults the marker to verify it
-	// hasn't been pointed at the wrong directory. Skipped for dry-run
-	// (no disk writes) and for unnamed legacy callers (no expected
-	// volume to validate against).
 	if !opts.DryRun && opts.Name != "" {
-		self, err := s.GetSelfNode(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("resolve self node for marker: %w", err)
-		}
 		if err := refuseStrangeFolder(ctx, s, vol.ID, absRoot, opts.Name); err != nil {
-			return nil, err
-		}
-		if err := ensureVolumeMarker(absRoot, opts.Name, self.Name); err != nil {
 			return nil, err
 		}
 	}
@@ -804,6 +793,21 @@ func refuseStrangeFolder(ctx context.Context, s *store.Store, volumeID int64, ab
 		"If you deleted them on purpose, restore, then delete the files again and keep %s; "+
 		"on a machine that others sync to, delete them with `squirrel delete`",
 		volumeName, absRoot, volmark.MarkerName, len(present), volumeName, volmark.MarkerName)
+}
+
+// ensureMarker checks the marker which identifies the folder as the volume
+// opts.Name, and writes it on first contact. It works inside the run, so that a
+// folder whose marker can't be read or written leaves a failed run. A dry run,
+// which writes nothing, and a volume without a name have no marker to check.
+func (i *indexer) ensureMarker() error {
+	if i.opts.DryRun || i.opts.Name == "" {
+		return nil
+	}
+	self, err := i.store.GetSelfNode(i.ctx)
+	if err != nil {
+		return fmt.Errorf("resolve self node for marker: %w", err)
+	}
+	return ensureVolumeMarker(i.absRoot, i.opts.Name, self.Name)
 }
 
 // ensureVolumeMarker reads the .squirrel-volume marker at absRoot and

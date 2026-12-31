@@ -49,3 +49,29 @@ func TestCLIStatusNamesWhatTheIndexCouldNotRead(t *testing.T) {
 		})
 	}
 }
+
+func TestCLIStatusNamesAFailedIndex(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("permission checks bypassed when running as root")
+	}
+	for name, indexedBefore := range map[string]bool{"first": false, "later": true} {
+		t.Run(name, func(t *testing.T) {
+			cfg := writeStatusConfig(t)
+			vol := filepath.Join(filepath.Dir(cfg), "pics")
+			if indexedBefore {
+				runCLI(t, "--config", cfg, "index", "pics")
+				runCLI(t, "--config", cfg, "sync", "pics", "--init")
+			}
+			if err := os.Chmod(vol, 0); err != nil {
+				t.Fatalf("chmod: %v", err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(vol, 0o755) })
+			_, _ = runCLIExpectErr(t, "--config", cfg, "index", "pics")
+
+			out, err := runCLIExpectErr(t, "--config", cfg, "status")
+			if err == nil || !strings.Contains(out, "failing: read marker: ") || !strings.Contains(out, "overall: amber") {
+				t.Fatalf("status (err %v), want amber and failing:\n%s", err, out)
+			}
+		})
+	}
+}
