@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"io"
 	"text/tabwriter"
+	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/mbertschler/squirrel/status"
+	"github.com/mbertschler/squirrel/store"
 )
 
 // newStatusCmd returns the `squirrel status [volume]` cobra command: a
@@ -52,6 +54,7 @@ func newStatusCmd() *cobra.Command {
 func runStatus(cmd *cobra.Command, volume string) error {
 	cfg, err := requireConfig(cmd)
 	if err != nil {
+		printLatchOfUnloadedConfig(cmd)
 		return err
 	}
 	if volume != "" {
@@ -74,6 +77,26 @@ func runStatus(cmd *cobra.Command, volume string) error {
 		return exitCodeError{code: code}
 	}
 	return nil
+}
+
+// printLatchOfUnloadedConfig prints what the agent latched about the config
+// file that did not load, which only the agent knows: which settings wait for a
+// restart. The index is the one --db names, else the default one, and the latch
+// counts only where it names this file.
+func printLatchOfUnloadedConfig(cmd *cobra.Command) {
+	configPath, err := cmd.Flags().GetString("config")
+	if err != nil {
+		return
+	}
+	dbPath, err := resolveDBPath(cmd, nil)
+	if err != nil {
+		return
+	}
+	drift, err := store.ReadConfigDrift(cmd.Context(), dbPath)
+	if err != nil || drift.Path != configPath {
+		return
+	}
+	fmt.Fprintln(cmd.OutOrStdout(), status.ConfigDriftLabel(status.ConfigDriftAt(drift, time.Now())))
 }
 
 // renderStatus prints the grid and returns the worst level across the

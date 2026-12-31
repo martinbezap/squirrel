@@ -118,6 +118,31 @@ func TestCLIStatusReportsConfigDrift(t *testing.T) {
 	}
 }
 
+// TestCLIStatusNamesRestartBesideBrokenConfig: `status` fails on a file that
+// does not load, and still prints what the agent latched about it.
+func TestCLIStatusNamesRestartBesideBrokenConfig(t *testing.T) {
+	cfg := writeStatusConfig(t)
+	db := filepath.Join(filepath.Dir(cfg), "index.db")
+	runCLI(t, "--config", cfg, "index", "pics")
+	raiseTestConfigDrift(t, db, cfg)
+	if err := os.WriteFile(cfg, []byte("[volumes.x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runCLIExpectErr(t, "--config", cfg, "--db", db, "status")
+	var ec exitCodeError
+	if err == nil || errors.As(err, &ec) {
+		t.Fatalf("err = %v, want the parse failure", err)
+	}
+	for _, want := range []string{"agent.tls still need a restart", "parse " + cfg} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+	if out, _ := runCLIExpectErr(t, "--config", cfg+".other", "--db", db, "status"); strings.Contains(out, "restart") {
+		t.Errorf("another file's latch is shown:\n%s", out)
+	}
+}
+
 // raiseTestConfigDrift opens the CLI's DB directly and latches config drift
 // as the agent's monitor would, so the introspection surfaces have a
 // standing latch to render without running an agent. The handle is closed

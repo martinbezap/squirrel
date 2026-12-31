@@ -262,6 +262,21 @@ func (s *Store) GetConfigDrift(ctx context.Context) (ConfigDrift, error) {
 	return d, nil
 }
 
+// ReadConfigDrift is GetConfigDrift of the index at path, which it neither
+// creates, migrates nor writes to.
+func ReadConfigDrift(ctx context.Context, path string) (ConfigDrift, error) {
+	dsn, err := readOnlyDSN(path)
+	if err != nil {
+		return ConfigDrift{}, err
+	}
+	db, err := openSQLite(dsn)
+	if err != nil {
+		return ConfigDrift{}, err
+	}
+	defer func() { _ = db.Close() }()
+	return (&Store{db: db}).GetConfigDrift(ctx)
+}
+
 // RecordConfigReload writes the kind='audit' run for one applied reload
 // (#204): the agent changed its own operating configuration without anyone
 // typing anything, and automatic work is never invisible (ux-principle 5).
