@@ -31,7 +31,7 @@ func TestInboundPushLeavesOwnSyncDue(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	due, err := f.scheduler().syncDue(ctx, v.ID, "nas", vol.SyncEvery)
+	due, err := f.scheduler().syncDue(ctx, vol, v.ID, "nas")
 	if err != nil {
 		t.Fatal(err)
 	}
