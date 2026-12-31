@@ -10,9 +10,11 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/mbertschler/squirrel/agent"
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/index"
 	"github.com/mbertschler/squirrel/store"
@@ -395,5 +397,36 @@ func TestARestoreThatNeverStartsNotesNothing(t *testing.T) {
 
 	if err == nil || rep.UnfinishedRestore != "" {
 		t.Errorf("restore = %v, unfinished from %q; want a failure which notes nothing", err, rep.UnfinishedRestore)
+	}
+}
+
+// TestADeletionIsPassedOnAfterTheRestore: a deletion made on the hub reaches the
+// laptop's second hub once the folder's restore is finished.
+func TestADeletionIsPassedOnAfterTheRestore(t *testing.T) {
+	f, laptop, _ := archivePair(t)
+	further := newFleetOf(t, "further")
+	further.hub.vol.Mode = archive
+	onFurther := *laptop
+	onFurther.fleet = further
+	onFurther.syncs(t)
+	if _, err := agent.Delete(context.Background(), f.hub.store, f.hub.vol, agent.DeleteOptions{Paths: []string{"plan.txt"}, Operator: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	laptop.syncs(t)
+	note := func(from string) {
+		if err := volmark.SetUnfinishedRestore(laptop.vol.Path, from); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	note("hub")
+	if rep := onFurther.sync(t, Options{}); len(rep.Deletions.Sent) != 0 {
+		t.Errorf("passed on %v while the folder waits", rep.Deletions.Sent)
+	}
+	further.hub.requireFiles(t, map[string]string{"plan.txt": "plan"})
+
+	note("")
+	if rep := onFurther.sync(t, Options{}); !slices.Equal(rep.Deletions.Sent, []string{"plan.txt"}) {
+		t.Errorf("passed on %v afterwards, want plan.txt", rep.Deletions.Sent)
 	}
 }
