@@ -1366,6 +1366,10 @@ Known limits:
 - **An edit on the hub which also leaves a copy of the original** under another
   name, as some photo programs do, looks like a rename where one index run lists
   both. The edit then travels, and the original stays in the copy.
+- **A file renamed by hand on the hub** gets its original back at an old name
+  which stays empty. A new file written there stays only where one index run
+  sees it together with the new name. With an index run in between, the original
+  takes the name back, and the new file is kept beside it.
 - A copy of a file which lies on the hub under a conflict name of it with the
   hub's own node name counts as moved there, however it came there: an edit of
   the file on the hub is then taken for a move.
