@@ -158,3 +158,15 @@ func TestRunsNamesTheBackupTheIndexCameFrom(t *testing.T) {
 		}
 	}
 }
+
+// TestDetailOfADeadRunIsNotStillRunning: a run that is shown as aborted before
+// its end is recorded has no end, and doesn't count on.
+func TestDetailOfADeadRunIsNotStillRunning(t *testing.T) {
+	m := &runsModel{}
+	for status, want := range map[string]bool{store.RunStatusRunning: true, store.RunStatusAborted: false} {
+		detail := m.renderDetail(store.Run{ID: 1, Kind: store.RunKindRestore, Status: status})
+		if got := strings.Contains(detail, "still running") || strings.Contains(detail, "Elapsed"); got != want {
+			t.Errorf("%s run counts on = %v, want %v:\n%s", status, got, want, detail)
+		}
+	}
+}

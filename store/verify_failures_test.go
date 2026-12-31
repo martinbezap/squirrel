@@ -180,7 +180,7 @@ func TestStandingVerifyFailuresOfAnAbortedPassWithAFinding(t *testing.T) {
 	s := openTestStore(t)
 	ctx := context.Background()
 	runID := beginVerifyPass(t, s)
-	if err := endRunningRuns(ctx, s); err != nil {
+	if err := s.FinishRun(ctx, runID, RunStatusAborted, "ended from outside", 0); err != nil {
 		t.Fatalf("abort: %v", err)
 	}
 	wantStanding(t, s, "")

@@ -105,7 +105,7 @@ func TestAnAbortedPushStandsWhileTheNextOneRuns(t *testing.T) {
 	p := newPushedOnce(t)
 	p.begin()
 	if err := storetest.EndRunningRuns(context.Background(), p.s); err != nil {
-		t.Fatalf("endRunningRuns: %v", err)
+		t.Fatalf("EndRunningRuns: %v", err)
 	}
 	next := p.begin()
 	p.want(LevelWarn, "interrupted", nextSync)

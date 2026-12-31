@@ -164,6 +164,39 @@ func TestALivingRunIsNeverReaped(t *testing.T) {
 	}
 }
 
+// TestADeadRunStaysDeadBesideALaterOne: runs of a kind that work side by side
+// share a lock, so a start ends the dead ones before it takes that lock.
+func TestADeadRunStaysDeadBesideALaterOne(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	other := openOtherStore(t, s)
+	dead, err := other.BeginRemoteVerifyRun(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := other.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := s.BeginRemoteVerifyRun(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runs, err := s.ListRuns(ctx, ListRunsOpts{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range runs {
+		want := RunStatusRunning
+		if r.ID == dead {
+			want = RunStatusAborted
+		}
+		if r.Status != want {
+			t.Errorf("run %d = %s, want %s", r.ID, r.Status, want)
+		}
+	}
+}
+
 // TestARunIsSeenOnlyWithItsLock: a start waits out a probe of its lock, and
 // nobody sees its row before it holds that lock.
 func TestARunIsSeenOnlyWithItsLock(t *testing.T) {

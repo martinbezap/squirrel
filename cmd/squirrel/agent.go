@@ -111,10 +111,9 @@ func serveAgent(cmd *cobra.Command, cfg *config.Config, srv *agent.Server, logge
 }
 
 // reapDeadRunsAtStartup transitions every 'running' run whose process is gone
-// to 'aborted' before the schedulers start (#157, F14), so that it does not
-// render as a live, elapsed-ticking banner in the TUI hours later. The reap is
-// loud — one line naming the reaped ids — because automatic recovery must never
-// be invisible (ux-principle 5).
+// to 'aborted' before the schedulers start (#157, F14), which records its end and
+// the reason. The reap is loud — one line naming the reaped ids — because
+// automatic recovery must never be invisible (ux-principle 5).
 func reapDeadRunsAtStartup(ctx context.Context, s *store.Store, logger *slog.Logger) error {
 	reaped, err := s.AbortDeadRuns(ctx, "reaped at agent startup: its process is gone")
 	if err != nil {

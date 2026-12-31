@@ -99,8 +99,8 @@ A run whose process was killed, or ended by a crash or a power cut, reads
 `aborted` at once in `squirrel runs`, `squirrel status` and the TUI. Squirrel
 records its end by itself:
 
-- A command or the agent that finds such a run in the way of its own start ends
-  it and goes on. The next sync of a folder after a killed index run just starts.
+- A command or the agent that finds such a run in the way of its own start, or an
+  earlier one of the same work, ends it and goes on. The next sync of a folder after a killed index run just starts.
 - The agent ends all of them when it starts.
 
 The row keeps the reason, and the run's audit trail gets an `abort` entry. Until

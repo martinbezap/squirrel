@@ -1029,9 +1029,8 @@ func (s *Store) AbortDeadRuns(ctx context.Context, reason string) (ReapedRuns, e
 	return reaped, nil
 }
 
-// blockerGoneReason is the error of a run that a later one found in its way
-// with its process gone.
-const blockerGoneReason = "ended by a later run it was in the way of: its process is gone"
+// blockerGoneReason is the error of a run whose process a later run found gone.
+const blockerGoneReason = "ended by a later run: its process is gone"
 
 // endDeadBlockers looks at the running runs that match where. It returns the
 // first whose process may still work, and where there is none ends them all as

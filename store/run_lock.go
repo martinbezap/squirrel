@@ -84,7 +84,8 @@ func (s *Store) beginRunning(ctx context.Context, what, insert string, args ...a
 }
 
 // commitRunning runs insert, which records one running run, takes that run's
-// lock while the row can't be seen yet, and commits tx.
+// lock while the row can't be seen yet, and commits tx. Before it takes the
+// lock, it ends the dead runs that share it, which would read alive with it.
 func (s *Store) commitRunning(ctx context.Context, tx *sql.Tx, what, insert string, args ...any) (int64, error) {
 	res, err := tx.ExecContext(ctx, insert, args...)
 	if err != nil {
@@ -97,6 +98,10 @@ func (s *Store) commitRunning(ctx context.Context, tx *sql.Tx, what, insert stri
 	r, err := scanRun(tx.QueryRowContext(ctx, `SELECT `+runColumns+` FROM runs WHERE id = ?`, id).Scan)
 	if err != nil {
 		return 0, fmt.Errorf("read back %s: %w", what, err)
+	}
+	if _, err := s.endDeadBlockers(ctx, tx, `id <> ? AND kind = ? AND volume_id IS ? AND destination IS ?`,
+		r.ID, r.Kind, r.VolumeID, r.Destination); err != nil {
+		return 0, err
 	}
 	if err := s.holdRun(r); err != nil {
 		return 0, err
