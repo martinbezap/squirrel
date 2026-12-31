@@ -297,6 +297,91 @@ func TestAFileSavedBesideAFailingRestoreDeletesNothing(t *testing.T) {
 	}
 }
 
+// unplug moves the machine's folder away and leaves an empty one in its place,
+// as the mount point of an unmounted disk.
+func (m *machine) unplug(t *testing.T) (plugIn func()) {
+	t.Helper()
+	away := m.vol.Path + ".away"
+	err := os.Rename(m.vol.Path, away)
+	if err == nil {
+		err = os.Mkdir(m.vol.Path, 0o755)
+	}
+	if err != nil {
+		t.Error(err)
+	}
+	return func() {
+		err := os.Remove(m.vol.Path)
+		if err == nil {
+			err = os.Rename(away, m.vol.Path)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// forbid takes every permission from the files, until the returned function
+// gives them back.
+func (m *machine) forbid(t *testing.T, rels ...string) (allow func()) {
+	t.Helper()
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every file")
+	}
+	chmod := func(mode os.FileMode) {
+		for _, rel := range rels {
+			if err := os.Chmod(m.path(rel), mode); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	chmod(0)
+	return func() { chmod(0o644) }
+}
+
+// TestARestoreFromAHubThatCannotLookKeepsWaiting: the hub's disk isn't mounted,
+// from the start or after some files, or it can't open several files in a row.
+func TestARestoreFromAHubThatCannotLookKeepsWaiting(t *testing.T) {
+	for name, c := range map[string]struct {
+		after, arrive int
+		harm          func(hub *machine, t *testing.T) (undo func())
+	}{
+		"the disk isn't mounted":           {0, 0, (*machine).unplug},
+		"the disk goes away after 2 files": {2, 2, (*machine).unplug},
+		"the hub can't open 3 files in a row": {0, 2, func(hub *machine, t *testing.T) func() {
+			return hub.forbid(t, "trip/0.jpg", "trip/1.jpg", "trip/2.jpg")
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, laptop, desktop, want := restoreFleet(t)
+			laptop.replaceDisk(t)
+			var undo func()
+			f.atFetch(c.after, func(*http.Request) bool { undo = c.harm(f.hub, t); return false })
+
+			rep, err := laptop.restores(t, RestoreOptions{})
+
+			if err == nil {
+				t.Fatal("the restore went through")
+			}
+			if got := len(laptop.visible(t)); got != c.arrive {
+				t.Errorf("%d files arrived, want %d: %+v", got, c.arrive, rep.Transfer.FailedFiles)
+			}
+			laptop.requireWaiting(t, true)
+			f.intercept = nil
+			undo()
+
+			laptop.agentRuns(t)
+			desktop.syncs(t)
+			desktop.requireFiles(t, want)
+			if rep, err := laptop.restores(t, RestoreOptions{}); err != nil {
+				t.Fatalf("restore again = %+v, %v", rep.Transfer, err)
+			}
+			laptop.syncs(t)
+			desktop.syncs(t)
+			requireEverywhere(t, want, laptop, f.hub, desktop)
+		})
+	}
+}
+
 // TestARestoreThatNeverStartsNotesNothing: the hub is offline and the folder is
 // gone, so there is no marker to note the restore in.
 func TestARestoreThatNeverStartsNotesNothing(t *testing.T) {

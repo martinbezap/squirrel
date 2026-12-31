@@ -471,8 +471,14 @@ func (c *nodeClient) refusal(urlPath string, resp *http.Response) error {
 		msg = fmt.Sprintf("%s needs a newer squirrel: its agent doesn't know %s", c.node.Name, urlPath)
 	}
 	refused := &peerStatusError{status: resp.StatusCode, msg: msg}
-	if endsRestore(refused) || resp.StatusCode == http.StatusGone {
+	if endsRestore(refused) || refusesOneFile(resp.StatusCode) {
 		return refused
 	}
 	return fmt.Errorf("%w: %w", errNodeTransfer, refused)
+}
+
+// refusesOneFile reports whether status answers for the asked file alone: the
+// other machine doesn't have it, or can't read it.
+func refusesOneFile(status int) bool {
+	return status == http.StatusGone || status == http.StatusUnprocessableEntity
 }

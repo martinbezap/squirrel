@@ -49,11 +49,13 @@ func TestFetchSendsOnlyWhatTheDiskStillHolds(t *testing.T) {
 		"bytes of freed":     "no file with this content",
 		"bytes of missing":   "no file with this content",
 		"bytes of never":     "no file with this content",
-		"bytes of linked/in": "linked/in",
 	} {
 		if code, got := fetch(t, srv, "pics", body); code != http.StatusGone || !strings.Contains(got, why) {
 			t.Errorf("fetch %q = %d %q, want 410 saying %q", body, code, got, why)
 		}
+	}
+	if code, got := fetch(t, srv, "pics", "bytes of linked/in"); code != http.StatusUnprocessableEntity || !strings.Contains(got, "can't look at the file") {
+		t.Errorf("fetch through a link which leads out = %d %q", code, got)
 	}
 	if code, got := fetch(t, srv, "unknown", "bytes of kept"); code != http.StatusNotFound || !strings.Contains(got, `"error"`) {
 		t.Errorf("fetch of an unknown folder = %d %q", code, got)

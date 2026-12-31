@@ -1,11 +1,13 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"strconv"
@@ -203,9 +205,12 @@ func (r *peerSyncRouter) handleFetch(w http.ResponseWriter, req *http.Request) {
 	}
 	f, size, err := r.openContent(req.Context(), vol, volumeID, digest)
 	var none noGoodCopyError
+	var unread unreadCopyError
 	switch {
 	case errors.As(err, &none):
 		writeError(w, http.StatusGone, none.Error())
+	case errors.As(err, &unread):
+		writeError(w, http.StatusUnprocessableEntity, unread.Error())
 	case err != nil:
 		writeError(w, http.StatusInternalServerError, err.Error())
 	default:
@@ -216,14 +221,24 @@ func (r *peerSyncRouter) handleFetch(w http.ResponseWriter, req *http.Request) {
 	}
 }
 
-// noGoodCopyError says why this node can't send a content.
+// noGoodCopyError says why this node doesn't have a content: its index has no
+// file with it, or every such file is gone or changed. The asker may give the
+// content up on it.
 type noGoodCopyError string
 
 func (e noGoodCopyError) Error() string { return string(e) }
 
+// unreadCopyError says why this node can't tell whether it has a content: a file
+// with it couldn't be looked at, opened or read.
+type unreadCopyError struct{ error }
+
 // openContent opens the first present file of the volume with the digest which
-// is still good on disk (see heldOnDisk), inside the volume's folder.
+// is still good on disk, inside the volume's folder. It fails for a folder which
+// lacks its marker (see requireFolder).
 func (r *peerSyncRouter) openContent(ctx context.Context, vol *config.Volume, volumeID int64, digest []byte) (*os.File, int64, error) {
+	if err := r.requireFolder(ctx, store.Volume{ID: volumeID, Name: vol.Name}, vol.Path); err != nil {
+		return nil, 0, err
+	}
 	rows, err := r.srv.store.ListPresentByContent(ctx, volumeID, digest)
 	if err != nil {
 		return nil, 0, err
@@ -234,16 +249,38 @@ func (r *peerSyncRouter) openContent(ctx context.Context, vol *config.Volume, vo
 	}
 	defer func() { _ = root.Close() }()
 	why := noGoodCopyError("its index has no file with this content")
+	var unread error
 	for _, row := range rows {
-		answer := heldOnDisk(root, row)
-		if answer.Held {
-			f, err := root.Open(row.Path)
-			if err == nil {
-				return f, row.SizeBytes, nil
-			}
-			answer.Why = "it can't open the file: " + err.Error()
+		f, err := openGoodCopy(root, row)
+		var none noGoodCopyError
+		switch {
+		case err == nil:
+			return f, row.SizeBytes, nil
+		case errors.As(err, &none):
+			why = noGoodCopyError(row.Path + ": " + string(none))
+		default:
+			unread = unreadCopyError{fmt.Errorf("%s: %w", row.Path, err)}
 		}
-		why = noGoodCopyError(row.Path + ": " + answer.Why)
 	}
-	return nil, 0, why
+	return nil, 0, cmp.Or(unread, error(why))
+}
+
+// openGoodCopy opens the file of row where it is still good on disk. A
+// noGoodCopyError says that it is gone or changed.
+func openGoodCopy(root *os.Root, row store.FileRow) (*os.File, error) {
+	differs, err := compareOnDisk(root, row)
+	if err != nil {
+		return nil, err
+	}
+	if differs != "" {
+		return nil, noGoodCopyError(differs)
+	}
+	f, err := root.Open(row.Path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil, noGoodCopyError(goneFromDisk)
+	case err != nil:
+		return nil, fmt.Errorf("it can't open the file: %w", err)
+	}
+	return f, nil
 }
