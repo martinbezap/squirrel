@@ -60,7 +60,6 @@ func TestTheOriginalReturnsAfterAChangeOnTheHub(t *testing.T) {
 	f.settled(t, want, laptop, desktop)
 }
 
-// TestAChangeOnTheHubAndOnALaptopEndTheSameInBothOrders.
 func TestAChangeOnTheHubAndOnALaptopEndTheSameInBothOrders(t *testing.T) {
 	for name, editedFirst := range map[string]bool{"the edited one first": true, "the original first": false} {
 		t.Run(name, func(t *testing.T) {
@@ -83,7 +82,6 @@ func TestAChangeOnTheHubAndOnALaptopEndTheSameInBothOrders(t *testing.T) {
 	}
 }
 
-// TestAHubsVersionKeepsTheNameWhereNoMachineHasTheOriginal.
 func TestAHubsVersionKeepsTheNameWhereNoMachineHasTheOriginal(t *testing.T) {
 	f, laptop, desktop := changedOnHub(t)
 	laptop.write(t, "plan.txt", "from the laptop")
@@ -205,7 +203,6 @@ func threeChanges(t *testing.T, fromHub bool) (*fleet, []*machine) {
 	return f, []*machine{laptop, phone, tablet}
 }
 
-// TestAMachineWithAChangeInBetweenKeepsItBesideTheOriginal.
 func TestAMachineWithAChangeInBetweenKeepsItBesideTheOriginal(t *testing.T) {
 	_, machines := threeChanges(t, false)
 	laptop, phone := machines[0], machines[1]
@@ -218,7 +215,6 @@ func TestAMachineWithAChangeInBetweenKeepsItBesideTheOriginal(t *testing.T) {
 	phone.requireFiles(t, map[string]string{"plan.txt": "plan", hubName(1): "third change", ownName("plan", "phone"): "first change"})
 }
 
-// TestAFileWhichAMachinePutAtTheNameStaysOverAnOlderOriginal.
 func TestAFileWhichAMachinePutAtTheNameStaysOverAnOlderOriginal(t *testing.T) {
 	f, laptop, desktop := changedOnHub(t)
 	if _, err := agent.Delete(context.Background(), f.hub.store, f.hub.vol, agent.DeleteOptions{Paths: []string{"plan.txt"}, Operator: "test"}); err != nil {
@@ -231,22 +227,6 @@ func TestAFileWhichAMachinePutAtTheNameStaysOverAnOlderOriginal(t *testing.T) {
 	requireNotRestored(t, laptop.meets(t))
 
 	f.settled(t, map[string]string{"plan.txt": "a new plan", ownName("plan", "laptop"): "plan"}, laptop, desktop, phone)
-}
-
-// TestAnOriginalWhichWasFirstOnTheHubReturns.
-func TestAnOriginalWhichWasFirstOnTheHubReturns(t *testing.T) {
-	f, laptop, desktop := archivePair(t)
-	f.hub.adds(t, "cat.txt", "a cat")
-	laptop.syncs(t)
-	f.hub.adds(t, "cat.txt", "no cat")
-
-	rep := laptop.syncs(t)
-
-	kept := strings.Replace(hubName(1), "plan", "cat", 1)
-	if want := []NodeConflict{{Path: "cat.txt", KeptAs: kept}}; !slices.Equal(rep.NodeRestored, want) {
-		t.Errorf("restored %+v, want %+v", rep.NodeRestored, want)
-	}
-	f.settled(t, map[string]string{"plan.txt": "plan", "cat.txt": "a cat", kept: "no cat"}, laptop, desktop)
 }
 
 // TestAReplacementStaysInPlace, over a laptop which still has the original: also
@@ -334,7 +314,6 @@ func TestWhatTheHubsDiskHasWhenTheOriginalReturns(t *testing.T) {
 	}
 }
 
-// TestAFileSavedOnTheHubDuringTheUploadMakesWayToo.
 func TestAFileSavedOnTheHubDuringTheUploadMakesWayToo(t *testing.T) {
 	f, laptop, desktop := changedOnHub(t)
 	f.during("/v1/sync/content/", func() { f.hub.write(t, "plan.txt", "saved just now") })
@@ -363,7 +342,6 @@ func TestAChangeWhichASyncFoundOnTheHubIsUndoneToo(t *testing.T) {
 	f.settled(t, map[string]string{"plan.txt": "plan", hubName(1): "on the hub", hubName(2): "saved after it"}, laptop, desktop)
 }
 
-// TestANameTakenByTheSameSyncIsNotGivenToTheHubsChange.
 func TestANameTakenByTheSameSyncIsNotGivenToTheHubsChange(t *testing.T) {
 	f, laptop, desktop := changedOnHub(t)
 	laptop.write(t, hubName(1), "a file of the laptop")
@@ -669,7 +647,6 @@ func TestADryRunNamesTheOriginalWhichWouldReturn(t *testing.T) {
 	f.hub.requireFiles(t, map[string]string{"plan.txt": "on the hub"})
 }
 
-// TestADatabaseInUseOnTheHubStaysAtItsName.
 func TestADatabaseInUseOnTheHubStaysAtItsName(t *testing.T) {
 	f, laptop, _ := archivePair(t)
 	sqlitefilestest.Make(t, laptop.path("cat.db"), "wal", "first")

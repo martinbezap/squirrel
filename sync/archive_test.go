@@ -102,7 +102,6 @@ func TestAMutableFolderInAnArchiveIsEditedAndDeletedEverywhere(t *testing.T) {
 	f.settled(t, map[string]string{"plan.txt": "plan", "trip/Previews/cat.jpg": "edited", "trip/cat.jpg": "first"}, laptop, desktop)
 }
 
-// TestAFileWhichMovesIntoOrOutOfAMutableFolderLosesItsOldNameEverywhere.
 func TestAFileWhichMovesIntoOrOutOfAMutableFolderLosesItsOldNameEverywhere(t *testing.T) {
 	f, laptop, desktop := archivePair(t)
 	f.hub.vol.Mode.MutableNames = []string{"previews/"}
@@ -122,7 +121,6 @@ func TestAFileWhichMovesIntoOrOutOfAMutableFolderLosesItsOldNameEverywhere(t *te
 	requireEverywhere(t, map[string]string{"plan.txt": "plan", "previews/cat.jpg": "a cat", "dog.jpg": "a dog"}, f.hub, laptop, desktop)
 }
 
-// TestAConflictCopyInAMutableFolderIsDeletedEverywhere.
 func TestAConflictCopyInAMutableFolderIsDeletedEverywhere(t *testing.T) {
 	f, laptop, desktop := archivePair(t)
 	f.hub.vol.Mode.MutableNames = []string{"previews/"}
