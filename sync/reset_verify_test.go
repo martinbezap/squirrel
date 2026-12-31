@@ -57,7 +57,7 @@ func (p packedDestinations) docsVector(t *testing.T) []store.DestinationRunID {
 }
 
 func TestVerifyRefusesAVolumeMarkerThatIsGone(t *testing.T) {
-	p := picsAndDocs(t, map[string]string{"note.txt": "note"})
+	p := picsAndDocs(t, map[string]string{"same.txt": "alpha"})
 	if err := os.RemoveAll(p.atDestination("docs")); err != nil {
 		t.Fatal(err)
 	}
