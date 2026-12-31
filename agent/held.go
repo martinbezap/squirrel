@@ -13,7 +13,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"syscall"
 
 	"github.com/zeebo/blake3"
 
@@ -191,22 +190,18 @@ func heldOnDisk(root *os.Root, row store.FileRow) syncproto.HeldAnswer {
 	return syncproto.HeldAnswer{Held: true}
 }
 
-const goneFromDisk = "the file is gone from its disk"
-
 // compareOnDisk says how the file on disk differs from its index row, and is
 // empty where it is still good. It fails where the disk doesn't tell.
 func compareOnDisk(root *os.Root, row store.FileRow) (differs string, err error) {
 	fi, err := root.Lstat(row.Path)
 	switch {
-	case errors.Is(err, fs.ErrNotExist), errors.Is(err, syscall.ENOTDIR):
-		return goneFromDisk, nil
+	case errors.Is(err, fs.ErrNotExist):
+		return "the file is gone from its disk", nil
 	case err != nil:
 		return "", fmt.Errorf("it can't look at the file: %w", err)
 	}
 	same, err := sameContent(fi, filepath.Join(root.Name(), row.Path), row.SizeBytes, row.MtimeNs, row.Blake3)
 	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		return goneFromDisk, nil
 	case err != nil:
 		return "", fmt.Errorf("it can't read the file: %w", err)
 	case !same:

@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"net/http"
 	"os"
 	"strconv"
@@ -15,6 +14,7 @@ import (
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/syncproto"
+	"github.com/mbertschler/squirrel/volmark"
 )
 
 // handleFiles implements POST /v1/sync/files: what this node holds of a volume,
@@ -233,12 +233,10 @@ func (e noGoodCopyError) Error() string { return string(e) }
 type unreadCopyError struct{ error }
 
 // openContent opens the first present file of the volume with the digest which
-// is still good on disk, inside the volume's folder. It fails for a folder which
-// lacks its marker (see requireFolder).
+// is still good on disk, inside the volume's folder. A folder without the volume's
+// marker says nothing about the files that aren't in it: its disk may not be
+// mounted.
 func (r *peerSyncRouter) openContent(ctx context.Context, vol *config.Volume, volumeID int64, digest []byte) (*os.File, int64, error) {
-	if err := r.requireFolder(ctx, store.Volume{ID: volumeID, Name: vol.Name}, vol.Path); err != nil {
-		return nil, 0, err
-	}
 	rows, err := r.srv.store.ListPresentByContent(ctx, volumeID, digest)
 	if err != nil {
 		return nil, 0, err
@@ -248,7 +246,10 @@ func (r *peerSyncRouter) openContent(ctx context.Context, vol *config.Volume, vo
 		return nil, 0, err
 	}
 	defer func() { _ = root.Close() }()
-	why := noGoodCopyError("its index has no file with this content")
+	if len(rows) == 0 {
+		return nil, 0, noGoodCopyError("its index has no file with this content")
+	}
+	var why noGoodCopyError
 	var unread error
 	for _, row := range rows {
 		f, err := openGoodCopy(root, row)
@@ -261,6 +262,10 @@ func (r *peerSyncRouter) openContent(ctx context.Context, vol *config.Volume, vo
 		default:
 			unread = unreadCopyError{fmt.Errorf("%s: %w", row.Path, err)}
 		}
+	}
+	if err := volmark.Validate(vol.Path, vol.Name); err != nil {
+		return nil, 0, fmt.Errorf("it can't tell whether it still has %s: %w; mount the disk of volume %q, or, if it is mounted, run `squirrel index %[3]s` on that machine",
+			rows[0].Path, err, vol.Name)
 	}
 	return nil, 0, cmp.Or(unread, error(why))
 }
@@ -276,10 +281,7 @@ func openGoodCopy(root *os.Root, row store.FileRow) (*os.File, error) {
 		return nil, noGoodCopyError(differs)
 	}
 	f, err := root.Open(row.Path)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		return nil, noGoodCopyError(goneFromDisk)
-	case err != nil:
+	if err != nil {
 		return nil, fmt.Errorf("it can't open the file: %w", err)
 	}
 	return f, nil
