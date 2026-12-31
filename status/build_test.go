@@ -282,7 +282,7 @@ func TestBuildConfigDrift(t *testing.T) {
 	root, _ := indexTree(t, s, "media")
 	loaded, disk := make([]byte, 32), make([]byte, 32)
 	disk[0] = 1
-	if _, err := s.RaiseConfigDrift(ctx, store.ConfigDriftState{Path: "/etc/squirrel/config.toml", Loaded: loaded, Disk: disk}); err != nil {
+	if _, err := s.RaiseConfigDrift(ctx, store.ConfigDriftState{Path: "/etc/squirrel/config.toml", Loaded: loaded, Disk: disk, PendingKeys: []string{"agent.tls"}}); err != nil {
 		t.Fatalf("RaiseConfigDrift: %v", err)
 	}
 	cfg := cfgFor("media", root, nil, nil, nil, nil)
@@ -300,7 +300,7 @@ func TestBuildConfigDrift(t *testing.T) {
 		t.Errorf("report level = %v, want amber", rep.Level())
 	}
 	label := ConfigDriftLabel(*rep.ConfigDrift)
-	if !strings.Contains(label, "restart to apply") || !strings.Contains(label, "/etc/squirrel/config.toml") {
+	if !strings.Contains(label, "agent.tls still need a restart") || !strings.Contains(label, "/etc/squirrel/config.toml") {
 		t.Errorf("label = %q, want the restart sentence and the path", label)
 	}
 }

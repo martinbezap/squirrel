@@ -7,14 +7,6 @@ import (
 	"strings"
 )
 
-// ConfigDriftMessage is the sentence every surface prints for a standing
-// config-drift latch that the agent has not been able to act on at all —
-// the only shape the latch had before it could reload (#191), and still
-// what an agent without a reloadable config (an embedder, a test) raises.
-// It lives here so the CLI, the TUI, and the audit trail all say the same
-// thing about the same fact.
-const ConfigDriftMessage = "config on disk has changed since this agent started; restart to apply"
-
 // Reasons passed to ClearConfigDrift, recorded in the clearing runs_audit
 // note. They name what resolved the drift, which is the difference between
 // "the operator did the restart the latch asked for", "the agent applied
@@ -35,11 +27,9 @@ const (
 	ConfigDriftClearedByReload = "agent reloaded the config on disk"
 )
 
-// ConfigDrift is the standing config-drift latch (F9): the agent found the
-// config file carrying different bytes than the ones it is running, and
-// could not (or could only partly) act on that itself. It stands until the
-// agent is restarted, the rest of the edit becomes applicable, or the
-// file's content returns to what the agent is running.
+// ConfigDrift is the standing config-drift latch (F9): settings in the config
+// file wait for a restart, or the file does not load. It stands until neither
+// holds: the agent is restarted or the old values are back, and the file loads.
 //
 // There is at most one row — the latch describes the one loaded config of
 // the one agent that owns this index, not any volume or destination. Like
@@ -58,14 +48,10 @@ type ConfigDrift struct {
 	// Path is the config file the running agent loaded.
 	Path string
 	// PendingKeys are the config keys whose change needs an agent restart,
-	// after the agent applied everything it could in place. Empty means the
-	// whole edit is still unapplied — either the agent cannot reload at all,
-	// or ApplyError says why this one was refused.
+	// as of the last file that loaded.
 	PendingKeys []string
-	// ApplyError is why the edit on disk could not be adopted: the file no
-	// longer loads, or the state derived from it could not be rebuilt. Empty
-	// on the ordinary paths. When set, the agent is still running the last
-	// config it loaded successfully.
+	// ApplyError is why the file on disk does not load, empty when it does.
+	// When set, the agent is still running the last config it loaded.
 	ApplyError string
 	// RaisedRunID is the kind='audit' run recording the detection, and
 	// RaisedAtNs when it landed — stable across repeated detections, so a
@@ -74,20 +60,20 @@ type ConfigDrift struct {
 	RaisedAtNs  int64
 }
 
-// ConfigDriftMessageFor renders the one sentence a standing latch is worth,
-// given what the agent managed to do about the edit. Every surface — the
-// CLI, the TUI, the agent's log line, the run that records the detection —
-// goes through here, so they cannot disagree about the same latch.
+// ConfigDriftMessageFor renders the one sentence a standing latch is worth.
+// Every surface — the CLI, the TUI, the agent's log line, the run that records
+// the detection — goes through here, so they cannot disagree about the same
+// latch.
 func ConfigDriftMessageFor(pendingKeys []string, applyError string) string {
-	switch {
-	case applyError != "":
-		return fmt.Sprintf("config on disk has changed but could not be applied (%s); the agent is still running the last config it loaded", applyError)
-	case len(pendingKeys) > 0:
-		return fmt.Sprintf("config on disk has changed; the agent applied what it could and %s still need a restart",
-			strings.Join(pendingKeys, ", "))
-	default:
-		return ConfigDriftMessage
+	restart := strings.Join(pendingKeys, ", ") + " still need a restart"
+	if applyError == "" {
+		return "config on disk has changed; the agent applied what it could and " + restart
 	}
+	message := fmt.Sprintf("config on disk has changed but could not be applied (%s); the agent is still running the last config it loaded", applyError)
+	if len(pendingKeys) > 0 {
+		message += ", and " + restart
+	}
+	return message
 }
 
 // ConfigDriftState is one detection's full finding: which file, what the
@@ -99,10 +85,7 @@ type ConfigDriftState struct {
 	Path string
 	// Loaded is the digest of the bytes the agent last parsed and adopted,
 	// and Disk the digest of the file at the moment of the check. Both
-	// config.DigestLen bytes. After a reload that applied the policy half of
-	// an edit the two agree, because the agent *is* running the file on
-	// disk — what a restart still owes is then carried by PendingKeys, not
-	// by the digests.
+	// config.DigestLen bytes. The two agree while the file on disk loads.
 	Loaded []byte
 	Disk   []byte
 	// PendingKeys and ApplyError carry the same meaning as on ConfigDrift.

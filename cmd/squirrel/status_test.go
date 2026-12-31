@@ -112,7 +112,7 @@ func TestCLIStatusReportsConfigDrift(t *testing.T) {
 		if !errors.As(err, &ec) || ec.code != 1 {
 			t.Fatalf("%v: exit = %v, want amber (1)", args, err)
 		}
-		if !strings.Contains(out, "restart to apply") || !strings.Contains(out, cfg) {
+		if !strings.Contains(out, "agent.tls still need a restart") || !strings.Contains(out, cfg) {
 			t.Fatalf("%v: status does not report the drift:\n%s", args, out)
 		}
 	}
@@ -132,7 +132,7 @@ func raiseTestConfigDrift(t *testing.T, dbPath, configPath string) {
 	defer s.Close()
 	loaded, disk := make([]byte, 32), make([]byte, 32)
 	disk[0] = 1
-	if _, err := s.RaiseConfigDrift(context.Background(), store.ConfigDriftState{Path: configPath, Loaded: loaded, Disk: disk}); err != nil {
+	if _, err := s.RaiseConfigDrift(context.Background(), store.ConfigDriftState{Path: configPath, Loaded: loaded, Disk: disk, PendingKeys: []string{"agent.tls"}}); err != nil {
 		t.Fatalf("RaiseConfigDrift: %v", err)
 	}
 }
