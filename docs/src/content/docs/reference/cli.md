@@ -161,6 +161,7 @@ needs a look:
 | `fetch stopped` | Something else works on the folder here. The push went on, and the next sync fetches the rest. |
 | `behind <path>` | This machine has [an old copy](/squirrel/guides/peer-sync/#an-old-copy-never-replaces-a-newer-version), which the other has replaced since. Nothing was sent, and the run ends `partial`. The next sync brings the later version, unless a folder has taken the place of the file there. |
 | `<path> was changed on <machine> itself` | The original of an archived file is [back at its name there](/squirrel/guides/peer-sync/#an-edit-in-an-archive), and the line names the file with the changed version. It changes no status. |
+| `warning: <path> was changed on <machine> itself, which no longer has the original at that name` | An archived file which is offloaded or missing here was changed on that machine's own disk. The changed version [keeps the name](/squirrel/guides/peer-sync/#an-edit-in-an-archive) until a machine that has the original syncs. One line covers several files, with their number. It changes no status. |
 | `conflict <path>` | [Edited on two machines](/squirrel/guides/peer-sync/#the-same-file-edited-on-two-machines), or [edited in an archive](/squirrel/guides/peer-sync/#an-edit-in-an-archive), where the sync brings the other version back before it ends. The line below names the file with this machine's version, or says why it could not be renamed yet. The run ends `partial`. |
 | `replaced <path>, the old version is kept in .squirrel-history` | Where [the old version](/squirrel/guides/peer-sync/#where-the-replaced-version-goes) of a replaced file is, and for how long at least. Missing where `keep_replaced_for` is `"0s"`. |
 | `<size> of old versions kept in .squirrel-history` | The bytes of the versions that this sync moved there, which still take space on the disk. |
@@ -230,7 +231,7 @@ On a machine that syncs an [archive](/squirrel/guides/peer-sync/#archive-and-mut
 to a hub, a line says that files were edited or are missing here since a hub last had them:
 
 ```
-  3 edited files and 1 missing in this archive, such as cat.jpg: the next sync brings the originals back and keeps your versions beside them. `squirrel index pictures` names them.
+  3 edited and 1 missing file(s) in this archive, such as cat.jpg: the next sync brings the originals back and keeps your edited versions beside them. `squirrel index pictures` names them.
 ```
 
 It counts the files that [`squirrel index`](#squirrel-index) names as edited and missing, as

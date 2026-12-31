@@ -80,6 +80,12 @@ Without `read` the hub reads no bytes and goes by size and time (`heldOnDisk`,
 (section 6). A hub that doesn't know the field refuses the request, and then the
 laptop keeps its copy. So `read` needs no protocol number of its own.
 
+In an archive, a laptop asks with `not_written_over` too before it replaces its
+original. The hub then answers "not held" for a version that other content was
+written over at that path (15.2), whatever copies it has. A hub that doesn't
+know the field refuses the request, and the laptop keeps its file. Every other
+question leaves the field out.
+
 Reading takes as long as the file is large. So the laptop asks before it takes the
 folder lock, and gives the hub the ten minutes of any request plus a second for
 each 10 MB. After that, as after any failed request, it keeps its copy, and the
@@ -214,6 +220,7 @@ while the folder has lost its marker (`requireFolder`).
 | `PlanResponse` | `conflict` with `kept_as` | Section 5. |
 | `PlanResponse` | `supersede` with `kept_as` | An original returns, and `kept_as` is where the hub's own version goes (15.2). |
 | `HeldRequest` | `read` (bool) | The hub reads each file in full before it answers (2.1). |
+| `HeldRequest` | `not_written_over` (bool) | A version written over at its path is not held (2.1, 15.2). |
 | `FilesResponse` | `deleted: [{path, blake3}]` | The marks of the listed folders that count (2.3). |
 | `PlanRequest` | `deletions: [{path, blake3}]` | Deletions the laptop proposes or passes on. |
 | `PlanResponse` | disposition `deleted`; per deletion `deleted` or `kept` | 3.1. |
@@ -1089,12 +1096,12 @@ CREATE TABLE peer_modes (
 | The hub has ↓ (3.1) | The entry is | Mutable | Archive |
 | --- | --- | --- | --- |
 | present, `X = A` | an edit | replace | **conflict**. **Replace** only where the entry says `agreed_deleted` |
-| present, `X ≠ A` or nothing agreed | an earlier version | behind | behind while the hub has `Y` somewhere. Else **return** or **conflict** |
+| present, `X ≠ A` or nothing agreed | an earlier version | behind | **return** or **conflict** where the hub's disk wrote over `Y`. Where it moved: behind while the hub has `Y` somewhere, else **conflict** |
 
 | The laptop has ↓ (3.2) | The hub lists | Mutable | Archive |
 | --- | --- | --- | --- |
 | missing, agreed `A`, and `A` at no other present path here | the same content | leave; the push proposes the deletion | **take**, as a keeper does (`f.keeper` in `decide`), with a line in the report |
-| present, unchanged (`C = A`) | other content `X` | replace (3.3) | replace only when the hub answers that it has `A`, asked with `read` before the folder lock, on a keeper too. The hub has `A`, in its history, where `A` was deleted and another version put at its name, and not after an edit on its own disk. Otherwise leave: the push sends `A` |
+| present, unchanged (`C = A`) | other content `X` | replace (3.3) | replace only when the hub answers that it has `A` and did not write over it, asked with `read` and `not_written_over` before the folder lock, on a keeper too. It has `A` after a deletion or a replacement, which moved it to the history, and says no after an edit on its own disk. Otherwise leave: the push sends `A` |
 
 - **An entry that says `agreed_deleted` replaces.** Its sender deleted the
   file on purpose and put this one at the name (2.3, 15.4). A hub that got the
@@ -1106,17 +1113,21 @@ CREATE TABLE peer_modes (
   fetches a later one of an archived file. The mark goes again with the new file
   (2.3), and the machine's own sync to a further hub then says `agreed_deleted`.
 - **A replaced version comes back or is kept.** Where 3.1 answers `behind` for
-  an archived path, the hub asks whether a present file of the folder has `Y`,
-  its history included (`store.ListCopies`).
-  - It has `Y`, as after `squirrel replace` or `squirrel delete`: `behind`.
-  - **`Y` returns** where the hub's disk wrote over it. That takes four things:
-    the hub has `Y` nowhere; its `X` came about on the hub itself, so an index
-    run listed it first at the path or it has no origin on another machine; `Y`
-    was at the path before `X`; and the hub never had `Y` in a history
-    (`store.HadInHistory`), so no replacement or deletion moved it there.
-  - Anything else is a **conflict**, and `Y` is kept beside: a change on the hub
-    that a laptop took, once an earlier version has the name again, and an
-    original whose copy in the hub's history is lost after a replacement.
+  an archived path, the hub asks how `Y` left that path (`store.WrittenOver`).
+  - **`Y` moved** where the volume has another row with it, in any status, which
+    the run that took `Y` from the path listed first or listed again, as for a
+    rename or a copy in the history. So does a row in a history folder of that
+    run, as of `squirrel delete`, `squirrel replace` and a hub which fetched
+    from a further one, and a present file under a conflict name of the path.
+  - `Y` moved and the hub has it somewhere (`store.ListCopies`): `behind`. It
+    has it nowhere, as after the copy in its history was lost: a **conflict**,
+    and `Y` is kept beside.
+  - Otherwise the hub wrote over `Y`, whatever other copies it has. **`Y`
+    returns** where its `X` came about on the hub itself, so an index run listed
+    it first at the path or it has no origin on another machine, and `Y` was at
+    the path before `X`. While a database is in use: `behind`.
+  - Anything else written over is a **conflict**, as a change on the hub that a
+    laptop took, once an earlier version has the name again.
 - **How an original returns.** `X` moves to a conflict name with the hub's own
   name, `cat (edited on nas, 31 December).jpg`, and `Y` takes the name. The
   answer is `supersede` with `kept_as`, and the sync ends `success`.
@@ -1132,7 +1143,8 @@ CREATE TABLE peer_modes (
     that "put back", so the hub's sync to a further hub says `agreed_deleted`,
     and that one replaces `X` too.
   - The order in which the laptops sync makes no difference: the original has
-    the name, and each later version lies beside it.
+    the name, and each later version lies beside it. A machine which has `X` at
+    the name asks for `X`, which moved, and so takes `Y`.
 - **A deletion (4.1)** of an archived path is proposed only where the agreed
   content is at another present path of the folder (`GoneFile.Moved`): the file
   was renamed or moved, and the old name goes everywhere. `deletions.Find`
@@ -1268,13 +1280,21 @@ one, and the `squirrel replace` command that gives it the archived name. For an
 original that returned: "cat.jpg was changed on nas itself. The original is back
 there, and that version is kept as cat (edited on nas, 31 December).jpg."
 
+A machine which offloaded or removed an original can't send it back. Where the
+hub wrote over it, the fetch warns: "cat.jpg was changed on nas itself, which no
+longer has the original at that name. The changed version keeps the name until a
+machine that has the original syncs." It gives one line for several files, with
+their number. It asks about all of them in one request, without `read` and with
+`not_written_over`, and sends none where no such file differs from the hub's.
+The agent logs each warning of a scheduled sync.
+
 **`status`** asks `deletions.Find` with the stored setting, so it names no
 deletion that an archive won't send. The agent indexes by itself, so `status` and
 the dashboard also have one line per folder for the edited and the missing files:
 
-- "3 edited files and 1 missing in this archive, such as cat.jpg: the next sync
-  brings the originals back and keeps your versions beside them. `squirrel index
-  pictures` names them."
+- "3 edited and 1 missing file(s) in this archive, such as cat.jpg: the next
+  sync brings the originals back and keeps your edited versions beside them.
+  `squirrel index pictures` names them."
 
 It comes from `deletions.Changed`, so it counts what `index` names, and the
 traffic light and the exit code stay as they are: the next sync settles these
@@ -1313,14 +1333,18 @@ keeper. Nothing else goes away.
   from the mutable one marks nothing. Where it syncs to the archive one before
   the machine that replaced does, the archive one keeps both.
 - **The same content twice:** one of the two that vanishes counts as moved,
-  and its name goes everywhere. Every empty file is such a file. An edit on
-  the hub's disk of one of the two travels: the hub still has the content.
+  and its name goes everywhere. Every empty file is such a file.
 - **Renamed and changed at once, or moved into another synced folder:** the
   old name comes back, and the new file travels.
 - **The mode changes** with each machine's next sync. To mutable: a file that
   is missing then and wasn't brought back yet is deleted everywhere, and the
   copies stay as files. To archive: deletions that waited (4.3) are not sent,
-  and their files come back.
+  and their files come back. An edit on the hub from before the change to an
+  archive counts as an edit of the archive, so a laptop that was away puts its
+  older version back, with the edit beside it.
+- **`squirrel replace` against an edit on the hub:** a laptop that runs
+  `squirrel replace` before it has synced an edit made on the hub gets a
+  conflict. The original keeps the name, and the report gives the command again.
 
 Known limits:
 
@@ -1336,6 +1360,11 @@ Known limits:
   report calls it the original. The original takes the name with the next sync
   of a machine that has it. The hub can't tell the two apart: each is a version
   that its disk wrote over.
+- **An edit on the hub which also leaves a copy of the original** under another
+  name, as some photo programs do, looks like a rename where one index run lists
+  both. The edit then travels, and the original stays in the copy.
+- A file on the hub under a conflict name of another counts as its changed
+  version: an edit on the hub to that same content is taken for a move.
 - A hub killed after the changed version moved beside, before it was listed
   there: a machine that has that version and syncs before the next index run
   sends it again, and the hub then has it twice.

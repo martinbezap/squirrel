@@ -80,8 +80,9 @@ for the newer files of the folder: close the program, or name the file in `mutab
 
 A machine replaces its unchanged copy of an archived file only when the hub answers that
 it still has that version, in its history or at another name, as after
-[a new version](#a-new-version-of-a-file-in-an-archive). Without that answer the file
-here stays as it is, and the report says why.
+[a new version](#a-new-version-of-a-file-in-an-archive), and did not write another one over
+it on its own disk. Without that answer the file here stays as it is, and the report says
+why.
 
 Change an archived file on a laptop, not on the hub. Where a file was changed on the
 hub's own disk, the next sync of a laptop which has the original puts it back there, once
@@ -97,6 +98,16 @@ changed version beside it.
 
 - A laptop which edited the file too keeps its own version as one more file.
 - Where no laptop has an earlier version, the changed one keeps the name.
+- A laptop which offloaded or removed the original can't send it back. Its sync warns of the
+  file until a laptop with the original has synced:
+
+  ```
+    warning: cat.jpg was changed on nas itself, which no longer has the original at that name. The changed version keeps the name until a machine that has the original syncs.
+  ```
+
+- A change on the hub which also leaves a copy of the original under another name, as some
+  photo programs do, counts as a rename where one index run sees both. The laptops then take
+  the change, and the original stays in the copy.
 - After two changes on the hub, a laptop which took the first and syncs before one with the
   original puts that first change back under the name, and calls it the original. The
   original takes its place with the next sync of a laptop which has it.
@@ -148,8 +159,8 @@ beside it stay where they are.
 
 A fetch reads the node's index, so a file saved or edited there by hand comes after an
 index run there. The [agent](/squirrel/guides/agent/) logs how many files a sync
-`fetched`, how many it `removed` here and `deleted` on the hub, and why one ended partial
-as `scheduler.incomplete`.
+`fetched`, how many it `removed` here and `deleted` on the hub, why one ended partial
+as `scheduler.incomplete`, and each warning as `scheduler.warning`.
 
 ### Where the replaced version goes
 
