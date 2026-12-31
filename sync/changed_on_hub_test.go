@@ -777,3 +777,17 @@ func TestAChangeOnTheHubReachesAFurtherHubAndIsUndoneThere(t *testing.T) {
 	requireEverywhere(t, want, f.hub, further.hub)
 	further.hub.requireInHistory(t, "plan.txt", "on the hub")
 }
+
+// TestAnOriginalPutBackByHandBesideTheHubsChangeLeavesItWrittenOver: the hub
+// keeps that copy under the name of the machine which made it.
+func TestAnOriginalPutBackByHandBesideTheHubsChangeLeavesItWrittenOver(t *testing.T) {
+	f, laptop, _ := changedOnHub(t)
+	phone := newMachine(t, f, "phone")
+	phone.syncs(t)
+	phone.write(t, "plan.txt", "plan")
+	phone.meets(t)
+
+	requireRestored(t, laptop.syncs(t), hubName(1))
+
+	f.settled(t, map[string]string{"plan.txt": "plan", hubName(1): "on the hub", ownName("plan", "phone"): "plan"}, laptop, phone)
+}

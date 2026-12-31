@@ -156,6 +156,7 @@ func TestNewHere(t *testing.T) {
 // over the version there. The third run writes over it.
 func TestWrittenOver(t *testing.T) {
 	const name, beside = "trip/cat.jpg", "trip/cat (edited on nas, 31 December).jpg"
+	const byPhone = "trip/cat (edited on phone, 31 December).jpg"
 	cases := map[string]struct {
 		// before, during and after are where else the content of name gets listed:
 		// ahead of the run which writes over it, in that run, and in a later one.
@@ -171,10 +172,15 @@ func TestWrittenOver(t *testing.T) {
 		"the history of the run":      {after: ".squirrel-history/run-3/trip/cat.jpg"},
 		"its second history folder":   {after: ".squirrel-history/run-3-2/trip/cat.jpg"},
 		"kept beside the name":        {after: beside},
+		"beside, by another machine":  {after: byPhone, want: true},
 	}
 	for how, c := range cases {
 		t.Run(how, func(t *testing.T) {
-			s := openTestStore(t)
+			s, err := OpenWithOptions(filepath.Join(t.TempDir(), "test.db"), OpenOptions{NodeName: "nas"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = s.Close() })
 			vol := makeVolume(t, s, "/v")
 			run := func(files map[string]byte) {
 				t.Helper()

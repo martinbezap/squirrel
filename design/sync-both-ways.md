@@ -1117,7 +1117,8 @@ CREATE TABLE peer_modes (
     the run that took `Y` from the path listed first or listed again, as for a
     rename or a copy in the history. So does a row in a history folder of that
     run, as of `squirrel delete`, `squirrel replace` and a hub which fetched
-    from a further one, and a present file under a conflict name of the path.
+    from a further one, and a present file under a conflict name of the path with
+    the hub's own node name, which is what the return of an original gives.
   - `Y` moved and the hub has it somewhere (`store.ListCopies`): `behind`. It
     has it nowhere, as after the copy in its history was lost: a **conflict**,
     and `Y` is kept beside.
@@ -1365,8 +1366,9 @@ Known limits:
 - **An edit on the hub which also leaves a copy of the original** under another
   name, as some photo programs do, looks like a rename where one index run lists
   both. The edit then travels, and the original stays in the copy.
-- A file on the hub under a conflict name of another counts as its changed
-  version: an edit on the hub to that same content is taken for a move.
+- A copy of a file which lies on the hub under a conflict name of it with the
+  hub's own node name counts as moved there, however it came there: an edit of
+  the file on the hub is then taken for a move.
 - A hub killed after the changed version moved beside, before it was listed
   there: a machine that has that version and syncs before the next index run
   sends it again, and the hub then has it twice.

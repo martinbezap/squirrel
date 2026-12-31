@@ -110,7 +110,7 @@ func (s *Store) ListCopies(ctx context.Context, volumeID int64, digest []byte) (
 // WrittenOver reports whether the version of rel with the digest left that path
 // because other content was written there. A version moved instead where the run
 // which took it out listed it at another name or set it aside in its history, or
-// where it is kept beside rel.
+// where it is kept beside rel under a conflict name of this node.
 func (s *Store) WrittenOver(ctx context.Context, volumeID int64, rel string, digest []byte) (bool, error) {
 	rows, err := queryRows(ctx, s.db, `SELECT `+fileSelectColumns+` FROM `+fileFromJoin+`
 		WHERE c.blake3 = ? AND fo.volume_id = ?`, scanFileRow, digest, volumeID)
@@ -121,19 +121,23 @@ func (s *Store) WrittenOver(ctx context.Context, volumeID int64, rel string, dig
 	if at < 0 {
 		return false, nil
 	}
+	self, err := s.GetSelfNode(ctx)
+	if err != nil {
+		return false, fmt.Errorf("look up self node: %w", err)
+	}
 	run := rows[at].StatusChangedRunID.Int64
-	return !slices.ContainsFunc(rows, func(r FileRow) bool { return r.Path != rel && movedTo(r, rel, run) }), nil
+	return !slices.ContainsFunc(rows, func(r FileRow) bool { return r.Path != rel && movedTo(r, rel, self.Name, run) }), nil
 }
 
 // movedTo reports whether r is where the content of rel went, which run took out
-// of that path.
-func movedTo(r FileRow, rel string, run int64) bool {
+// of that path. self is the name of this node.
+func movedTo(r FileRow, rel, self string, run int64) bool {
 	if setAsideBy, _, ok := SplitHistoryPath(r.Path); ok && setAsideBy == run {
 		return true
 	}
 	present := r.Status == StatusPresent
 	beside := present && path.Dir(r.Path) == path.Dir(rel) &&
-		syncproto.IsConflictNameOf(path.Base(r.Path), syncproto.Unlabelled(path.Base(rel)))
+		syncproto.ConflictNameNode(path.Base(r.Path), syncproto.Unlabelled(path.Base(rel))) == self
 	return beside || r.FirstSeenRunID == run || present && r.StatusChangedRunID.Int64 == run
 }
 
