@@ -82,9 +82,8 @@ laptop keeps its copy. So `read` needs no protocol number of its own.
 
 In an archive, a laptop asks with `not_written_over` too before it replaces its
 original. The hub then answers "not held" for a version that other content was
-written over at that path (15.2), whatever copies it has. A hub that doesn't
-know the field refuses the request, and the laptop keeps its file. Every other
-question leaves the field out.
+written over at that path (15.2), whatever copies it has. Every other question
+leaves the field out.
 
 Reading takes as long as the file is large. So the laptop asks before it takes the
 folder lock, and gives the hub the ten minutes of any request plus a second for

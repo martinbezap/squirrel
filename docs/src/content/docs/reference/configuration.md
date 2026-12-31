@@ -180,5 +180,5 @@ ignored:
 nodes.nas: path is obsolete: peer syncs now stream bytes over the node's endpoint, so there is no separate byte-path to configure — delete the line
 ```
 
-Both sides must run a squirrel that speaks the same peer-sync protocol, which is
-v5. Any other is refused, with the advice to install the same version on both.
+Both sides must run a squirrel that speaks the same peer-sync protocol. Any other
+is refused, with the advice to install the same version on both.

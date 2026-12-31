@@ -108,7 +108,7 @@ const DispositionIgnored = "ignored"
 
 // ProtocolVersion is the version of this package. A machine refuses a peer that
 // speaks another one, whose answers it could misread.
-const ProtocolVersion = 9
+const ProtocolVersion = 10
 
 // BeginRequest opens a peer-sync session.
 type BeginRequest struct {
@@ -417,8 +417,7 @@ type HeldRequest struct {
 	// doesn't know the field refuses the request.
 	Read bool `json:"read,omitempty"`
 	// NotWrittenOver asks the receiver to answer "not held" for a version which
-	// other content was written over at its path, whatever copies it has. A
-	// receiver that doesn't know the field refuses the request.
+	// other content was written over at its path, whatever copies it has.
 	NotWrittenOver bool `json:"not_written_over,omitempty"`
 	// ReadBytes is the total size of the files, for how long the initiator waits
 	// for an answer with Read. It stays with the initiator.
