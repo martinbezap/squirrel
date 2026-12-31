@@ -71,7 +71,10 @@ func (f *nodeFetch) askForOld(file peerFile) ([]byte, error) {
 		return nil, err
 	}
 	err = f.hasContent(here, true)
-	if errors.Is(err, errNoGoodCopy) {
+	switch {
+	case errors.Is(err, errWrittenOver):
+		err = staysError{fmt.Errorf("the file here stays: %w", err)}
+	case errors.Is(err, errNoGoodCopy):
 		err = staysError{fmt.Errorf("the file here stays: %w. Run `squirrel index %s` on %s, so that it sees what its disk has",
 			err, f.vol.Name, f.node.Name)}
 	}
@@ -130,7 +133,10 @@ func (d *nodeSyncDriver) renameInFolder(from, to string) error {
 	return renameNoReplace(root, filepath.FromSlash(from), filepath.FromSlash(to))
 }
 
-var errNoGoodCopy = errors.New("doesn't have this version")
+var (
+	errNoGoodCopy  = errors.New("doesn't have this version")
+	errWrittenOver = errors.New(syncproto.HeldWhyWrittenOver)
+)
 
 // hasContent fails unless the machine has read the content of old on its disk, at
 // that path or another one of the volume, and, with notWrittenOver, never wrote
@@ -148,6 +154,9 @@ func (d *nodeSyncDriver) hasContent(old store.FileRow, notWrittenOver bool) erro
 	}
 	if answers[0].Held || answers[0].Why == syncproto.HeldWhyMoved {
 		return nil
+	}
+	if answers[0].Why == syncproto.HeldWhyWrittenOver {
+		return fmt.Errorf("%s %w: %w", d.node.Name, errNoGoodCopy, errWrittenOver)
 	}
 	return fmt.Errorf("%s %w: %s", d.node.Name, errNoGoodCopy, Printable(answers[0].Why))
 }

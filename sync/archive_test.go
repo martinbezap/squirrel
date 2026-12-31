@@ -270,7 +270,9 @@ func TestAnArchivedFileStaysWhereTheHubDoesNotAnswerThatItHasIt(t *testing.T) {
 	}
 	rep := desktop.sync(t, Options{})
 
-	if len(rep.Fetch.Left) != 1 || !strings.Contains(rep.Fetch.Left[0].Message, "Run `squirrel index pics` on hub") {
+	const advice = ". Run `squirrel index pics` on hub, so that it sees what its disk has"
+	if len(rep.Fetch.Left) != 1 || !strings.HasPrefix(rep.Fetch.Left[0].Message, "the file here stays: hub doesn't have this version: ") ||
+		!strings.HasSuffix(rep.Fetch.Left[0].Message, advice) {
 		t.Errorf("left %v, want the file here to stay", rep.Fetch.Left)
 	}
 	desktop.requireFiles(t, map[string]string{"plan.txt": "plan"})

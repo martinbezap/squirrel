@@ -683,6 +683,10 @@ func TestADatabaseInUseOnTheHubStaysAtItsName(t *testing.T) {
 	if !slices.Equal(rep.NodeBehind, []string{"cat.db"}) || len(rep.NodeRestored) != 0 {
 		t.Errorf("behind %q, restored %+v; want cat.db behind", rep.NodeBehind, rep.NodeRestored)
 	}
+	stays := []FailedFile{{Object: "cat.db", Message: "the file here stays: hub doesn't have this version: other content was written over it there"}}
+	if !slices.Equal(rep.Fetch.Left, stays) {
+		t.Errorf("left %v, want %v", rep.Fetch.Left, stays)
+	}
 	requireRows(t, f.hub.path("cat.db"), "first", "on the hub")
 	program.Close()
 }

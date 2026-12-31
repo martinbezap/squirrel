@@ -121,8 +121,8 @@ changed version beside it.
 - A file which a program on the hub has open as a
   [database](#a-database-that-a-program-has-open) stays while it is open.
 
-Where a sync says that the file here stays, as where the hub's copy of a replaced original
-is damaged, run `squirrel index` on the hub.
+Where a sync says that the file here stays and names `squirrel index`, as where the hub's
+copy of a replaced original is damaged, run it on the hub.
 
 ## New files and edits come here first
 
