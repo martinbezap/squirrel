@@ -109,11 +109,11 @@ Which files it fetches depends on what this machine's index knows:
   Everywhere else the index's version is taken. A warning counts the paths where
   the other machine holds other content, and another the files the index doesn't
   have, and each names a few. The next sync with that machine brings those that this
-  index never listed. The machine's version can still be the newer one,
-  when another machine or that machine itself put it there, or when the index
-  copy, also of an index built anew, holds no sync of this folder to that
-  machine. It stays on its disk: copy what you want from there before you sync to
-  it again.
+  index never listed, unless their content was offloaded here. The machine's version
+  can still be the newer one, when another machine or that machine itself put it
+  there, or when the index copy, also of an index built anew, holds no sync of this
+  folder to that machine. It stays on its disk: copy what you want from there before
+  you sync to it again.
 
 The other machine finds each file by its content, so a file renamed there is
 still found. A file that it can't send is named, and the restore doesn't end as
@@ -156,15 +156,18 @@ sync first.
 You offloaded a film on the laptop, and later deleted or renamed it on the desktop. The
 laptop's next sync hears of that. From then on a restore of the whole folder, or of a
 folder above the film, leaves it out, from a machine and from a destination, so it doesn't
-return to every machine. A warning counts such files and gives the command for one:
+return to every machine. But from a machine, naming a folder of which it has no file left
+brings these files back too, as [for deleted files](#deleted-files-from-a-machine). A
+warning counts the files left out and says how to get one:
 
 ```
-  warning: 1 file(s) which were offloaded from this machine were deleted or renamed elsewhere since, such as "films/film.mov": they are left out. To bring one back, name it, as in `squirrel restore videos "films/film.mov" --from nas`
+  warning: 1 file(s) which were offloaded from this machine were deleted or renamed elsewhere since, such as "films/film.mov": they are left out. To bring one back, name it, as in `squirrel restore videos <file> --from nas`. A renamed one comes back by its new name, from a machine that has it; its old name would add a second copy
 ```
 
-Name the file and it comes back, and counts as put back on purpose. A restore from a
-machine that has the file again at that path, with the same content, takes it without
-being named. The folder doesn't wait for the files left out.
+Name a deleted file and it comes back, and counts as put back on purpose. For a renamed
+one, name its new name, with `--from` a machine that has it: the old name would put both
+names on every machine. A restore from a machine that has a file at that path again takes
+it without being named. The folder doesn't wait for the files left out.
 
 A restore knows of the deletion only after this machine has synced with a machine that
 passed it on. Before that, the file comes back, and the next sync removes it again.

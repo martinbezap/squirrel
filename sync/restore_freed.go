@@ -37,7 +37,8 @@ func leaveDeletedElsewhere(ctx context.Context, s *store.Store, volumeID int64, 
 func warnDeletedElsewhere(rep *Report, volume string, left []string) {
 	if len(left) > 0 {
 		rep.Warnings = append(rep.Warnings, fmt.Sprintf("%d file(s) which were offloaded from this machine were deleted or renamed elsewhere since, "+
-			"such as %s: they are left out. To bring one back, name it, as in `squirrel restore %s %q --from %s`",
-			len(left), firstNames(left), volume, left[0], rep.Destination))
+			"such as %s: they are left out. To bring one back, name it, as in `squirrel restore %s <file> --from %s`. "+
+			"A renamed one comes back by its new name, from a machine that has it; its old name would add a second copy",
+			len(left), firstNames(left), volume, rep.Destination))
 	}
 }

@@ -240,7 +240,7 @@ func (pr *peerRestore) warnNotTaken(rep *Report, missing, leftOut, otherContent 
 	warnFiles(rep, missing, "this index records %[2]d file(s) as missing, such as %[3]s, and a restore without a name leaves them out: "+
 		"to bring them back, name them or their folder, as in `squirrel restore "+pr.vol.Name+" <path> --from %[1]s`")
 	warnFiles(rep, leftOut, "%s holds %d file(s) of this folder that this index doesn't have, such as %s: "+
-		"they were deleted or renamed here, or came from another machine. They are left out. Of these, the next sync with %[1]s brings each file that this index never listed; copy any other you want from its disk")
+		"they were deleted or renamed here, or came from another machine. They are left out. Of these, the next sync with %[1]s brings each file that this index never listed, unless its content was offloaded here; copy any other you want from its disk")
 	warnFiles(rep, otherContent, "%s holds other content at %d path(s) of this folder, such as %s: "+
 		"this index's version was taken, and the other one is on the disk of %[1]s")
 }

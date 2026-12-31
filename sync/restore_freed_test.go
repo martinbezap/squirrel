@@ -111,7 +111,8 @@ func TestARestoreLeavesOutAFreedFileDeletedElsewhere(t *testing.T) {
 					rep := restore(t, paths...)
 
 					laptop.requireNothing(t, copiedFilm)
-					requireWarningOf(t, rep, fmt.Sprintf("`squirrel restore pics %q --from %s`", copiedFilm, from))
+					requireWarningOf(t, rep, fmt.Sprintf("`squirrel restore pics <file> --from %s`", from))
+					requireWarningOf(t, rep, "its old name would add a second copy")
 					if waits, err := volmark.UnfinishedRestore(laptop.vol.Path); err != nil || waits != "" || rep.UnfinishedRestore != "" {
 						t.Errorf("the folder waits for %q (%v)", waits, err)
 					}
@@ -165,21 +166,29 @@ func TestARestoreFromAMachineTakesAFreedFileThatIsBackThere(t *testing.T) {
 	}
 }
 
-// TestADeletionOfAFreedFileIsHeardAfterTheIndexForgot: the laptop's index lost what
-// was agreed, as after a killed offload, before the desktop deleted the film.
-func TestADeletionOfAFreedFileIsHeardAfterTheIndexForgot(t *testing.T) {
-	_, laptop, desktop := withFilmAndSong(t)
+// TestARenamedFreedFileComesBackByItsNewName, from the hub, and every machine has
+// it at that name alone.
+func TestARenamedFreedFileComesBackByItsNewName(t *testing.T) {
+	f, laptop, desktop := withFilmAndSong(t)
 	laptop.frees(t, copiedFilm)
-	laptop.forgets(t)
-	desktop.remove(t, copiedFilm)
+	elsewhere["renamed"](t, desktop)
 	desktop.syncs(t)
-	laptop.syncs(t)
+	laptop.index(t)
+	laptop.sync(t, Options{})
 
+	if _, err := laptop.restores(t, RestoreOptions{}, renamedFilm); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := laptop.restores(t, RestoreOptions{}); err != nil {
 		t.Fatal(err)
 	}
+	for range 2 {
+		laptop.syncs(t)
+		desktop.syncs(t)
+	}
 
-	laptop.requireNothing(t, copiedFilm)
+	want := map[string]string{"plan.txt": "plan", copiedSong: "a song", renamedFilm: "a film"}
+	requireEverywhere(t, want, laptop, f.hub, desktop)
 }
 
 // TestARestoreFromAMachineKeepsAFreedFileWrittenAnewThere: the desktop deleted the
@@ -203,6 +212,40 @@ func TestARestoreFromAMachineKeepsAFreedFileWrittenAnewThere(t *testing.T) {
 
 	if got := laptop.visible(t)[copiedFilm]; got != "a new film" {
 		t.Errorf("the film = %q, want the new one", got)
+	}
+}
+
+// TestADeletionOfAFreedFileIsHeardAfterTheIndexForgot: the laptop's index lost what
+// was agreed, as after a killed offload, before the desktop deleted the film.
+func TestADeletionOfAFreedFileIsHeardAfterTheIndexForgot(t *testing.T) {
+	_, laptop, desktop := withFilmAndSong(t)
+	laptop.frees(t, copiedFilm)
+	laptop.forgets(t)
+	desktop.remove(t, copiedFilm)
+	desktop.syncs(t)
+	laptop.syncs(t)
+
+	if _, err := laptop.restores(t, RestoreOptions{}); err != nil {
+		t.Fatal(err)
+	}
+
+	laptop.requireNothing(t, copiedFilm)
+}
+
+// TestAFolderGoneAsAWholeComesBackWithItsFreedFiles by its name, from the hub.
+func TestAFolderGoneAsAWholeComesBackWithItsFreedFiles(t *testing.T) {
+	_, laptop, desktop := withFilmAndSong(t)
+	laptop.frees(t, copiedFilm)
+	desktop.remove(t, copiedFilm)
+	desktop.syncs(t)
+	laptop.syncs(t)
+
+	if _, err := laptop.restores(t, RestoreOptions{}, "films"); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := laptop.visible(t)[copiedFilm]; got != "a film" {
+		t.Errorf("the film = %q, want it back with its folder", got)
 	}
 }
 
