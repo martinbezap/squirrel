@@ -98,12 +98,19 @@ changed version beside it.
 
 - A laptop which edited the file too keeps its own version as one more file.
 - Where no laptop has an earlier version, the changed one keeps the name.
-- A laptop which offloaded or removed the original can't send it back. Its sync warns of the
-  file until a laptop with the original has synced:
+- A laptop which offloaded or removed the original can't send it back, and its sync warns of
+  the file:
 
   ```
     warning: cat.jpg was changed on nas itself, and the version that was offloaded or removed here is no longer at that name there. A machine that still has it sends it back with its next sync.
   ```
+
+  For a removed file the warning comes once, because the same sync takes the hub's version.
+  For an offloaded one it comes with every sync until the offloaded version is back under the
+  name, as the original is once a laptop that has it has synced. A version which was itself a
+  change on the hub may never get the name back. Then, as when no machine has the version any
+  more, the warning goes away once the file on the hub is renamed or removed and an index run
+  there has seen that.
 
 - A change on the hub which also leaves a copy of the original under another name, as some
   photo programs do, counts as a rename where one index run sees both. The laptops then take

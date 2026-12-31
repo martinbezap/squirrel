@@ -566,11 +566,32 @@ func TestTheReportNamesTheOriginalsWhichAreGone(t *testing.T) {
 			if !slices.Equal(rep.Warnings, want) {
 				t.Errorf("warnings = %q, want %q", rep.Warnings, want)
 			}
+			if how == "removed" {
+				want = nil
+			}
+			if rep := laptop.syncs(t); !slices.Equal(rep.Warnings, want) {
+				t.Errorf("warnings = %q with the next sync, want %q", rep.Warnings, want)
+			}
 			desktop.syncs(t)
 			if rep := laptop.syncs(t); len(rep.Warnings) != 0 {
 				t.Errorf("warnings = %q once the original returned", rep.Warnings)
 			}
 		})
+	}
+}
+
+func TestTheWarningEndsOnceTheHubsChangeIsRenamedThere(t *testing.T) {
+	f, laptop, _ := archivePair(t)
+	laptop.offloads(t, false, "plan.txt")
+	f.hub.adds(t, "plan.txt", "on the hub")
+	laptop.syncs(t)
+	if err := os.Rename(f.hub.path("plan.txt"), f.hub.path("other.txt")); err != nil {
+		t.Fatal(err)
+	}
+	f.hub.index(t)
+
+	if rep := laptop.syncs(t); len(rep.Warnings) != 0 {
+		t.Errorf("warnings = %q, want none", rep.Warnings)
 	}
 }
 
