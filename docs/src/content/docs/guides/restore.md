@@ -243,7 +243,7 @@ file in the way or one that can't be read. So does a machine whose own folder ha
 no marker, as with a disk that isn't mounted there, and one that can't look at,
 open or read a file; in the last case the restore goes on with the other files.
 A file that a destination or machine can't read keeps the folder waiting for as
-long as it is there, so move it out of that folder and restore again.
+long as it is there, so move it away from there and restore again.
 
 A restore of named files, one into another folder with `--to` and `--dry-run`
 note nothing.
