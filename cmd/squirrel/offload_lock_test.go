@@ -48,7 +48,7 @@ func TestCLILeavesAWorkingOffloadItsRecord(t *testing.T) {
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if out := runCLI(t, fail...); !strings.Contains(out, "as failed") {
+	if out := runCLI(t, fail...); !strings.Contains(out, "recorded as aborted") {
 		t.Errorf("runs fail once the process is gone = %q", out)
 	}
 }

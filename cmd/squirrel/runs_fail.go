@@ -14,12 +14,14 @@ import (
 
 // newRunsFailCmd returns the `squirrel runs fail <id>` subcommand. It
 // is the operator's way to end a row in status='running': of a process that
-// hangs, or of a crashed one before anything else has ended it.
+// hangs, or of a crashed one before anything else has ended it. The run of a
+// process which is gone ends as 'aborted', as `squirrel runs` shows it, and
+// that of a working one as 'failed'.
 //
 // No heuristics, no bulk variants. The operator names the exact run id. The run
 // of an offload is refused while its process works.
-// The row is moved to 'failed' via store.FinishRun, but — unlike a real
-// process failure — a 'manual-fail' runs_audit row is also written so a
+// The row is ended via store.FinishRun, but — unlike a real process
+// failure — a 'manual-fail' runs_audit row is also written so a
 // forensic reader can tell an operator recovery from a genuine failure
 // without parsing the synthesized error string. The running row's
 // file_count is preserved rather than reset.
@@ -54,16 +56,20 @@ func runRunsFail(cmd *cobra.Command, runID int64) error {
 		return err
 	}
 
-	errMsg := fmt.Sprintf("marked failed manually at %s", time.Now().UTC().Format(time.RFC3339))
+	status, errMsg, done := store.RunStatusFailed, "marked failed manually", "marked run %d as failed\n"
+	if !s.RunAlive(r) {
+		status, errMsg, done = store.RunStatusAborted, "its process was gone: ended manually", "run %d: its process was gone, recorded as aborted\n"
+	}
+	errMsg += " at " + time.Now().UTC().Format(time.RFC3339)
 	// Pass r.FileCount — the value just read off the running row — so the
 	// manual path leaves the partial count intact rather than zeroing it.
-	if err := s.FinishRun(cmd.Context(), runID, store.RunStatusFailed, errMsg, r.FileCount); err != nil {
+	if err := s.FinishRun(cmd.Context(), runID, status, errMsg, r.FileCount); err != nil {
 		return fmt.Errorf("fail run %d: %w", runID, err)
 	}
 	// Record the operator action as a distinct audit transition. This is
 	// the source of truth that the failure was a manual recovery, not a
 	// real process failure (FinishRun's own 'finish' row only carries the
-	// resulting status, which a real failure shares).
+	// resulting status, which a run that ended by itself shares).
 	audit := store.RunAuditEntry{
 		RunID:      runID,
 		Transition: store.TransitionManualFail,
@@ -73,7 +79,7 @@ func runRunsFail(cmd *cobra.Command, runID int64) error {
 	if err := s.AppendRunAudit(cmd.Context(), audit); err != nil {
 		return fmt.Errorf("record manual-fail audit for run %d: %w", runID, err)
 	}
-	fmt.Fprintf(cmd.OutOrStdout(), "marked run %d as failed\n", runID)
+	fmt.Fprintf(cmd.OutOrStdout(), done, runID)
 	return nil
 }
 

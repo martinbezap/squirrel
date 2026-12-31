@@ -208,9 +208,7 @@ does. A sync that forgets adds its own
 run to the entry: the index then counts as one that knows, and a copy put back once more
 forgets again. Without the entry, the offloaded files would be deleted on every machine
 and stay in the hub's history and its backups.
-Not noticed: a marker that was copied back together with the index, and a copy made
-during an offload in which `squirrel runs fail` ended that run before any command
-found it dead.
+Not noticed: a marker that was copied back together with the index.
 
 An offload that was killed shows no end either, so its index forgets too, though
 nothing went back. The cost: files deleted on this machine and not synced yet stay on

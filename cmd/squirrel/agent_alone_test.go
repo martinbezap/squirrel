@@ -24,7 +24,7 @@ func TestCLISecondAgentRefusesAndChangesNothing(t *testing.T) {
 				t.Fatal(err)
 			}
 			runCLI(t, "--config", cfgPath, "index", "photos")
-			dead := beginRunningRun(t, dbPath, "photos")
+			dead := beginDeadRun(t, dbPath, "photos")
 			running, err := store.LockAgent(dbPath)
 			if err != nil {
 				t.Fatal(err)

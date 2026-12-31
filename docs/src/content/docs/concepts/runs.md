@@ -123,7 +123,8 @@ squirrel runs fail <id>
 
 Only runs currently in status `running` may be failed. This writes a
 `manual-fail` audit row and preserves the running row's file count — nothing in
-the audit trail is erased.
+the audit trail is erased. A run whose process is gone, which `squirrel runs` shows as
+`aborted`, is recorded as `aborted`, and the command says that its process was gone.
 
 A run that has ended records no more files. Should its process still be alive, an
 index run stops with an error and a sync from another machine fails when it

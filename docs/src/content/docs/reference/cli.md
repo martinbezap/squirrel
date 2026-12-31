@@ -1004,7 +1004,9 @@ index restored from the backup of 21 December 2026, from nas (run 1798372800 on 
 
 A killed process's run [ends by
 itself](/squirrel/concepts/runs/#runs-of-a-killed-process). This command is for
-a run whose process hangs and can't be ended.
+a run whose process hangs and can't be ended. Where the process of the run is
+gone after all, it ends the run as `aborted`, which is what `squirrel runs`
+already shows, and says so.
 
 ```
 squirrel runs fail <id>

@@ -5,24 +5,39 @@ import (
 	"database/sql"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/mbertschler/squirrel/store"
 )
 
-// beginRunningRun creates a fresh kind='index' runs row stuck in
-// status='running' against the named volume — the state a crashed
-// indexer leaves behind. The store handle is closed before returning so
-// the next CLI invocation has no concurrent SQLite connection from this
-// process.
+// beginRunningRun creates a fresh kind='index' runs row in status='running'
+// against the named volume, as of a process which hangs: the store which
+// holds the run's lock stays open until the test ends.
 func beginRunningRun(t *testing.T, dbPath, volumeName string) int64 {
+	t.Helper()
+	s, runID := beginRunIn(t, dbPath, volumeName)
+	t.Cleanup(func() { _ = s.Close() })
+	return runID
+}
+
+// beginDeadRun is beginRunningRun for a process which is gone.
+func beginDeadRun(t *testing.T, dbPath, volumeName string) int64 {
+	t.Helper()
+	s, runID := beginRunIn(t, dbPath, volumeName)
+	if err := s.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	return runID
+}
+
+func beginRunIn(t *testing.T, dbPath, volumeName string) (*store.Store, int64) {
 	t.Helper()
 	s, err := store.OpenWithOptions(dbPath, store.OpenOptions{})
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	defer s.Close()
 	ctx := context.Background()
 	vol, err := s.GetVolumeByName(ctx, volumeName)
 	if err != nil {
@@ -32,7 +47,7 @@ func beginRunningRun(t *testing.T, dbPath, volumeName string) int64 {
 	if err != nil {
 		t.Fatalf("BeginRun: %v", err)
 	}
-	return runID
+	return s, runID
 }
 
 func getRun(t *testing.T, dbPath string, runID int64) store.Run {
@@ -74,6 +89,30 @@ func TestCLIRunsFailFlipsRunning(t *testing.T) {
 	}
 	if !got.Error.Valid || !strings.Contains(got.Error.String, "marked failed manually at ") {
 		t.Fatalf("error column = %+v, want synthesized message", got.Error)
+	}
+}
+
+// TestCLIRunsFailEndsADeadRunAsAborted, as `squirrel runs` shows it: the run of
+// a process which is gone shows no end of its own.
+func TestCLIRunsFailEndsADeadRunAsAborted(t *testing.T) {
+	src := t.TempDir()
+	writeTestFile(t, filepath.Join(src, "a.txt"), "hello")
+	f := writeConfigFor(t, map[string]string{"src": src})
+	runCLI(t, "--config", f.configPath, "index", "src")
+	dead := beginDeadRun(t, f.dbPath, "src")
+
+	out := runCLI(t, "--config", f.configPath, "runs", "fail", fmt.Sprint(dead))
+	if !strings.Contains(out, "its process was gone, recorded as aborted") {
+		t.Errorf("output = %q", out)
+	}
+
+	got := getRun(t, f.dbPath, dead)
+	if got.Status != store.RunStatusAborted || got.Finished() || !got.EndedAtNs.Valid {
+		t.Errorf("run = %+v, want aborted", got)
+	}
+	audit := listRunAudit(t, f.dbPath, dead)
+	if !slices.ContainsFunc(audit, func(a store.RunAudit) bool { return a.Transition == store.TransitionManualFail }) {
+		t.Errorf("audit = %+v, want a manual-fail row", audit)
 	}
 }
 
