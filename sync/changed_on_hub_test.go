@@ -534,6 +534,81 @@ func TestAReplacementWhichAHubFetchedStaysThere(t *testing.T) {
 	}
 }
 
+// TestTheReportNamesTheOriginalsWhichAreGone: this machine gave its own away, and
+// the hub changed its copy.
+func TestTheReportNamesTheOriginalsWhichAreGone(t *testing.T) {
+	gone := map[string]func(t *testing.T, m *machine){
+		"offloaded": func(t *testing.T, m *machine) {
+			if got := m.offloads(t, false, "plan.txt")["plan.txt"]; got != "offloaded" {
+				t.Fatalf("offload = %s", got)
+			}
+		},
+		"removed": func(t *testing.T, m *machine) { m.remove(t, "plan.txt") },
+	}
+	for how, giveAway := range gone {
+		t.Run(how, func(t *testing.T) {
+			f, laptop, desktop := archivePair(t)
+			giveAway(t, laptop)
+			f.hub.adds(t, "plan.txt", "on the hub")
+
+			rep := laptop.syncs(t)
+
+			want := []string{"plan.txt was changed on hub itself, which no longer has the original at that name. " +
+				"The changed version keeps the name until a machine that has the original syncs."}
+			if !slices.Equal(rep.Warnings, want) {
+				t.Errorf("warnings = %q, want %q", rep.Warnings, want)
+			}
+			desktop.syncs(t)
+			if rep := laptop.syncs(t); len(rep.Warnings) != 0 {
+				t.Errorf("warnings = %q once the original returned", rep.Warnings)
+			}
+		})
+	}
+}
+
+func TestTheReportCountsSeveralOriginalsWhichAreGone(t *testing.T) {
+	f, laptop, _ := archivePair(t)
+	laptop.write(t, "cat.txt", "a cat")
+	laptop.syncs(t)
+	for _, rel := range []string{"cat.txt", "plan.txt"} {
+		laptop.offloads(t, false, rel)
+		f.hub.adds(t, rel, "on the hub: "+rel)
+	}
+
+	rep := laptop.syncs(t)
+
+	want := []string{`2 files were changed on hub itself, which no longer has the originals at those names, such as "cat.txt", "plan.txt". ` +
+		"The changed versions keep the names until a machine that has the originals syncs."}
+	if !slices.Equal(rep.Warnings, want) {
+		t.Errorf("warnings = %q, want %q", rep.Warnings, want)
+	}
+}
+
+// TestAnOffloadedFileWhichWasReplacedGetsNoWarning, and a sync asks nothing about
+// an offloaded file for which the hub lists the content it had.
+func TestAnOffloadedFileWhichWasReplacedGetsNoWarning(t *testing.T) {
+	f, laptop, desktop := archivePair(t)
+	desktop.offloads(t, false, "plan.txt")
+	asked := 0
+	f.intercept = func(_ http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Path == "/v1/sync/held" {
+			asked++
+		}
+		return false
+	}
+	desktop.syncs(t)
+	if asked != 0 {
+		t.Errorf("asked %d times with nothing to ask about", asked)
+	}
+	f.intercept = nil
+	laptop.replaces(t, laptop.editedBeside(t), f)
+	laptop.syncs(t)
+
+	if rep := desktop.syncs(t); len(rep.Warnings) != 0 {
+		t.Errorf("warnings = %q, want none", rep.Warnings)
+	}
+}
+
 func TestAFailedUploadLeavesTheHubsChangeAtItsName(t *testing.T) {
 	f, laptop, desktop := changedOnHub(t)
 	f.refusing("/v1/sync/content/", http.StatusConflict, false)
