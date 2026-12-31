@@ -247,7 +247,7 @@ func (pr *peerRestore) warnNotTaken(rep *Report, missing, leftOut, otherContent 
 
 // selectIndexed picks what the index has as present or offloaded, and says where in
 // wanted each path is. live is the index row of each path. Of the offloaded files
-// which were deleted elsewhere, it takes those which the machine has in listed.
+// which were deleted elsewhere, it takes those at whose path listed has a file.
 func (pr *peerRestore) selectIndexed(ctx context.Context, listed []listedFile) (wanted []peerFile, at map[string]int, live map[string]store.FileRow, err error) {
 	rows, err := pr.store.ListRestorableContent(ctx, pr.run.volID)
 	if err != nil {
@@ -256,12 +256,12 @@ func (pr *peerRestore) selectIndexed(ctx context.Context, listed []listedFile) (
 	rows = slices.DeleteFunc(rows, func(r store.PathDelta) bool {
 		return !pr.run.named.Takes(r.Path) || r.Status == store.StatusPresent && pr.leavesIgnored(r.Path)
 	})
-	there := make(map[string][]byte, len(listed))
+	there := make(map[string]bool, len(listed))
 	for _, f := range listed {
-		there[f.rel] = f.digest
+		there[f.rel] = true
 	}
 	rows, pr.left, err = leaveDeletedElsewhere(ctx, pr.store, pr.run.volID, pr.run.named, rows, func(r store.PathDelta) bool {
-		return bytes.Equal(there[r.Path], r.Blake3)
+		return there[r.Path]
 	})
 	if err != nil {
 		return nil, nil, nil, err
