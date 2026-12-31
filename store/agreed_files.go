@@ -40,48 +40,33 @@ func (s *Store) GetAgreed(ctx context.Context, peer Peer, path string) (Agreemen
 	return a, nil
 }
 
-// ListAgreedOnOffloaded returns, by path, what is agreed with each peer about the
-// offloaded files of the volume.
-func (s *Store) ListAgreedOnOffloaded(ctx context.Context, volumeID int64) (map[string][]Agreement, error) {
+// ListAgreedOnOffloaded returns, by path and by the node ID of the peer, what is
+// agreed about the offloaded files of the volume.
+func (s *Store) ListAgreedOnOffloaded(ctx context.Context, volumeID int64) (map[string]map[int64]Agreement, error) {
 	type agreedAt struct {
 		path string
+		peer int64
 		Agreement
 	}
 	rows, err := queryRows(ctx, s.db, `
-		SELECT a.path, a.blake3, a.deleted FROM `+fileFromJoin+`
+		SELECT a.path, a.peer_node_id, a.blake3, a.deleted FROM `+fileFromJoin+`
 		JOIN agreed_files a ON a.volume_id = fo.volume_id AND a.path = `+pathFromFolderAndName+`
 		WHERE fo.volume_id = ? AND f.status = 'offloaded'`,
 		func(row rowScanner) (agreedAt, error) {
 			var a agreedAt
-			return a, row.Scan(&a.path, &a.Blake3, &a.Deleted)
+			return a, row.Scan(&a.path, &a.peer, &a.Blake3, &a.Deleted)
 		}, volumeID)
 	if err != nil {
 		return nil, fmt.Errorf("list what is agreed on the offloaded files: %w", err)
 	}
-	agreed := map[string][]Agreement{}
+	agreed := map[string]map[int64]Agreement{}
 	for _, a := range rows {
-		agreed[a.path] = append(agreed[a.path], a.Agreement)
+		if agreed[a.path] == nil {
+			agreed[a.path] = map[int64]Agreement{}
+		}
+		agreed[a.path][a.peer] = a.Agreement
 	}
 	return agreed, nil
-}
-
-// ListAgreedDeleted returns the paths of the volume which are agreed as deleted with
-// the peer.
-func (s *Store) ListAgreedDeleted(ctx context.Context, peer Peer) (map[string]bool, error) {
-	paths, err := queryRows(ctx, s.db,
-		`SELECT path FROM agreed_files WHERE peer_node_id = ? AND volume_id = ? AND deleted = 1`,
-		func(row rowScanner) (string, error) {
-			var path string
-			return path, row.Scan(&path)
-		}, peer.NodeID, peer.VolumeID)
-	if err != nil {
-		return nil, fmt.Errorf("list what is agreed as deleted: %w", err)
-	}
-	deleted := make(map[string]bool, len(paths))
-	for _, path := range paths {
-		deleted[path] = true
-	}
-	return deleted, nil
 }
 
 // Agree records the files as agreed with the peer.

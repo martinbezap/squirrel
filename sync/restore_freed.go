@@ -13,19 +13,20 @@ import (
 
 // leaveDeletedElsewhere takes out of rows the files which were offloaded here and
 // deleted elsewhere since, and returns their paths. A file stays in rows where only
-// another version was deleted, where a path names it, and where listed reports that
-// the source has a file at that path.
+// another version was deleted, where a path names it, and where putBack reports, from
+// what is agreed about it by node ID, that it is back on the source.
 func leaveDeletedElsewhere(ctx context.Context, s *store.Store, volumeID int64, named pathselect.Selection,
-	rows []store.PathDelta, listed func(store.PathDelta) bool) (kept []store.PathDelta, left []string, err error) {
+	rows []store.PathDelta, putBack func(path string, agreed map[int64]store.Agreement) bool) (kept []store.PathDelta, left []string, err error) {
 	agreed, err := s.ListAgreedOnOffloaded(ctx, volumeID)
 	if err != nil {
 		return nil, nil, err
 	}
 	kept = slices.DeleteFunc(rows, func(r store.PathDelta) bool {
-		deleted := slices.ContainsFunc(agreed[r.Path], func(a store.Agreement) bool {
-			return bytes.Equal(a.Blake3, r.Blake3) && deletions.StateOf(r.Status, a) == deletions.FreedAndDeleted
-		})
-		if !deleted || named.Names(r.Path) || listed(r) {
+		deleted := false
+		for _, a := range agreed[r.Path] {
+			deleted = deleted || bytes.Equal(a.Blake3, r.Blake3) && deletions.StateOf(r.Status, a) == deletions.FreedAndDeleted
+		}
+		if !deleted || named.Names(r.Path) || putBack(r.Path, agreed[r.Path]) {
 			return false
 		}
 		left = append(left, r.Path)

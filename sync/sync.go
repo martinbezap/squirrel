@@ -696,7 +696,7 @@ func rowsToRestore(ctx context.Context, s *store.Store, volumeID int64, named pa
 	}
 	out := restoreRows{indexed: len(rows) > 0}
 	rows = slices.DeleteFunc(rows, func(r store.PathDelta) bool { return !named.Takes(r.Path) })
-	out.rows, out.left, err = leaveDeletedElsewhere(ctx, s, volumeID, named, rows, func(store.PathDelta) bool { return false })
+	out.rows, out.left, err = leaveDeletedElsewhere(ctx, s, volumeID, named, rows, func(string, map[int64]store.Agreement) bool { return false })
 	if err != nil {
 		return restoreRows{}, err
 	}

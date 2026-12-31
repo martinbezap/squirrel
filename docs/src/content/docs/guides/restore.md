@@ -183,9 +183,10 @@ and writes its `.squirrel-volume` marker, which notes that the restore is
 [unfinished](#a-restore-that-didnt-finish). A folder that holds files without a
 marker is refused: move them elsewhere first, or restore with `--to`.
 
-A file which this index already records as `missing` is then never deleted on another
-machine, even where no sync had passed its deletion on. It stays on the others, and
-[naming it](#single-files-and-folders) brings it back here.
+When a restore or an index run writes a new marker, the files which this index already
+records as `missing` are not deleted on another machine, even where no sync had passed
+their deletion on. They stay on the others, and
+[naming one](#single-files-and-folders) brings it back here.
 
 `squirrel index` refuses a folder of an indexed volume too, when it has no marker
 and holds none of the volume's files, so a new or unmounted disk is never recorded as

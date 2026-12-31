@@ -834,28 +834,31 @@ func (i *indexer) ensureMarker() error {
 	if err != nil {
 		return fmt.Errorf("resolve self node for marker: %w", err)
 	}
-	return ensureVolumeMarker(i.absRoot, i.opts.Name, self.Name)
+	return i.ensureVolumeMarker(self.Name)
 }
 
-// ensureVolumeMarker reads the .squirrel-volume marker at absRoot and
+// ensureVolumeMarker reads the .squirrel-volume marker of the folder and
 // writes a fresh one when missing. A mismatch (the marker names a
 // different volume) is refused so a typo'd vol.Path can't silently
 // repurpose another squirrel volume's tree as a new one. The write
 // path stamps node attribution for forensic value; subsequent runs
 // leave the existing marker untouched.
-func ensureVolumeMarker(absRoot, volumeName, nodeName string) error {
-	err := volmark.Validate(absRoot, volumeName)
-	if err == nil {
-		return nil
+//
+// The fresh one names no offload, so an index which went back would count as
+// current: the files which it records as missing lose their agreements first.
+func (i *indexer) ensureVolumeMarker(nodeName string) error {
+	err := volmark.Validate(i.absRoot, i.opts.Name)
+	if !errors.Is(err, volmark.ErrMissing) {
+		return err
 	}
-	if errors.Is(err, volmark.ErrMissing) {
-		return volmark.Write(absRoot, volmark.Marker{
-			Volume:    volumeName,
-			Node:      nodeName,
-			CreatedAt: time.Now().UTC().Format(time.RFC3339),
-		})
+	if err := i.store.ForgetAgreedOnMissing(i.ctx, i.volumeID); err != nil {
+		return err
 	}
-	return err
+	return volmark.Write(i.absRoot, volmark.Marker{
+		Volume:    i.opts.Name,
+		Node:      nodeName,
+		CreatedAt: time.Now().UTC().Format(time.RFC3339),
+	})
 }
 
 // resolveVolume returns the volume for absRoot and whether it already exists

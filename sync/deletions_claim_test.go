@@ -41,6 +41,26 @@ func TestARestoreIntoAnEmptyFolderSendsNoDeletion(t *testing.T) {
 	laptop.requireNothing(t, copiedFilm)
 }
 
+// TestAnIndexRunOnAnEmptyFolderSendsNoDeletion: every file was freed, and the older
+// index records each as missing, so the index run takes the new disk for the folder.
+func TestAnIndexRunOnAnEmptyFolderSendsNoDeletion(t *testing.T) {
+	f, laptop, desktop := withFilmAndSong(t)
+	_, copiesBack := laptop.copiesIndex(t)
+	for rel := range filmAndSong {
+		laptop.frees(t, rel)
+	}
+	copiesBack()
+	laptop.index(t)
+	laptop.replaceDisk(t)
+
+	for range 2 {
+		laptop.syncs(t)
+		desktop.syncs(t)
+	}
+
+	requireEverywhere(t, filmAndSong, f.hub, desktop)
+}
+
 // TestASyncLeavesTheMarkerToWhoeverHoldsTheFolder, as a restore does which is
 // about to note that the folder waits for it.
 func TestASyncLeavesTheMarkerToWhoeverHoldsTheFolder(t *testing.T) {

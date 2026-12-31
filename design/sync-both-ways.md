@@ -712,7 +712,7 @@ Deletions from before a path was agreed never spread. That covers every
 | A file a scan could not read | `index.finalizeMissing` marks nothing unless the whole walk was clean. |
 | A folder that moved | It is deletions at the old paths and new files at the new ones. The hub copies content it has. |
 | A file gone from a keeper | 4.1. |
-| A restore wrote a new marker into an empty folder | The new marker has no `last_offload`, so an index which went back would count as current (2.4). Before it writes the marker, the restore drops the agreements of the rows that the index has as `missing` (`store.ForgetAgreedOnMissing`). A deletion of which no machine had heard then doesn't travel: the file stays on the other machines and stays away here, as "missing, never agreed" (3.2), until a restore names it or another version of it arrives. |
+| A restore or an index run wrote a new marker into a folder without one | The new marker has no `last_offload`, so an index which went back would count as current (2.4). Before it writes the marker, either drops the agreements of the rows that the index has as `missing` (`store.ForgetAgreedOnMissing`). A deletion of which no machine had heard then doesn't travel: the file stays on the other machines and stays away here, as "missing, never agreed" (3.2), until a restore names it or another version of it arrives. |
 
 ### 4.3 Deletions that wait
 
