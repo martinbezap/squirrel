@@ -400,7 +400,7 @@ func TestRunPairRefusesWhenAnotherIsRunning(t *testing.T) {
 	if want := fmt.Sprintf("run=%d", stuckID); !strings.Contains(err.Error(), want) {
 		t.Fatalf("error = %v, want substring %q", err, want)
 	}
-	if want := fmt.Sprintf("`squirrel runs fail %d`", stuckID); !strings.Contains(err.Error(), want) {
+	if want := "wait until it has ended"; !strings.Contains(err.Error(), want) {
 		t.Fatalf("error = %v, want substring %q", err, want)
 	}
 	afterRuns, _ := f.store.ListRuns(context.Background(), store.ListRunsOpts{})

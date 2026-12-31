@@ -35,7 +35,7 @@ func TestMirrorPushKeepsItsTreeWhileItsRunIsEnded(t *testing.T) {
 	var second Report
 	rep, err := f.pushVia(t, Options{}, func(tr transport) transport {
 		return statHook{transport: tr, name: "pics/a.txt", once: &gosync.Once{}, hook: func() {
-			_, abortErr = f.store.AbortRunningRuns(ctx, "an agent started")
+			abortErr = endRunningRuns(ctx, f.store)
 			meanwhile, verifyErr = VerifyRemote(ctx, f.store, f.pair.Destination)
 			second, secondErr = f.push(t, Options{})
 			_, dryErr = f.push(t, Options{DryRun: true})
@@ -72,7 +72,7 @@ func TestMirrorPushThatLostItsRunBeforeItStartedIsRefused(t *testing.T) {
 	var meanwhile gosync.Once
 	rep, err := f.push(t, Options{OnRunID: func(int64) {
 		meanwhile.Do(func() {
-			if _, err := f.store.AbortRunningRuns(context.Background(), "an agent started"); err != nil {
+			if err := endRunningRuns(context.Background(), f.store); err != nil {
 				t.Fatal(err)
 			}
 			f.mustPush(t)

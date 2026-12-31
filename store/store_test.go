@@ -4279,7 +4279,8 @@ func TestMigrateV16RemoteObjectsRebuild(t *testing.T) {
 	}
 }
 
-// olderAuditRun records a running audit walk of a volume, as older versions did.
+// olderAuditRun records an audit walk of a volume, as older versions did, whose
+// process still works.
 func olderAuditRun(t *testing.T, s *Store, volumeID int64) int64 {
 	t.Helper()
 	id, err := s.BeginIndexRun(context.Background(), volumeID, false)
@@ -4288,6 +4289,14 @@ func olderAuditRun(t *testing.T, s *Store, volumeID int64) int64 {
 	}
 	if _, err := s.db.Exec(`UPDATE runs SET kind = ? WHERE id = ?`, RunKindAudit, id); err != nil {
 		t.Fatalf("record run %d as an audit: %v", id, err)
+	}
+	s.releaseRun(id)
+	audit, err := s.GetRun(context.Background(), id)
+	if err == nil {
+		err = s.holdRun(audit)
+	}
+	if err != nil {
+		t.Fatalf("hold audit run %d: %v", id, err)
 	}
 	return id
 }

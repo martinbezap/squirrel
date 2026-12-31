@@ -459,11 +459,9 @@ func (s *scheduler) maybeRunIndex(ctx context.Context, vol *config.Volume, volum
 }
 
 // indexGatePassed evaluates the cadence pre-check for an index kick.
-// The in-flight check that used to live here was a TOCTOU pattern
-// (HasRunningRun + insert) — it has moved into index.Index's atomic
-// BeginIndexRunIfClear gate. A run that loses that gate surfaces here
-// as an index.ErrAlreadyRunning from executeIndex and is logged as
-// scheduler.skipped without going through indexGatePassed.
+// index.Index's atomic BeginIndexRunIfClear gate decides whether another run is
+// in the way. A run that loses it surfaces as an index.ErrAlreadyRunning from
+// executeIndex and is logged as scheduler.skipped.
 func (s *scheduler) indexGatePassed(ctx context.Context, vol *config.Volume, volumeID int64, cadence time.Duration) bool {
 	if cadence > 0 {
 		due, err := s.indexDue(ctx, volumeID, cadence)
@@ -498,8 +496,8 @@ func (s *scheduler) executeIndex(ctx context.Context, vol *config.Volume, volume
 		Shallow: shallow,
 		Ignored: vol.Ignored,
 	})
-	// A polite refusal from the new atomic gate (concurrent CLI invocation,
-	// stale 'running' row) is not an error worth recording
+	// A polite refusal from the atomic gate (a concurrent CLI invocation) is
+	// not an error worth recording
 	// as a failed run — the conflicting run is still progressing and the
 	// next tick re-evaluates fresh.
 	if inFlight, ok := errors.AsType[*index.ErrAlreadyRunning](err); ok {
@@ -578,13 +576,13 @@ func indexRunStatus(rep index.Report, err error) (string, bool) {
 }
 
 // syncInFlight reports whether a sync of this exact (volume, destination) pair
-// is already active — a stale row, a concurrent CLI `squirrel sync`, or (the
+// is already active — a concurrent CLI `squirrel sync`, or (the
 // common case) a dispatch from an earlier tick still working. It consults two
 // sources so neither a not-yet-visible run row nor a just-drained queue slot
 // can fool it: the dispatcher's in-memory queue (set the instant a pair is
 // enqueued, before its run row exists) and the runs table (authoritative once
-// the row is written, and the signal that also catches a stale row or a
-// concurrent CLI sync). The downstream dispatch and sync.RunPair's atomic
+// the row is written, and the signal that also catches a concurrent CLI
+// sync). The downstream dispatch and sync.RunPair's atomic
 // BeginSyncRunIfClear gate remain the final guard against a duplicate run, so
 // this check only needs to be good enough to suppress a redundant pre-sync
 // index. A store error is treated as in-flight so a transient DB hiccup skips
@@ -593,7 +591,7 @@ func (s *scheduler) syncInFlight(ctx context.Context, vol *config.Volume, volume
 	if s.dispatch.inFlight(destName, vol.Name) {
 		return true
 	}
-	running, err := s.store.HasRunningRun(ctx, store.RunKindSync, volumeID, destName)
+	running, err := s.store.HasLiveRun(ctx, store.RunKindSync, volumeID, destName)
 	if err != nil {
 		s.logger.Error("scheduler.error",
 			"kind", "sync", "volume", vol.Name, "destination", destName,

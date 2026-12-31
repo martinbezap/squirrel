@@ -77,7 +77,7 @@ func (r *peerSyncRouter) heldAnswers(ctx context.Context, body syncproto.HeldReq
 	if err != nil {
 		return nil, fmt.Errorf("index of volume %q: %w", body.Volume, err)
 	}
-	freeing, err := r.srv.store.HasRunningRun(ctx, store.RunKindOffload, v.ID, "")
+	freeing, err := r.srv.store.HasLiveRun(ctx, store.RunKindOffload, v.ID, "")
 	if err != nil {
 		return nil, err
 	}

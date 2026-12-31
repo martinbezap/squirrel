@@ -43,29 +43,28 @@ func markInterrupted(ctx context.Context, s *store.Store, volID int64, t *Target
 	}
 	for _, run := range runs {
 		if run.Status == store.RunStatusRunning {
-			abandoned, err := abandonedRun(ctx, s, run.ID)
+			abandoned, err := abandonedRun(ctx, s, run)
 			if err != nil {
 				return err
 			}
 			if !abandoned {
 				continue
 			}
-			t.OpenRun = run.ID
 		}
 		t.Interrupted = true
 	}
 	return nil
 }
 
-// abandonedRun reports whether the run still reads running after no sync was
-// found at work. A sync ends its run before it lets go of its mark, so asked in
-// this order a run that has just ended never counts.
-func abandonedRun(ctx context.Context, s *store.Store, id int64) (bool, error) {
-	if !s.NoSyncWorks() {
+// abandonedRun reports whether the run still reads running after its process
+// was found gone. A process ends its run before it lets go of the run's lock, so
+// asked in this order a run that has just ended never counts.
+func abandonedRun(ctx context.Context, s *store.Store, run store.Run) (bool, error) {
+	if s.RunAlive(run) {
 		return false, nil
 	}
-	run, err := s.GetRun(ctx, id)
-	return run.Status == store.RunStatusRunning, err
+	now, err := s.GetRun(ctx, run.ID)
+	return now.Status == store.RunStatusRunning, err
 }
 
 // newestPush returns the newest of the runs find reports for a target of kind,

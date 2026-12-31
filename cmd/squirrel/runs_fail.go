@@ -13,13 +13,11 @@ import (
 )
 
 // newRunsFailCmd returns the `squirrel runs fail <id>` subcommand. It
-// is the manual recovery path for a row left in status='running' by a
-// crashed sync/index/restore process. Without it the in-progress guard
-// would refuse to start a new run on the same pair until the operator
-// did SQL surgery.
+// is the operator's way to end a row in status='running': of a process that
+// hangs, or of a crashed one before anything else has ended it.
 //
 // No heuristics, no bulk variants. The operator names the exact run id. The run
-// of an offload is refused while an offload or a restore of its folder works.
+// of an offload is refused while its process works.
 // The row is moved to 'failed' via store.FinishRun, but — unlike a real
 // process failure — a 'manual-fail' runs_audit row is also written so a
 // forensic reader can tell an operator recovery from a genuine failure
@@ -90,12 +88,8 @@ func failableRun(ctx context.Context, s *store.Store, runID int64) (store.Run, e
 	if r.Status != store.RunStatusRunning {
 		return r, fmt.Errorf("run %d is already %s, refusing to overwrite", runID, r.Status)
 	}
-	works, err := s.StillOffloading(r)
-	if err != nil {
-		return r, err
-	}
-	if works {
-		return r, fmt.Errorf("run %d is an offload's, and an offload or a restore of its folder, or a sync that fetches files into it, still works; end that process first, then run `squirrel runs fail %d` again", runID, runID)
+	if r.Kind == store.RunKindOffload && s.RunAlive(r) {
+		return r, fmt.Errorf("run %d is an offload's, and its process still works; end that process first, then run `squirrel runs fail %d` again", runID, runID)
 	}
 	return r, nil
 }

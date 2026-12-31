@@ -33,8 +33,8 @@ func TestAgentStartLeavesAWorkingOffloadItsRecord(t *testing.T) {
 	m := newMirrored(t)
 	ctx := context.Background()
 	heldBeforeUnlink(t, func() {
-		reaped, err := m.s.AbortRunningRuns(ctx, "an agent started")
-		if err != nil || len(reaped.Aborted) != 0 || len(reaped.Offloading) != 1 {
+		reaped, err := m.s.AbortDeadRuns(ctx, "an agent started")
+		if err != nil || len(reaped.Aborted) != 0 || len(reaped.Alive) != 1 {
 			t.Errorf("agent start = %+v, %v; want the offload left alone", reaped, err)
 		}
 		if _, err := index.Index(ctx, m.s, m.root, index.Options{Name: volName}); err == nil {

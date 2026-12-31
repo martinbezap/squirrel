@@ -112,7 +112,7 @@ func (f *preStageFixture) indexedPaths(t *testing.T) []string {
 func (f *preStageFixture) restart(t *testing.T) {
 	t.Helper()
 	f.srv.freeFolderLocks()
-	if _, err := f.store.AbortRunningRuns(context.Background(), "killed"); err != nil {
+	if err := endRunningRuns(context.Background(), f.store); err != nil {
 		t.Fatal(err)
 	}
 	srv, err := New(Config{Listen: "127.0.0.1:0", Token: "test-token", Version: "test", Live: f.srv.live}, f.store)

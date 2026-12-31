@@ -32,7 +32,7 @@ func (c *atReadBack) Err() error {
 // start do.
 func endRuns(t *testing.T, s *store.Store) func() {
 	return func() {
-		if _, err := s.AbortRunningRuns(context.Background(), "ended from outside"); err != nil {
+		if err := endRunningRuns(context.Background(), s); err != nil {
 			t.Error(err)
 		}
 	}

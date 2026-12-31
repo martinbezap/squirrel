@@ -180,7 +180,7 @@ func TestStandingVerifyFailuresOfAnAbortedPassWithAFinding(t *testing.T) {
 	s := openTestStore(t)
 	ctx := context.Background()
 	runID := beginVerifyPass(t, s)
-	if _, err := s.AbortRunningRuns(ctx, "reaped"); err != nil {
+	if err := endRunningRuns(ctx, s); err != nil {
 		t.Fatalf("abort: %v", err)
 	}
 	wantStanding(t, s, "")
@@ -189,7 +189,7 @@ func TestStandingVerifyFailuresOfAnAbortedPassWithAFinding(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("audit: %v", err)
 	}
-	if f := wantStanding(t, s, "reaped"); !f.FoundLoss {
+	if f := wantStanding(t, s, "ended from outside"); !f.FoundLoss {
 		t.Errorf("failure = %+v, want the loss", f)
 	}
 }

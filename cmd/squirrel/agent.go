@@ -47,7 +47,7 @@ func runAgent(cmd *cobra.Command) error {
 	defer s.Close()
 
 	logger := slog.New(slog.NewTextHandler(cmd.ErrOrStderr(), &slog.HandlerOptions{Level: slog.LevelInfo}))
-	if err := reapOrphanedRunsAtStartup(cmd.Context(), s, logger); err != nil {
+	if err := reapDeadRunsAtStartup(cmd.Context(), s, logger); err != nil {
 		return err
 	}
 	srv, err := agent.New(buildAgentConfig(cfg, s, logger), s)
@@ -110,24 +110,22 @@ func serveAgent(cmd *cobra.Command, cfg *config.Config, srv *agent.Server, logge
 	return srv.Serve(cmd.Context(), ln)
 }
 
-// reapOrphanedRunsAtStartup transitions any 'running' run left behind by a
-// previously-killed agent to 'aborted' before the schedulers start (#157,
-// F14). A freshly started agent has kicked nothing yet, so every 'running'
-// row necessarily predates it; leaving them would block the run gates
-// forever and render as a live, elapsed-ticking banner in the TUI hours
-// later. The reap is loud — one info line naming the reaped ids — because
-// automatic recovery must never be invisible (ux-principle 5).
-func reapOrphanedRunsAtStartup(ctx context.Context, s *store.Store, logger *slog.Logger) error {
-	reaped, err := s.AbortRunningRuns(ctx, "reaped at agent startup: the agent that owned this run was killed mid-run")
+// reapDeadRunsAtStartup transitions every 'running' run whose process is gone
+// to 'aborted' before the schedulers start (#157, F14), so that it does not
+// render as a live, elapsed-ticking banner in the TUI hours later. The reap is
+// loud — one line naming the reaped ids — because automatic recovery must never
+// be invisible (ux-principle 5).
+func reapDeadRunsAtStartup(ctx context.Context, s *store.Store, logger *slog.Logger) error {
+	reaped, err := s.AbortDeadRuns(ctx, "reaped at agent startup: its process is gone")
 	if err != nil {
-		return fmt.Errorf("reap orphaned runs: %w", err)
+		return fmt.Errorf("reap dead runs: %w", err)
 	}
 	if ids := reaped.Aborted; len(ids) > 0 {
 		logger.Warn("reaped orphaned runs",
 			"count", len(ids), "run_ids", ids, "status", store.RunStatusAborted)
 	}
-	if ids := reaped.Offloading; len(ids) > 0 {
-		logger.Info("left running offloads alone: their processes still work", "run_ids", ids)
+	if ids := reaped.Alive; len(ids) > 0 {
+		logger.Info("left running runs alone: their processes still work", "run_ids", ids)
 	}
 	return nil
 }

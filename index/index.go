@@ -89,9 +89,9 @@ type ErrAlreadyRunning struct {
 }
 
 func (e *ErrAlreadyRunning) Error() string {
-	return fmt.Sprintf("index of %s refused: %s already running (run=%d, started %s); if its process is gone, run `squirrel runs fail %d`",
+	return fmt.Sprintf("index of %s refused: %s already running (run=%d, started %s); wait until it has ended, or end its process, then run the command again",
 		e.Volume, e.Blocker.Kind, e.Blocker.ID,
-		time.Unix(0, e.Blocker.StartedAtNs).UTC().Format(time.RFC3339), e.Blocker.ID)
+		time.Unix(0, e.Blocker.StartedAtNs).UTC().Format(time.RFC3339))
 }
 
 type changeKind int
@@ -342,7 +342,7 @@ func (i *indexer) unlock() {
 // whole volume (#182).
 //
 // The row is written also after Ctrl-C has cancelled the run's context: a run
-// left 'running' holds back later runs on the volume.
+// left 'running' by a process that lives on holds back later runs on the volume.
 func (i *indexer) finishRun(report *Report, fatalErr error) {
 	report.RunID = i.runID
 	if i.opts.DryRun || i.runID == 0 {

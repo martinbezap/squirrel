@@ -314,7 +314,7 @@ func TestAHeldOrKilledVerifyLeavesNoLossSilent(t *testing.T) {
 				held = true
 				f.wantAlarm(t, true)
 				f.ackRefused(t)
-				if _, err := f.store.AbortRunningRuns(context.Background(), "ended from outside"); err != nil {
+				if err := endRunningRuns(context.Background(), f.store); err != nil {
 					t.Fatal(err)
 				}
 				f.mustPush(t)

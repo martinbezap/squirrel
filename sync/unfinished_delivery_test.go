@@ -121,8 +121,7 @@ func TestAPushClaimsNothingOfAReceivedSyncThatHasNotFinished(t *testing.T) {
 			return p.nas.FinishRun(ctx, id, store.RunStatusFailed, "marked failed manually", 0)
 		},
 		"aborted at agent start": func(p *peerWord, _ int64) error {
-			_, err := p.nas.AbortRunningRuns(ctx, "killed")
-			return err
+			return endRunningRuns(ctx, p.nas)
 		},
 		"ended by the next sync": nil,
 	}

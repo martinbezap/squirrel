@@ -617,7 +617,7 @@ func TestVerifyReapedPassLeavesANewerAlarm(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.store.AbortRunningRuns(ctx, "reaped"); err != nil {
+	if err := endRunningRuns(ctx, f.store); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Remove(f.objectPath("a larger file")); err != nil {

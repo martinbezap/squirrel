@@ -630,7 +630,7 @@ func (m *machine) backUp(t *testing.T) (goesBack func()) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = s.Close() })
-		if _, err := s.AbortRunningRuns(t.Context(), "installed again"); err != nil {
+		if err := endRunningRuns(t.Context(), s); err != nil {
 			t.Fatal(err)
 		}
 		m.store = s

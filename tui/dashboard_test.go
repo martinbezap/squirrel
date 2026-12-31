@@ -180,7 +180,7 @@ func TestRenderVolumeCoverageShowsVerifyFailures(t *testing.T) {
 }
 
 func TestRenderVolumeCoverageNamesAnInterruptedSync(t *testing.T) {
-	target := status.TargetStatus{Name: "usb", SyncTarget: true, Interrupted: true, OpenRun: 7, SyncLevel: status.LevelWarn}
+	target := status.TargetStatus{Name: "usb", SyncTarget: true, Interrupted: true, SyncLevel: status.LevelWarn}
 	got := (&dashboardModel{}).renderVolumeCoverage(status.VolumeStatus{Name: "pics", Indexed: true, Targets: []status.TargetStatus{target}})
 	for _, want := range []string{"interrupted", status.InterruptedLabel("pics", target)} {
 		if !strings.Contains(got, want) {

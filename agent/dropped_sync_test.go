@@ -130,7 +130,7 @@ func (p *droppedPair) restartAgent(t *testing.T) {
 	t.Helper()
 	ctx := context.Background()
 	p.agent.freeFolderLocks()
-	if _, err := p.hub.AbortRunningRuns(ctx, "killed"); err != nil {
+	if err := endRunningRuns(ctx, p.hub); err != nil {
 		t.Fatal(err)
 	}
 	p.startAgent(t)

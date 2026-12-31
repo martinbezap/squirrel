@@ -23,7 +23,7 @@ func lockVolume(ctx context.Context, s *store.Store, vol store.Volume) (io.Close
 	}
 	for _, run := range runs {
 		switch {
-		case run.Status != store.RunStatusRunning:
+		case run.Status != store.RunStatusRunning || !s.RunAlive(run):
 		case run.Kind == store.RunKindIndex || run.Kind == store.RunKindAudit:
 			return nil, &ErrAlreadyRunning{Volume: vol.Name, Blocker: run}
 		case run.Kind == store.RunKindSync && run.PeerNodeID.Valid && !run.Shallow.Valid:

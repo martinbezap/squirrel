@@ -259,7 +259,7 @@ func TestEndedRunKeepsTheHubEditInPlace(t *testing.T) {
 	p.edit(t, secondVersion)
 	p.onHub(atVerify, func() {
 		p.hubWrites(t, droppedPath)()
-		if _, err := p.hub.AbortRunningRuns(context.Background(), "ended by hand"); err != nil {
+		if err := endRunningRuns(context.Background(), p.hub); err != nil {
 			t.Fatal(err)
 		}
 	})
