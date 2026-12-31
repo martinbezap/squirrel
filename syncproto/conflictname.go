@@ -59,8 +59,8 @@ func IsConflictNameOf(candidate, name string) bool {
 	return ConflictNameNode(candidate, name) != ""
 }
 
-// ConflictNameNode is the node whose conflict name of name candidate is, on any
-// day, and empty where candidate is none.
+// ConflictNameNode is the node in the label of candidate, where ConflictName
+// gives candidate for name on that node and any day, and empty otherwise.
 func ConflictNameNode(candidate, name string) string {
 	stem, ext := splitName(name)
 	labelled, hasExt := strings.CutSuffix(candidate, ext)
