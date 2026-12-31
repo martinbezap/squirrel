@@ -1346,7 +1346,8 @@ keeper. Nothing else goes away.
   `squirrel replace` before it has synced an edit made on the hub gets a
   conflict. The version from the hub keeps the name, and the report gives the
   command again. The original waits in that laptop's history, and takes the name
-  back with the next sync of another machine that has it.
+  back with the next sync of another machine that has it. Where such a sync
+  comes first, the replacement goes through.
 
 Known limits:
 
