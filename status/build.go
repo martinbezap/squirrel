@@ -245,7 +245,7 @@ func buildTarget(ctx context.Context, s *store.Store, cfg *config.Config, alarmB
 		if lastSync, err = latestSuccessfulSync(ctx, s, in.id, name, ts.Kind); err != nil {
 			return TargetStatus{}, err
 		}
-		if ts.LastSyncAgo, err = coverageAge(ctx, s, ts, lastSync, now); err != nil {
+		if ts.LastSyncAgo, err = coverageAge(ctx, s, in.id, ts, lastSync, now); err != nil {
 			return TargetStatus{}, err
 		}
 		if lastTerminal, err = latestTerminalSync(ctx, s, in.id, name, ts.Kind); err != nil {

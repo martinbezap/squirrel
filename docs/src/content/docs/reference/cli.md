@@ -553,8 +553,9 @@ root. A file that needs another is a finding: the pass names the key, counts the
 file as `lacking_key`, raises the alarm and exits non-zero.
 
 A clean pass with nothing `unchecked` renews the destination's durability
-evidence, and stamps it content-verified for each volume with no file waiting for
-a fingerprint, present or once uploaded. A mismatch **latches a standing alarm**
+evidence, and stamps it content-verified for each volume that synced there since
+the last reset and has no file waiting for a fingerprint, present or once
+uploaded. A mismatch **latches a standing alarm**
 on the destination that survives the run and shows on every surface until it is
 cleared. A copy, object or pack found gone or changed stops counting for [`offload`](#squirrel-offload), and
 its volumes' evidence drops to `presence+size`. A mirror's next push writes the

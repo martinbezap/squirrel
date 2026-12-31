@@ -38,7 +38,9 @@ squirrel destination reset offsite --yes       # actually clear it
 
 After a reset, sync every volume with `--init` to a new root, or to one whose
 files you moved away: they start from the beginning, in any order. A first sync
-that died midway can just be run again.
+that died midway can just be run again. `squirrel verify <destination>` works as
+soon as one volume has synced again: it checks what was sent since the reset, and
+asks for no marker of a volume that hasn't synced since.
 
 It is a **change** command, so it is weighty by design: it prints what it will
 clear, and refuses without `--yes` (or a `--dry-run` preview).

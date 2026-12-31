@@ -105,6 +105,10 @@ func (s *Store) DestinationMayHoldUnrecorded(ctx context.Context, volumeID int64
 	if err != nil {
 		return false, err
 	}
+	_, syncErr := s.LatestSyncSinceReset(ctx, volumeID, destination, PushToDestination)
+	if syncErr != nil && !IsNotFound(syncErr) {
+		return false, fmt.Errorf("lookup syncs of volume %d to %q: %w", volumeID, destination, syncErr)
+	}
 	var may bool
 	err = s.db.QueryRowContext(ctx, `
 		SELECT EXISTS (
@@ -113,14 +117,13 @@ func (s *Store) DestinationMayHoldUnrecorded(ctx context.Context, volumeID int64
 			  AND COALESCE(verify_method, '') NOT IN (?4, ?5, ?6)
 			  AND at_ns > COALESCE((SELECT started_at_ns FROM runs WHERE id = ?3), 0)
 		) OR (
-			EXISTS (SELECT 1 FROM runs WHERE volume_id = ?1 AND destination = ?2 AND id > ?3
-				AND kind = 'sync' AND status = 'success' AND `+PushToDestination.runFilter()+`)
-			AND NOT EXISTS (
+			?7 AND NOT EXISTS (
 				SELECT 1 FROM folders fo JOIN files f ON f.folder_id = fo.id
 				WHERE fo.volume_id = ?1 AND `+uploadRecorded("main", "f.content_id", "?2")+`
 			)
 		)
-	`, volumeID, destination, reset, VerifyMethodPresenceSize, VerifyMethodFingerprint, VerifyMethodPeer).Scan(&may)
+	`, volumeID, destination, reset, VerifyMethodPresenceSize, VerifyMethodFingerprint, VerifyMethodPeer,
+		syncErr == nil).Scan(&may)
 	if err != nil {
 		return false, fmt.Errorf("lookup unrecorded uploads of volume %d to %q: %w", volumeID, destination, err)
 	}

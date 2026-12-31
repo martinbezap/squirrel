@@ -175,9 +175,12 @@ A pass also counts a file as `unchecked`, on any destination, when its record
 changed while the pass ran, for example because a refused sync took away its
 verified mark. The file is left to a later pass.
 
-A pass first reads each volume's `.squirrel-volume` marker and stops, checking
-nothing, when one is missing: an unmounted disk must not read as every copy
-gone. A volume whose copies on a mirror are all recorded as lost may have left
+A pass first reads the `.squirrel-volume` marker of each volume it expects at the
+destination and stops, checking nothing, when one is missing: an unmounted disk
+must not read as every copy gone. These are the volumes with files recorded
+there, and on an encrypted destination also those that synced to it since its
+last [reset](/squirrel/guides/disasters/#resetting-a-wrecked-destination). A
+volume whose copies on a mirror are all recorded as lost may have left
 it, folder and all: a pass without such a volume's marker leaves it out and
 checks the rest. On a mirror that holds no copy at all, the pass stops when none
 of these volumes has its marker. Each pass is recorded as an `audit` run, with
@@ -398,7 +401,9 @@ it.
 The push itself records the durability evidence that
 [`offload`](/squirrel/guides/offloading/) uses. A clean pass confirms it again,
 which counts for
-[evidence staleness](/squirrel/guides/offloading/#evidence-staleness-opt-in). A
+[evidence staleness](/squirrel/guides/offloading/#evidence-staleness-opt-in). After
+a [reset](/squirrel/guides/disasters/#resetting-a-wrecked-destination) it does so
+only for the volumes that have synced again. A
 pass that counted a file as `unchecked` confirms nothing again, so the evidence
 keeps ageing.
 
