@@ -534,6 +534,36 @@ func TestAReplacementWhichAHubFetchedStaysThere(t *testing.T) {
 	}
 }
 
+// TestADatabaseOpenedOnTheHubDuringTheUploadStays at its name until it is closed.
+func TestADatabaseOpenedOnTheHubDuringTheUploadStays(t *testing.T) {
+	f, laptop, _ := archivePair(t)
+	sqlitefilestest.Make(t, laptop.path("cat.db"), "wal", "first")
+	laptop.syncs(t)
+	edit := sqlitefilestest.Open(t, f.hub.path("cat.db"))
+	edit.Run("insert into r values('on the hub')", "pragma wal_checkpoint(truncate)")
+	edit.Close()
+	f.hub.index(t)
+	var program *sqlitefilestest.Program
+	f.during("/v1/sync/content/", func() {
+		program = sqlitefilestest.Open(t, f.hub.path("cat.db"))
+		program.Run("select count(*) from r")
+	})
+	laptop.index(t)
+
+	rep := laptop.sync(t, Options{})
+
+	requireNotRestored(t, rep)
+	if rep.Status != store.RunStatusPartial {
+		t.Errorf("sync = %s, want partial", rep.Status)
+	}
+	requireRows(t, f.hub.path("cat.db"), "first", "on the hub")
+	program.Close()
+	if restored := laptop.syncs(t).NodeRestored; len(restored) != 1 {
+		t.Errorf("restored %+v once the program closed it, want cat.db", restored)
+	}
+	requireRows(t, f.hub.path("cat.db"), "first")
+}
+
 // TestTheReportNamesTheOriginalsWhichAreGone: this machine gave its own away, and
 // the hub changed its copy.
 func TestTheReportNamesTheOriginalsWhichAreGone(t *testing.T) {
