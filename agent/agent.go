@@ -53,6 +53,8 @@ type SyncRunReport struct {
 	Incomplete string
 	// LossWarning says which files a scan of the sync found lost.
 	LossWarning string
+	// Warnings are what else the sync has to say about the folder.
+	Warnings []string
 }
 
 // VerifyRunner is the function shape the scheduler delegates one

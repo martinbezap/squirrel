@@ -44,6 +44,7 @@ func buildSchedulerSyncRunner(live *config.Live, s *store.Store) agent.SyncRunne
 			Incomplete: rep.WhyPartial(),
 
 			LossWarning: rep.LossWarning,
+			Warnings:    rep.Warnings,
 		}
 	}
 }

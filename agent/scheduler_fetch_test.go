@@ -45,3 +45,19 @@ func TestAScheduledSyncFetches(t *testing.T) {
 		t.Errorf("the fetched file's row = %+v, %v, want it present", row, err)
 	}
 }
+
+func TestTheAgentLogsWhatAScheduledSyncWarnsOf(t *testing.T) {
+	f := newSchedulerFixture(t, &config.Volume{Name: "pics", SyncTo: []string{"hub"}, SyncEvery: time.Hour})
+	f.seedFile()
+	f.srv.cfg.SyncRunner = func(context.Context, *config.Volume, string) SyncRunReport {
+		return SyncRunReport{Status: store.RunStatusSuccess, Warnings: []string{"fish.jpg was changed on nas itself"}}
+	}
+	sch := f.scheduler()
+
+	sch.tick(t.Context())
+	sch.dispatch.wait()
+
+	if !f.containsLogLine("level=WARN", "msg=scheduler.warning", "volume=pics", "destination=hub", "fish.jpg was changed on nas itself") {
+		t.Errorf("no line has the warning:\n%s", strings.Join(f.logLines(), "\n"))
+	}
+}
