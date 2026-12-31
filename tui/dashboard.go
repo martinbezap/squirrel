@@ -24,8 +24,9 @@ import (
 //     safe?" panel, from the shared status query layer)
 //   - the most recent terminal runs
 //
-// Data is pulled on each tickMsg via a single SQL pass plus one HTTP probe;
-// both run as Bubble Tea commands so the UI never blocks on I/O.
+// Each tickMsg reads the config file, then pulls data with a single SQL pass
+// plus one HTTP probe; the latter two run as Bubble Tea commands so the UI
+// never waits for the index or the agent.
 type dashboardModel struct {
 	store *store.Store
 	// cfg is the last configuration that loaded, and configErr why the file at

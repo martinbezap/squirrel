@@ -262,8 +262,8 @@ func (s *Store) GetConfigDrift(ctx context.Context) (ConfigDrift, error) {
 	return d, nil
 }
 
-// ReadConfigDrift is GetConfigDrift of the index at path, which it neither
-// creates, migrates nor writes to.
+// ReadConfigDrift is GetConfigDrift of the existing index at path, opened
+// read-only.
 func ReadConfigDrift(ctx context.Context, path string) (ConfigDrift, error) {
 	dsn, err := readOnlyDSN(path)
 	if err != nil {

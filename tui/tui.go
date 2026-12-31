@@ -1,11 +1,10 @@
 // Package tui implements squirrel's terminal UI. It is a view over the local
 // SQLite index (via the store package) that asks the local agent whether it
-// runs. It starts nothing.
+// runs.
 //
 // The TUI follows the Bubble Tea Elm pattern: one root [model] holds the
-// shared state (store handle, config, agent client, terminal size, current
-// screen) and each screen is its own tea.Model embedded into the root and
-// dispatched to on Update/View. A single tick message every pollInterval
+// shared state (terminal size, status bar, current screen) and each screen is
+// its own tea.Model embedded into the root and dispatched to on Update/View. A single tick message every pollInterval
 // drives data refresh; screens declare what they want to fetch in response
 // to the tick and surface the result via screen-specific messages.
 package tui

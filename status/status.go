@@ -206,10 +206,9 @@ func (r Report) NodeLevel() Level {
 // nothing is backing up yet.
 //
 // The agent adopts what it can of an edit on its own (#204), so a standing
-// latch always carries *why* it is still standing: PendingKeys when only
-// process-shaped keys are left, ApplyError when nothing could be applied at
-// all. Both empty means the agent could not reload — an embedder, or a
-// config file it was not started from — and the whole edit awaits a restart.
+// latch always carries *why* it is still standing: PendingKeys for the
+// process-shaped keys that wait for a restart, ApplyError for a file that does
+// not load, or both.
 type ConfigDrift struct {
 	// Path is the config file the running agent loaded.
 	Path string
