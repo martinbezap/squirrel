@@ -418,9 +418,9 @@ func (f *nodeFetch) differingChildren(folders []syncproto.FolderDigest) ([]strin
 
 // agreeBelow notes every file of a folder which is the same on both machines. It
 // reports false where the folder needs a look all the same: this machine offloaded a
-// file there, which the other one had and doesn't have any more.
+// file there, which the other one may have deleted.
 func (f *nodeFetch) agreeBelow(folder string, deep []byte) (bool, error) {
-	if freed, err := f.store.FreedAndAgreed(f.ctx, f.peer(), folder); err != nil || freed {
+	if freed, err := f.store.FreedAndNotDeleted(f.ctx, f.peer(), folder); err != nil || freed {
 		return false, err
 	}
 	files, err := f.store.ListUnagreedBelow(f.ctx, f.peer(), folder, deep)

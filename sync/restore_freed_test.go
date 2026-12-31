@@ -165,6 +165,23 @@ func TestARestoreFromAMachineTakesAFreedFileThatIsBackThere(t *testing.T) {
 	}
 }
 
+// TestADeletionOfAFreedFileIsHeardAfterTheIndexForgot: the laptop's index lost what
+// was agreed, as after a killed offload, before the desktop deleted the film.
+func TestADeletionOfAFreedFileIsHeardAfterTheIndexForgot(t *testing.T) {
+	_, laptop, desktop := withFilmAndSong(t)
+	laptop.frees(t, copiedFilm)
+	laptop.forgets(t)
+	desktop.remove(t, copiedFilm)
+	desktop.syncs(t)
+	laptop.syncs(t)
+
+	if _, err := laptop.restores(t, RestoreOptions{}); err != nil {
+		t.Fatal(err)
+	}
+
+	laptop.requireNothing(t, copiedFilm)
+}
+
 // TestARestoreOfAFolderWithNothingElseLeavesFreedDeletedFilesOut: all of what the
 // index lists was offloaded and deleted elsewhere. A restore from a mirror has
 // nothing to bring, and doesn't take the mirror's tree instead.

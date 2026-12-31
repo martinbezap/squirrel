@@ -378,7 +378,8 @@ with `W'`. The fetch replaces and removes first, then takes.
   hashes (`store.FillUnknownFolderHashes`).
 - **A machine without the file hears of its deletion** where it lists the folder. The
   same file, added there later, then counts as put back. A folder that is the same on
-  both machines is listed only where this one offloaded an agreed file.
+  both machines is listed only where this one offloaded a file which is not
+  agreed as deleted.
 - A deletion that was sent and got no answer stays recorded as sent, while the hub
   still lists the file. The push sends it again.
 - **Recording a deletion**: take the live row out if there is one, write the

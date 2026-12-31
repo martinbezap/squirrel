@@ -165,14 +165,15 @@ func (s *Store) ListGone(ctx context.Context, peer Peer) ([]GoneFile, error) {
 	return gone, nil
 }
 
-// FreedAndAgreed reports whether the folder or one below it has an offloaded file
-// that the peer has too, as far as this machine knows.
-func (s *Store) FreedAndAgreed(ctx context.Context, peer Peer, folder string) (bool, error) {
+// FreedAndNotDeleted reports whether the folder or one below it has an offloaded
+// file which isn't agreed as deleted with the peer, also one about which nothing is
+// agreed.
+func (s *Store) FreedAndNotDeleted(ctx context.Context, peer Peer, folder string) (bool, error) {
 	var found bool
 	err := s.db.QueryRowContext(ctx, `
 		SELECT EXISTS (SELECT 1 FROM `+fileFromJoin+`
-			JOIN agreed_files a ON a.peer_node_id = ?1 AND a.volume_id = fo.volume_id AND a.path = `+pathFromFolderAndName+`
-			WHERE f.status = 'offloaded' AND a.deleted = 0 AND fo.volume_id = ?2
+			LEFT JOIN agreed_files a ON a.peer_node_id = ?1 AND a.volume_id = fo.volume_id AND a.path = `+pathFromFolderAndName+`
+			WHERE f.status = 'offloaded' AND IFNULL(a.deleted, 0) = 0 AND fo.volume_id = ?2
 			  AND (fo.path = ?3 OR (fo.path > ?3 || '/' AND fo.path < ?3 || '0')))`,
 		peer.NodeID, peer.VolumeID, folder).Scan(&found)
 	if err != nil {
