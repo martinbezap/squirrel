@@ -165,8 +165,8 @@ func TestStatusNamesWhatAnArchiveBringsBackAfterTheAgentIndexed(t *testing.T) {
 	runAgentUntilIndexed(t, configPath)
 
 	after, afterErr := statusOf(t, configPath)
-	const line = "  1 edited file and 1 missing in this archive, such as trip/000.jpg: the next sync brings the originals back" +
-		" and keeps your version of the edited one beside it. `squirrel index pics` names them.\n"
+	const line = "  1 edited and 1 missing file(s) in this archive, such as trip/000.jpg: the next sync brings the originals back" +
+		" and keeps your edited versions beside them. `squirrel index pics` names them.\n"
 	requireSays(t, after, line)
 	if strings.Contains(before, "in this archive") || fmt.Sprint(beforeErr) != fmt.Sprint(afterErr) ||
 		before[strings.LastIndex(before, "overall:"):] != after[strings.LastIndex(after, "overall:"):] {

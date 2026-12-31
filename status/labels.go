@@ -328,28 +328,9 @@ func ChangedLabel(v VolumeStatus) string {
 	if !v.Changed.Heard || edited+missing == 0 {
 		return ""
 	}
-	var what, brings string
-	switch {
-	case missing == 0 && edited == 1:
-		what, brings = "1 edited file", "the original back and keeps your version beside it"
-	case missing == 0:
-		what, brings = fmt.Sprintf("%d edited files", edited), "the originals back and keeps your versions beside them"
-	case edited == 0 && missing == 1:
-		what, brings = "1 missing file", "it back"
-	case edited == 0:
-		what, brings = fmt.Sprintf("%d missing files", missing), "them back"
-	case edited == 1:
-		what, brings = fmt.Sprintf("1 edited file and %d missing", missing), "the originals back and keeps your version of the edited one beside it"
-	default:
-		what, brings = fmt.Sprintf("%d edited files and %d missing", edited, missing), "the originals back and keeps your versions beside them"
-	}
-	suchAs, them := ", such as ", "them"
-	if edited+missing == 1 {
-		suchAs, them = ", ", "it"
-	}
 	first := slices.Concat(v.Changed.Edited, v.Changed.Missing)[0]
-	return fmt.Sprintf("%s in this archive%s%s: the next sync brings %s. `squirrel index %s` names %s.",
-		what, suchAs, strings.Map(printableOrSpace, first), brings, v.Name, them)
+	return fmt.Sprintf("%d edited and %d missing file(s) in this archive, such as %s: the next sync brings the originals back and keeps your edited versions beside them. `squirrel index %s` names them.",
+		edited, missing, strings.Map(printableOrSpace, first), v.Name)
 }
 
 // OffloadLabel renders the "N offloadable now" decision-support line
