@@ -84,7 +84,8 @@ func runStatus(cmd *cobra.Command, volume string) error {
 // file that did not load, which only the agent knows: which settings wait for a
 // restart. The index is the one --db names, else the default one, and the latch
 // counts only where it names this file. The path in the file itself is out of
-// reach, so where the default index knows nothing of it, a line asks for --db.
+// reach: without --db, a line asks for it where the default index can't be read
+// or has latched another file. An index with nothing latched prints nothing.
 func printLatchOfUnloadedConfig(cmd *cobra.Command) {
 	configPath, err := cmd.Flags().GetString("config")
 	if err != nil {
