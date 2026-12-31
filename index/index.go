@@ -575,7 +575,7 @@ func (i *indexer) collect() (Report, error) {
 		if r.err != nil {
 			report.Errors++
 			report.ErrorList = append(report.ErrorList, r.err)
-			if !errors.Is(r.err, fs.ErrNotExist) {
+			if !i.vanished(r) {
 				report.Unread = append(report.Unread, r.path)
 			}
 			continue
@@ -649,12 +649,26 @@ func (i *indexer) waitForWalker() error {
 	return fmt.Errorf("walk: %w", err)
 }
 
+// vanished reports whether r failed because its path is gone. A path which its
+// folder still lists is there, although some network shares answer "no such
+// file" when it is opened.
+func (i *indexer) vanished(r resultItem) bool {
+	if !errors.Is(r.err, fs.ErrNotExist) {
+		return false
+	}
+	dir, name := filepath.Split(filepath.Join(i.absRoot, filepath.FromSlash(r.path)))
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return errors.Is(err, fs.ErrNotExist)
+	}
+	return !slices.ContainsFunc(entries, func(e os.DirEntry) bool { return e.Name() == name })
+}
+
 // finalizeMissing flips DB rows in this volume that we did not encounter to
 // status='missing' (or counts what would be flipped, in DryRun mode). It is
 // only safe to call after a fully clean walk: a partial walk (per-file
 // errors) leaves some files un-touched even though they exist on disk, so
-// MarkMissing is skipped and report.Missing stays at zero in that case. The
-// caller surfaces partial-ness via the run's status='partial'.
+// MarkMissing is skipped and report.Missing stays at zero in that case.
 //
 // A brand-new dry-run volume (volumeExists=false) has no rows to flip.
 func (i *indexer) finalizeMissing(report *Report) error {

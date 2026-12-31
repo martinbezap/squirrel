@@ -49,7 +49,7 @@ folded — their change count is unknown, and squirrel does not guess.
 | Status | Meaning |
 |---|---|
 | `running` | In flight. |
-| `success` | Completed, no errors. |
+| `success` | Completed. An index run read every file that didn't vanish while it worked. |
 | `partial` | Completed, but not with every file: an index run couldn't read one, which its error names, some failed, a sync to a machine could not fetch a file, or that machine has [a newer version](/squirrel/guides/peer-sync/#an-old-copy-never-replaces-a-newer-version) of one, or [other edits of it](/squirrel/guides/peer-sync/#the-same-file-edited-on-two-machines). |
 | `failed` | A mid-flight failure. The error is recorded on the row. |
 | `refused` | A preflight refusal: a missing `.squirrel-volume` marker, a format guard, or anything else that stops a sync before it starts, such as a volume `path` in the config that differs from the index. The run row exists so the refusal is visible in the audit trail, `squirrel status` and the TUI, not only on the agent's stderr. A dry run records none, and neither does a sync that another run blocks, or one of a volume that no index run has seen yet. |

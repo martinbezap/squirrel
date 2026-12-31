@@ -89,12 +89,10 @@ of its files is refused, and nothing is recorded as missing: see
 While a sync from another machine is being received into the volume, the command
 is refused: it exits non-zero, records no run and names the sync's run. See
 [indexing beside a sync](/squirrel/guides/indexing/#beside-a-sync-from-another-machine).
-A file or folder that can't be read is skipped. The command names each one, exits
-non-zero and records the run as `partial` with the first of them, so
-[`squirrel status`](#squirrel-status) reads `incomplete` until an index run has read
-everything. No vanished file of the folder is recorded as missing meanwhile. A file
-that only vanished while the run worked is named too, but the run stays `success`, and
-the next run records what is gone.
+A file or folder that
+[can't be read](/squirrel/guides/indexing/#what-cant-be-read) is skipped. The command
+names each one and exits non-zero. It does the same for a file that vanished while the
+run worked, but that run stays `success`, and the next one records what is gone.
 On a machine that others sync to, the command warns about files that are
 [gone from its disk](/squirrel/guides/peer-sync/#a-file-that-vanishes-from-the-hub),
 and names the first.
@@ -230,7 +228,7 @@ docs  /home/you/Documents  [amber]
 overall: amber
 ```
 
-The index line also says whether the last index run read the whole folder. It goes by
+The index line also says whether the last index run got through the whole folder. It goes by
 the last run that ended as `success`, `partial` or `failed`. A run that still works or
 was [`aborted`](/squirrel/concepts/runs/), such as at a restart of the agent, changes
 nothing.
@@ -238,7 +236,7 @@ nothing.
 | `index:` | Level | Meaning |
 |---|---|---|
 | `never indexed` | amber | No index run of the folder has ended yet. |
-| `2h ago` | by the rest | The last index run read everything. |
+| `2h ago` | by the rest | The last index run skipped nothing. The agent's frequent run [doesn't open a file it knows](/squirrel/guides/indexing/#what-cant-be-read). |
 | `2h ago, incomplete: …` | amber | The last index run couldn't read some files or folders. The line names the first three and how many there are. Deletions in this folder wait until they can be read, as no vanished file is recorded as missing meanwhile. |
 | `2h ago, failing: …` | amber | The last index run failed, with this error. The age is that of the last run that got through, or `never indexed`. |
 
@@ -248,7 +246,9 @@ nothing.
 
 A sync still copies what the index holds, so its row can read `ok` beside an amber
 folder. Let the user of `squirrel` read the paths, or take them out of the folder, then
-run `squirrel index <volume>` or wait for the agent's next one. A machine that only
+run `squirrel index <volume>` or wait for the agent's next one. The root of a disk also
+holds folders of the system that nobody may read, such as `.Trashes`: use a folder below
+it as the volume. A machine that only
 receives syncs indexes on its own only with `index_every` or `full_index_every`:
 without one, its folders read `never indexed` until you run `squirrel index` once.
 

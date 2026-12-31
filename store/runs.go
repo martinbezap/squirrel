@@ -26,7 +26,7 @@ const (
 )
 
 // Run statuses. A run begins in 'running' and is moved to a terminal state by
-// FinishRun. 'partial' means the walk completed but some files errored.
+// FinishRun. 'partial' means the run completed, but not with every file.
 // 'refused' means a preflight safety gate declined before the operation
 // began — a missing/mismatched volume marker, a layout guard — so the refusal reaches the
 // audit trail instead of living only in a caller's error (#157, F26). It is

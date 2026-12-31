@@ -152,11 +152,12 @@ func (m *volumesModel) formatLast(volID int64, kind string, now time.Time) strin
 // formatIndex renders the state of the index of a folder where it is incomplete
 // or failing, and the age of its last index otherwise.
 func (m *volumesModel) formatIndex(volID int64, now time.Time) string {
+	amber := lipgloss.NewStyle().Foreground(levelColour(status.LevelWarn))
 	switch m.indexByVol[volID].State {
 	case status.IndexIncomplete:
-		return "incomplete"
+		return amber.Render("incomplete")
 	case status.IndexFailing:
-		return "failing"
+		return amber.Render("failing")
 	}
 	return m.formatLast(volID, store.RunKindIndex, now)
 }

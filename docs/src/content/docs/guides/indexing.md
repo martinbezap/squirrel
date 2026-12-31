@@ -40,8 +40,12 @@ default `.DS_Store`.
 A file or folder without read permission is skipped, and the run ends `partial` with
 the names in its error. A [sync](/squirrel/guides/syncing/) still copies the rest.
 [`squirrel status`](/squirrel/reference/cli/#squirrel-status) reads amber and names
-them until an index run has read everything, and no vanished file of the folder is
+them until an index run has skipped nothing, and no vanished file of the folder is
 recorded as missing meanwhile. The agent's log names them in an `index.unread` line.
+
+The agent's frequent index run doesn't open a file whose size and time are as it knows
+them. So it doesn't notice that such a file can't be read any more, and `status` is
+green again after it. `squirrel index` and a run of `full_index_every` open every file.
 
 ## Flags
 
