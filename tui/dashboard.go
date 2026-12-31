@@ -108,7 +108,6 @@ func newDashboardModel(s *store.Store, cfg *config.Config) *dashboardModel {
 
 // Init counts after the fetch, so that the first screen waits for no count.
 func (m *dashboardModel) Init() tea.Cmd {
-	m.readConfig()
 	return tea.Batch(tea.Sequence(m.fetchData(), m.countFiles()), m.probeAgent())
 }
 

@@ -135,7 +135,7 @@ the TLS pair, `auth.token`, `auth.peers`, `scan_interval`,
 listener or an armed loop. Those latch a standing state that **names
 them**, so the operator is told "`agent.auth.token` needs a restart",
 not "something changed"; a file that no longer loads latches the parse
-error instead and leaves the running agent entirely untouched. The
+error beside them and leaves the running agent entirely untouched. The
 principle the original finding was measured against —
 `ux-principles.md` §1, no routine action typed by hand — holds: a
 config edit is no longer a routine restart, and the one class that

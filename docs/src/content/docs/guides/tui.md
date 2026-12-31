@@ -89,8 +89,9 @@ current.
 The coverage panel and
 [`squirrel status`](/squirrel/reference/cli/#squirrel-status) render the same
 facts from the same query layer and go by the same config file, so a headless box
-and a TUI never disagree about a file that loads. While it does not, `status`
-fails with the reason, and the window goes on with the last config that loaded.
+and a TUI never disagree about a file that loads, as long as they use the same
+index. While it does not load, `status` fails with the reason, and the window goes
+on with the last config that loaded.
 Use `status` when you want an exit code; use the TUI when you want to look.
 
 ## Other tabs
