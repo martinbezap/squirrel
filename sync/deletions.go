@@ -334,8 +334,8 @@ func (f *nodeFetch) compareLastOffload() error {
 		}
 	}
 	if older {
-		f.report.Warnings = append(f.report.Warnings, "the index of this machine is older than the last offload of the folder: "+
-			"files deleted here since then are not deleted elsewhere")
+		f.report.Warnings = append(f.report.Warnings, "the index of this machine does not show the end of the last offload of the folder: "+
+			"files deleted here and not synced yet are not deleted elsewhere")
 	}
 	return nil
 }

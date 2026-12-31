@@ -156,6 +156,11 @@ func (r Run) NoOp() bool {
 	return r.FileCount == 0
 }
 
+// Finished reports whether the process of the run recorded its end.
+func (r Run) Finished() bool {
+	return r.Status != RunStatusRunning && r.Status != RunStatusAborted
+}
+
 // BeginRun records the start of a sync or restore run and returns its
 // id. Callers must pair it with FinishRun (typically via defer with an
 // error pointer or an explicit terminal call). volumeID must reference
