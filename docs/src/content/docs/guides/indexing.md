@@ -20,6 +20,8 @@ Re-running `squirrel index` updates the index incrementally:
 - new files are **added**,
 - modified files are **re-hashed**,
 - files no longer on disk are flagged as **missing** — rows are **not** deleted.
+  While a [restore of the folder is unfinished](/squirrel/guides/restore/#a-restore-that-didnt-finish),
+  none is.
 
 When content at a path changes, the prior row is flipped to `superseded` and a
 new row inserted; the old hash is never rewritten in place. This is the
