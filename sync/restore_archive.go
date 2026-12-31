@@ -165,7 +165,7 @@ type packMemberRestore struct {
 // summary when individual contents failed; the caller derives the run's
 // terminal status from rep.Transfer.
 func (ar *archiveRestore) run(ctx context.Context, rep *Report) error {
-	contents, err := ar.resolveContents(ctx)
+	contents, err := ar.resolveContents(ctx, rep)
 	if err != nil {
 		return err
 	}
@@ -202,14 +202,15 @@ func (ar *archiveRestore) run(ctx context.Context, rep *Report) error {
 
 // resolveContents lists the paths to restore from the local index and
 // folds them into one restoreContent per hash (dedup).
-func (ar *archiveRestore) resolveContents(ctx context.Context) ([]restoreContent, error) {
-	rows, err := rowsToRestore(ctx, ar.store, ar.volID, ar.named)
+func (ar *archiveRestore) resolveContents(ctx context.Context, rep *Report) ([]restoreContent, error) {
+	found, err := rowsToRestore(ctx, ar.store, ar.volID, ar.named)
 	if err != nil {
 		return nil, err
 	}
+	warnDeletedElsewhere(rep, ar.vol.Name, found.left)
 	byContent := map[int64]int{} // content id -> index into out
 	var out []restoreContent
-	for _, r := range rows {
+	for _, r := range found.rows {
 		if idx, ok := byContent[r.ContentID]; ok {
 			out[idx].paths = append(out[idx].paths, restorePath{rel: r.Path, mtimeNs: r.MtimeNs})
 			continue

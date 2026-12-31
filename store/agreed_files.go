@@ -40,6 +40,31 @@ func (s *Store) GetAgreed(ctx context.Context, peer Peer, path string) (Agreemen
 	return a, nil
 }
 
+// ListAgreedOnOffloaded returns, by path, what is agreed with each peer about the
+// offloaded files of the volume.
+func (s *Store) ListAgreedOnOffloaded(ctx context.Context, volumeID int64) (map[string][]Agreement, error) {
+	type agreedAt struct {
+		path string
+		Agreement
+	}
+	rows, err := queryRows(ctx, s.db, `
+		SELECT a.path, a.blake3, a.deleted FROM `+fileFromJoin+`
+		JOIN agreed_files a ON a.volume_id = fo.volume_id AND a.path = `+pathFromFolderAndName+`
+		WHERE fo.volume_id = ? AND f.status = 'offloaded'`,
+		func(row rowScanner) (agreedAt, error) {
+			var a agreedAt
+			return a, row.Scan(&a.path, &a.Blake3, &a.Deleted)
+		}, volumeID)
+	if err != nil {
+		return nil, fmt.Errorf("list what is agreed on the offloaded files: %w", err)
+	}
+	agreed := map[string][]Agreement{}
+	for _, a := range rows {
+		agreed[a.path] = append(agreed[a.path], a.Agreement)
+	}
+	return agreed, nil
+}
+
 // Agree records the files as agreed with the peer.
 func (s *Store) Agree(ctx context.Context, peer Peer, files []AgreedFile) error {
 	return s.agree(ctx, peer, files, false)

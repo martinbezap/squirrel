@@ -50,7 +50,7 @@ func (pr *peerRestore) addDeleted(rep *Report, wanted []peerFile, listed []liste
 			if !taken[f.rel] {
 				wanted = append(wanted, f)
 			}
-		} else if named.Covers(f.rel) {
+		} else if named.Covers(f.rel) && !slices.Contains(pr.left, f.rel) {
 			stay = append(stay, f.rel)
 		}
 	}

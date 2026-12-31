@@ -676,28 +676,42 @@ func restoreInto(ctx context.Context, s *store.Store, vol *config.Volume, opts R
 	return pull(run)
 }
 
+// restoreRows is what a restore from a destination brings by the index.
+type restoreRows struct {
+	rows []store.PathDelta
+	// indexed is set where the index has a row to go by. Without one a mirror is
+	// walked.
+	indexed bool
+	// left names the freed files which were deleted elsewhere.
+	left []string
+}
+
 // rowsToRestore lists the index rows that a restore from a destination goes by:
-// those which named takes, and that of each named file recorded as missing. It
-// returns none, and no error, where the index has no row to go by, which leaves
-// a mirror to be walked.
-func rowsToRestore(ctx context.Context, s *store.Store, volumeID int64, named pathselect.Selection) ([]store.PathDelta, error) {
+// those which named takes, without those which leaveDeletedElsewhere takes out,
+// and that of each named file recorded as missing.
+func rowsToRestore(ctx context.Context, s *store.Store, volumeID int64, named pathselect.Selection) (restoreRows, error) {
 	rows, err := s.ListRestorableContent(ctx, volumeID)
 	if err != nil {
-		return nil, fmt.Errorf("list restorable content: %w", err)
+		return restoreRows{}, fmt.Errorf("list restorable content: %w", err)
 	}
-	indexed := len(rows) > 0
+	out := restoreRows{indexed: len(rows) > 0}
 	rows = slices.DeleteFunc(rows, func(r store.PathDelta) bool { return !named.Takes(r.Path) })
+	out.rows, out.left, err = leaveDeletedElsewhere(ctx, s, volumeID, named, rows, func(store.PathDelta) bool { return false })
+	if err != nil {
+		return restoreRows{}, err
+	}
 	gone, err := namedAndGone(ctx, s, volumeID, named)
 	if err != nil {
-		return nil, err
+		return restoreRows{}, err
 	}
 	for _, file := range gone {
-		rows = append(rows, store.PathDelta{Path: file.Path, ContentID: file.ContentID, Blake3: file.Blake3, SizeBytes: file.SizeBytes, MtimeNs: file.MtimeNs})
+		out.rows = append(out.rows, store.PathDelta{Path: file.Path, ContentID: file.ContentID, Blake3: file.Blake3, SizeBytes: file.SizeBytes, MtimeNs: file.MtimeNs})
 	}
-	if !indexed && len(rows) == 0 {
-		return nil, nil
+	out.indexed = out.indexed || len(out.rows) > 0
+	if !out.indexed {
+		return out, nil
 	}
-	return rows, namedNothing(named)
+	return out, namedNothing(named)
 }
 
 // namedAndGone takes the named files that are missing here, or were deleted on

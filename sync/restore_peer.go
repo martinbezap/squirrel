@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -47,6 +48,9 @@ type peerRestore struct {
 	// of them which this restore brings back.
 	deleted []peerFile
 	putBack []peerFile
+	// left names the freed files which this restore leaves out, as they were
+	// deleted elsewhere.
+	left []string
 	// lastSent and lastReceived are the numbers of the last sync which the machine
 	// got from this one, as this one and the machine counted it.
 	lastSent, lastReceived int64
@@ -182,7 +186,7 @@ func (pr *peerRestore) selectFiles(ctx context.Context, rep *Report, listed []li
 		}
 		return pr.addDeleted(rep, wanted, listed), namedNothing(pr.run.named)
 	}
-	wanted, at, live, err := pr.selectIndexed(ctx)
+	wanted, at, live, err := pr.selectIndexed(ctx, listed)
 	if err != nil {
 		return nil, err
 	}
@@ -216,6 +220,7 @@ func (pr *peerRestore) selectFiles(ctx context.Context, rep *Report, listed []li
 		return nil, err
 	}
 	pr.warnNotTaken(rep, missing, leftOut, otherContent)
+	pr.warnLeft(rep, wanted)
 	return wanted, namedNothing(pr.run.named)
 }
 
@@ -241,22 +246,41 @@ func (pr *peerRestore) warnNotTaken(rep *Report, missing, leftOut, otherContent 
 }
 
 // selectIndexed picks what the index has as present or offloaded, and says where in
-// wanted each path is. live is the index row of each path.
-func (pr *peerRestore) selectIndexed(ctx context.Context) (wanted []peerFile, at map[string]int, live map[string]store.FileRow, err error) {
+// wanted each path is. live is the index row of each path. Of the offloaded files
+// which were deleted elsewhere, it takes those which the machine has in listed.
+func (pr *peerRestore) selectIndexed(ctx context.Context, listed []listedFile) (wanted []peerFile, at map[string]int, live map[string]store.FileRow, err error) {
 	rows, err := pr.store.ListRestorableContent(ctx, pr.run.volID)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	rows = slices.DeleteFunc(rows, func(r store.PathDelta) bool {
+		return !pr.run.named.Takes(r.Path) || r.Status == store.StatusPresent && pr.leavesIgnored(r.Path)
+	})
+	there := make(map[string][]byte, len(listed))
+	for _, f := range listed {
+		there[f.rel] = f.digest
+	}
+	rows, pr.left, err = leaveDeletedElsewhere(ctx, pr.store, pr.run.volID, pr.run.named, rows, func(r store.PathDelta) bool {
+		return bytes.Equal(there[r.Path], r.Blake3)
+	})
 	if err != nil {
 		return nil, nil, nil, err
 	}
 	at = make(map[string]int, len(rows))
 	for _, r := range rows {
-		if !pr.run.named.Takes(r.Path) || r.Status == store.StatusPresent && pr.leavesIgnored(r.Path) {
-			continue
-		}
 		at[r.Path] = len(wanted)
 		wanted = append(wanted, peerFile{rel: r.Path, digest: r.Blake3, size: r.SizeBytes, mtimeNs: r.MtimeNs})
 	}
 	live, err = pr.store.LoadVolumeIndex(ctx, pr.run.volID)
 	return wanted, at, live, err
+}
+
+// warnLeft warns of the files in left which no deleted file of the machine's list
+// brings back after all.
+func (pr *peerRestore) warnLeft(rep *Report, wanted []peerFile) {
+	warnDeletedElsewhere(rep, pr.vol.Name, slices.DeleteFunc(pr.left, func(rel string) bool {
+		return slices.ContainsFunc(wanted, func(f peerFile) bool { return f.rel == rel })
+	}))
 }
 
 // leavesIgnored reports whether rel has an ignored name, or is a -wal or -shm

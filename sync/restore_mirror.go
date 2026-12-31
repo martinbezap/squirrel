@@ -60,12 +60,13 @@ func restoreMirror(ctx context.Context, s *store.Store, vol *config.Volume, dest
 }
 
 func (mr *mirrorRestore) run(ctx context.Context, rep *Report) error {
-	rows, err := rowsToRestore(ctx, mr.store, mr.volID, mr.named)
+	found, err := rowsToRestore(ctx, mr.store, mr.volID, mr.named)
 	if err != nil {
 		return err
 	}
-	if len(rows) > 0 {
-		mr.restoreIndexed(ctx, rep, rows)
+	warnDeletedElsewhere(rep, mr.vol.Name, found.left)
+	if found.indexed {
+		mr.restoreIndexed(ctx, rep, found.rows)
 	} else if err := mr.restoreWalked(ctx, rep); err != nil {
 		return err
 	}
