@@ -35,10 +35,8 @@ func HumanAge(d time.Duration) string {
 	}
 }
 
-// IndexLabel renders a volume's index freshness, what is wrong with its
-// folder, or the never-indexed gap
-// (friction-log F4 — a configured-but-unindexed volume must say so, not
-// render blank).
+// IndexLabel renders a volume's index freshness and state, or what is wrong
+// with its folder. A configured-but-unindexed volume says so.
 func IndexLabel(v VolumeStatus) string {
 	if v.IndexedPath != "" {
 		return fmt.Sprintf("folder is at %q in the index but config says %q: index, sync and offload refuse it until `path` is %q again",
@@ -53,10 +51,18 @@ func IndexLabel(v VolumeStatus) string {
 	if v.MarkerVolume != "" {
 		return fmt.Sprintf("folder is marked as volume %q", v.MarkerVolume)
 	}
-	if !v.Indexed || v.LastIndexAgo == nil {
-		return "never indexed"
+	age := "never indexed"
+	if v.LastIndexAgo != nil {
+		age = HumanAge(*v.LastIndexAgo) + " ago"
 	}
-	return HumanAge(*v.LastIndexAgo) + " ago"
+	reason := strings.Map(printableOrSpace, v.Index.Reason)
+	switch v.Index.State {
+	case IndexIncomplete:
+		return fmt.Sprintf("%s, incomplete: %s; deletions in this folder wait until they can be read", age, reason)
+	case IndexFailing:
+		return fmt.Sprintf("%s, failing: %s", age, reason)
+	}
+	return age
 }
 
 // RoleLabel names why a target is in the grid: a sync destination, an

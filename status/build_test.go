@@ -123,7 +123,7 @@ func TestBuildFullyDurable(t *testing.T) {
 		t.Fatalf("volumes = %d, want 1", len(rep.Volumes))
 	}
 	vs := rep.Volumes[0]
-	if !vs.Indexed || vs.LastIndexAgo == nil {
+	if vs.Index.State != IndexComplete || vs.LastIndexAgo == nil {
 		t.Fatalf("volume not indexed/aged: %+v", vs)
 	}
 	if len(vs.Targets) != 1 {
@@ -331,7 +331,7 @@ func TestBuildNeverIndexed(t *testing.T) {
 		t.Fatalf("Build: %v", err)
 	}
 	vs := rep.Volumes[0]
-	if vs.Indexed {
+	if vs.Index.State != IndexNever {
 		t.Errorf("volume should not be indexed")
 	}
 	if len(vs.Targets) != 1 || vs.Targets[0].Kind != KindNode {
@@ -358,7 +358,7 @@ func TestBuildNeverIndexedReportsPolicy(t *testing.T) {
 		t.Fatalf("Build: %v", err)
 	}
 	vs := rep.Volumes[0]
-	if vs.Indexed {
+	if vs.Index.State != IndexNever {
 		t.Errorf("volume should not be indexed")
 	}
 	if !vs.Offload.Applicable {

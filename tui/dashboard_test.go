@@ -169,7 +169,7 @@ func TestRenderVolumeCoverageShowsVerifyFailures(t *testing.T) {
 		{Destination: "old-disk", Ago: time.Hour, Reason: "no route to host"},
 	}
 	volume := status.VolumeStatus{
-		Name: "pics", Indexed: true, VerifyFailures: failures,
+		Name: "pics", Index: status.Index{State: status.IndexComplete}, VerifyFailures: failures,
 		Targets: []status.TargetStatus{{Name: "usb", SyncTarget: true, VerifyFailed: true, SyncLevel: status.LevelWarn}},
 	}
 	got := (&dashboardModel{}).renderVolumeCoverage(volume)
@@ -182,7 +182,7 @@ func TestRenderVolumeCoverageShowsVerifyFailures(t *testing.T) {
 
 func TestRenderVolumeCoverageNamesAnInterruptedSync(t *testing.T) {
 	target := status.TargetStatus{Name: "usb", SyncTarget: true, Interrupted: true, OpenRun: 7, SyncLevel: status.LevelWarn}
-	got := (&dashboardModel{}).renderVolumeCoverage(status.VolumeStatus{Name: "pics", Indexed: true, Targets: []status.TargetStatus{target}})
+	got := (&dashboardModel{}).renderVolumeCoverage(status.VolumeStatus{Name: "pics", Index: status.Index{State: status.IndexComplete}, Targets: []status.TargetStatus{target}})
 	for _, want := range []string{"interrupted", status.InterruptedLabel("pics", target)} {
 		if !strings.Contains(got, want) {
 			t.Errorf("block missing %q:\n%s", want, got)

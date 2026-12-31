@@ -229,12 +229,9 @@ type ConfigDrift struct {
 type VolumeStatus struct {
 	Name string
 	Path string
-	// Indexed is true when the volume has a row in the local index (it has
-	// been indexed at least once). A configured-but-never-indexed volume is
-	// Indexed=false with no targets carrying run history — the F4 "a freshly
-	// configured machine reports nothing" gap, surfaced as amber rather than
-	// a blank screen.
-	Indexed bool
+	// Index is the state of the volume's index. Any but IndexComplete is amber,
+	// so that a freshly configured machine reports more than a blank screen.
+	Index Index
 	// volumeID is the volume's row in the index, zero until it is indexed.
 	volumeID int64
 	// FolderMissing is true when nothing is at Path.
@@ -247,8 +244,8 @@ type VolumeStatus struct {
 	// IndexedPath is the path the index has for the volume, when the config
 	// names another one.
 	IndexedPath string
-	// LastIndexAgo is the age of the most recent successful index run, or
-	// nil when the volume has never been indexed.
+	// LastIndexAgo is the age of the most recent successful or partial index
+	// run, or nil when there is none.
 	LastIndexAgo *time.Duration
 	Targets      []TargetStatus
 	// Fleet is every other place the volume lives — peer nodes and
@@ -286,13 +283,13 @@ type VolumeStatus struct {
 }
 
 // Level is the worst level across the volume's targets and fleet places,
-// escalated to amber when the volume has never been indexed, its folder is not
+// escalated to amber when the volume's index is not complete, its folder is not
 // the one that was indexed, a verify failure stands or a freed file has no
 // proven copy and no tombstone, or deletions wait for a person. A volume without a
 // current count of its files is never green.
 func (v VolumeStatus) Level() Level {
 	l := LevelNeutral
-	if !v.Indexed || v.folderLost() || len(v.VerifyFailures) > 0 || v.Unheld > 0 || len(v.Waiting) > 0 {
+	if v.Index.State != IndexComplete || v.folderLost() || len(v.VerifyFailures) > 0 || v.Unheld > 0 || len(v.Waiting) > 0 {
 		l = LevelWarn
 	}
 	for _, t := range v.Targets {

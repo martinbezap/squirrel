@@ -142,12 +142,15 @@ func buildVolume(ctx context.Context, s *store.Store, cfg *config.Config, self s
 	if err != nil {
 		return VolumeStatus{}, fmt.Errorf("look up volume %q: %w", vol.Name, err)
 	}
-	vs.Indexed, vs.volumeID = true, dbVol.ID
+	vs.volumeID = dbVol.ID
 	if dbVol.Path != vol.Path {
 		vs.IndexedPath = dbVol.Path
 	}
 	vs.LastIndexAgo, err = lastIndexAge(ctx, s, dbVol.ID, now)
 	if err != nil {
+		return VolumeStatus{}, err
+	}
+	if vs.Index, err = ReadIndex(ctx, s, dbVol.ID); err != nil {
 		return VolumeStatus{}, err
 	}
 	markerErr := volmark.Validate(vol.Path, vol.Name)
