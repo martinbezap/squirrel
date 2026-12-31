@@ -47,9 +47,9 @@ The agent requires an `[agent]` block in config.
   destinations on its `pull_durability_every` cadence, independent of any sync,
   so [`status`](/squirrel/reference/cli/#squirrel-status) on a receive-only node
   stays current unattended.
-- **HTTP server** — exposes a health endpoint, serves peer syncs, and drives
-  the state the [TUI](/squirrel/guides/tui/) reads. Only when
-  `[agent] listen` is set (see below).
+- **HTTP server** — exposes a health endpoint, which the
+  [TUI](/squirrel/guides/tui/) asks whether the agent runs, and serves peer
+  syncs. Only when `[agent] listen` is set (see below).
 - **Config reload** — notices when the config file on disk stops matching the
   one it is running, applies what it can without a restart, and says on every
   surface which part of the edit a restart still owes (see below).
@@ -128,7 +128,10 @@ config on disk has changed; the agent applied what it could and agent.auth.token
 
 That latch stands until you restart — or until the file's process-shaped keys go
 back to what the running process actually bound, which is what happens if you
-rotate a credential and then think better of it.
+rotate a credential and then think better of it. A save that does not load, and
+its repair, leave it standing: the agent compares what it started with to the
+last file that loaded. If it can't write the latch to the index, it writes it at
+its next check.
 
 ### A config that will not load never reaches the agent
 
@@ -139,6 +142,9 @@ running the last configuration it knows works, and the latch says why.
 ```
 config on disk has changed but could not be applied (parse …: …); the agent is still running the last config it loaded
 ```
+
+When a restart is owed as well, the same line goes on with
+`, and agent.auth.token still need a restart`.
 
 Fix the file and the next check picks it up. A reload can never wedge the agent,
 which is exactly why it is safe to do automatically.

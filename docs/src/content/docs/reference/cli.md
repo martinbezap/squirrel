@@ -362,7 +362,10 @@ config on disk has changed; the agent applied what it could and agent.auth.token
 ```
 
 The same line reports an edit the agent could not adopt at all — a file that no
-longer parses — in which case it is still running the last config it loaded.
+longer parses — in which case it is still running the last config it loaded, and
+names the keys that wait for a restart beside it. `status` cannot report on the
+volumes of such a file: it fails with the reason, and prints that line first where
+it finds the index without the file, at the default path or with `--db`.
 
 A config with an [encrypted destination or a key file](#squirrel-key) can add
 lines above the grid too. These hold the report at amber, on every scope: the
@@ -1465,7 +1468,8 @@ the flattened DDL.
 squirrel tui
 ```
 
-No arguments, no flags. Always opens the TUI regardless of TTY state. See
+No arguments, no flags. Always opens the TUI regardless of TTY state. It reads
+the config file again at each refresh of the dashboard. See
 [Terminal UI](/squirrel/guides/tui/).
 
 ---
