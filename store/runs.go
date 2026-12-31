@@ -918,6 +918,20 @@ func (s *Store) LatestSuccessfulSyncRun(ctx context.Context, volumeID int64, des
 	return scanRun(row.Scan)
 }
 
+// LatestSuccessfulSyncSinceReset is LatestSuccessfulSyncRun, or sql.ErrNoRows
+// when that run is older than the last reset of destination.
+func (s *Store) LatestSuccessfulSyncSinceReset(ctx context.Context, volumeID int64, destination string, to PushKind) (Run, error) {
+	reset, err := s.LatestDestinationResetRunID(ctx, destination)
+	if err != nil {
+		return Run{}, err
+	}
+	run, err := s.LatestSuccessfulSyncRun(ctx, volumeID, destination, to)
+	if err == nil && run.ID < reset {
+		return Run{}, sql.ErrNoRows
+	}
+	return run, err
+}
+
 // FirstSyncEndedAfter returns when, in nanoseconds, the volume's first
 // successful sync to the destination later than the run afterRunID ended, or
 // sql.ErrNoRows.
