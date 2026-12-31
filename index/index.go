@@ -6,10 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -63,6 +66,9 @@ type Report struct {
 	// ErrorList contains the actual errors. Callers (CLI, tests) decide how
 	// to surface them; this package never writes to os.Stderr directly.
 	ErrorList []error
+	// Unread are the paths, from the folder's root, which the run could not
+	// read. A file or folder which vanished while the run worked is left out.
+	Unread []string
 	// RunID is the runs.id this invocation wrote to. Zero in DryRun mode
 	// (which never inserts a row). Exposed so callers can correlate
 	// the report with a runs row without a follow-up lookup.
@@ -114,6 +120,8 @@ type workItem struct {
 type resultItem struct {
 	row  store.FileRow
 	kind changeKind
+	// path is where err happened, from the folder's root.
+	path string
 	err  error
 }
 
@@ -130,6 +138,30 @@ func (r Report) LossWarning(volume string) string {
 	return fmt.Sprintf("files of %s are gone from this disk without `squirrel delete`: %q%s. "+
 		"A file of the folder comes back with the next sync of a machine that has it, an old version in .squirrel-history does not, "+
 		"and `squirrel status` keeps the warning", volume, r.Lost[0], more)
+}
+
+// maxUnreadNames is how many paths an UnreadWarning names.
+const maxUnreadNames = 3
+
+// UnreadWarning says which paths the run could not read, empty where it read
+// them all. It is the error text of a partial run.
+func (r Report) UnreadWarning() string {
+	if len(r.Unread) == 0 {
+		return ""
+	}
+	sorted := slices.Sorted(slices.Values(r.Unread))
+	names := make([]string, min(len(sorted), maxUnreadNames))
+	for i := range names {
+		names[i] = strconv.Quote(sorted[i])
+	}
+	list := strings.Join(names, ", ")
+	if more := len(sorted) - len(names); more > 0 {
+		list += fmt.Sprintf(" and %d more", more)
+	}
+	if len(sorted) == 1 {
+		return "couldn't read 1 path: " + list
+	}
+	return fmt.Sprintf("couldn't read %d paths: %s", len(sorted), list)
 }
 
 // Index walks root, hashes regular files, and updates s. Paths are stored
@@ -330,10 +362,9 @@ func (i *indexer) unlock() {
 
 // finishRun closes out the runs row for this invocation. It is a no-op in
 // DryRun mode. The terminal status is derived from the fatal error (if any)
-// and the per-file error count: a fatal failure yields 'failed', per-file
-// errors with a clean walk yield 'partial', and an entirely clean run yields
-// 'success'. A fatal failure of a cancelled run yields 'aborted', which leaves
-// its cadence window open.
+// and the unread paths: a fatal failure yields 'failed', a path which could not
+// be read yields 'partial', and any other run yields 'success'. A fatal failure
+// of a cancelled run yields 'aborted', which leaves its cadence window open.
 //
 // file_count is everything the walk considered; changed_count narrows that
 // to the observations this run actually recorded — a new path, a path whose
@@ -367,8 +398,8 @@ func runStatus(report *Report, fatalErr error) (string, string) {
 	if fatalErr != nil {
 		return store.RunStatusFailed, fatalErr.Error()
 	}
-	if report.Errors > 0 {
-		return store.RunStatusPartial, ""
+	if len(report.Unread) > 0 {
+		return store.RunStatusPartial, report.UnreadWarning()
 	}
 	return store.RunStatusSuccess, ""
 }
@@ -408,7 +439,7 @@ func (i *indexer) startWalker() {
 // and hands the rest off to the worker pool via the work channel.
 func (i *indexer) visit(path string, d os.DirEntry, walkErr error) error {
 	if walkErr != nil {
-		i.sendErr(fmt.Errorf("walk %s: %w", path, walkErr))
+		i.sendErr(path, fmt.Errorf("walk %s: %w", path, walkErr))
 		if d != nil && d.IsDir() {
 			return filepath.SkipDir
 		}
@@ -434,12 +465,12 @@ func (i *indexer) visit(path string, d os.DirEntry, walkErr error) error {
 	}
 	fi, err := d.Info()
 	if err != nil {
-		i.sendErr(fmt.Errorf("stat %s: %w", path, err))
+		i.sendErr(path, fmt.Errorf("stat %s: %w", path, err))
 		return nil
 	}
 	relPath, err := filepath.Rel(i.absRoot, path)
 	if err != nil {
-		i.sendErr(fmt.Errorf("rel %s: %w", path, err))
+		i.sendErr(path, fmt.Errorf("rel %s: %w", path, err))
 		return nil
 	}
 	relPath = filepath.ToSlash(relPath)
@@ -476,7 +507,7 @@ func (i *indexer) retireIgnored() error {
 func (i *indexer) enterDir(path string) error {
 	_, received, err := ReceivedRun(i.ctx, i.store, i.volumeID, i.absRoot, path)
 	if err != nil {
-		i.sendErr(fmt.Errorf("look up the run of %s: %w", path, err))
+		i.sendErr(path, fmt.Errorf("look up the run of %s: %w", path, err))
 		return filepath.SkipDir
 	}
 	if received || strings.HasPrefix(filepath.Base(path), volmark.ProbePrefix) {
@@ -505,9 +536,12 @@ func shouldIndex(d os.DirEntry) bool {
 
 // sendErr pushes a per-entry error into the results stream, respecting
 // context cancellation so the walker can unwind cleanly.
-func (i *indexer) sendErr(err error) {
+func (i *indexer) sendErr(path string, err error) {
+	if rel, relErr := filepath.Rel(i.absRoot, path); relErr == nil {
+		path = filepath.ToSlash(rel)
+	}
 	select {
-	case i.results <- resultItem{err: err}:
+	case i.results <- resultItem{path: path, err: err}:
 	case <-i.ctx.Done():
 	}
 }
@@ -552,6 +586,9 @@ func (i *indexer) collect() (Report, error) {
 		if r.err != nil {
 			report.Errors++
 			report.ErrorList = append(report.ErrorList, r.err)
+			if !errors.Is(r.err, fs.ErrNotExist) {
+				report.Unread = append(report.Unread, r.path)
+			}
 			continue
 		}
 		tally(&report, r.kind)
@@ -694,7 +731,7 @@ func (i *indexer) process(w workItem, buf []byte) resultItem {
 
 	hashed, err := hashFile(w.absPath, buf)
 	if err != nil {
-		return resultItem{err: fmt.Errorf("hash %s: %w", w.absPath, err)}
+		return resultItem{path: w.relPath, err: fmt.Errorf("hash %s: %w", w.absPath, err)}
 	}
 
 	row := i.rowFor(w, hashed)

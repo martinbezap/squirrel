@@ -955,17 +955,20 @@ func TestRunStatus(t *testing.T) {
 		name      string
 		fatalErr  error
 		errors    int
+		unread    []string
 		wantState string
 		wantMsg   string
 	}{
-		{"clean", nil, 0, store.RunStatusSuccess, ""},
-		{"per-file errors only", nil, 2, store.RunStatusPartial, ""},
-		{"fatal alone", boom, 0, store.RunStatusFailed, "boom"},
-		{"fatal trumps per-file", boom, 3, store.RunStatusFailed, "boom"},
+		{"clean", nil, 0, nil, store.RunStatusSuccess, ""},
+		{"a vanished file only", nil, 1, nil, store.RunStatusSuccess, ""},
+		{"one unread path", nil, 1, []string{"a"}, store.RunStatusPartial, `couldn't read 1 path: "a"`},
+		{"unread paths", nil, 5, []string{"e", "d/x", "b", "c\n", "a"}, store.RunStatusPartial, `couldn't read 5 paths: "a", "b", "c\n" and 2 more`},
+		{"fatal alone", boom, 0, nil, store.RunStatusFailed, "boom"},
+		{"fatal trumps per-file", boom, 3, []string{"a"}, store.RunStatusFailed, "boom"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got, msg := runStatus(&Report{Errors: c.errors}, c.fatalErr)
+			got, msg := runStatus(&Report{Errors: c.errors, Unread: c.unread}, c.fatalErr)
 			if got != c.wantState {
 				t.Fatalf("status = %q, want %q", got, c.wantState)
 			}

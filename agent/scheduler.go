@@ -528,6 +528,9 @@ func (s *scheduler) executeIndex(ctx context.Context, vol *config.Volume, volume
 		"missing", rep.Missing, "errors", rep.Errors,
 		"duration_ms", duration.Milliseconds(),
 	)
+	if warning := rep.UnreadWarning(); warning != "" {
+		s.logger.Warn("index.unread", "volume", vol.Name, "run_id", rep.RunID, "warning", warning)
+	}
 	if warning := rep.LossWarning(vol.Name); warning != "" {
 		s.logger.Warn("index.files_lost", "volume", vol.Name, "run_id", rep.RunID, "lost", len(rep.Lost), "warning", warning)
 	}
@@ -571,7 +574,7 @@ func indexRunStatus(rep index.Report, err error) (string, bool) {
 	if err != nil {
 		return store.RunStatusFailed, false
 	}
-	if rep.Errors > 0 {
+	if len(rep.Unread) > 0 {
 		return store.RunStatusPartial, true
 	}
 	return store.RunStatusSuccess, true
