@@ -93,9 +93,9 @@ so one waits for the other:
   again with its next one.
 
 `--dry-run` writes nothing and runs beside a sync. A process which is killed lets
-go of the folder, but its run stays `running`, so the next index is refused with
-`index already running` until `squirrel runs fail <id>` or a start of the agent
-has ended that run. One which hangs keeps it until it is ended. The lock is an
+go of the folder, and the next index run or sync
+[ends its run](/squirrel/concepts/runs/#runs-of-a-killed-process) and starts.
+One which hangs keeps the folder until it is ended. The lock is an
 empty `….folder-….lock` file next to the index database, one per volume.
 
 ## Progress output

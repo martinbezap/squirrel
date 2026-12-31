@@ -77,7 +77,7 @@ acceptable.
 
 One sync of a volume to a mirror works at a time. A second one is refused as
 already running. That also holds when the first one's run has been
-[marked failed](/squirrel/concepts/runs/#fixing-a-stuck-run) while its process
+[marked failed](/squirrel/concepts/runs/#ending-a-run-by-hand) while its process
 still works: the second one waits a few seconds, then refuses because another
 process still works there. A sync that finds
 its own run ended before it could start does nothing.

@@ -232,22 +232,16 @@ it has an alarm, a refusal or a failed sync to show. A line under the grid gives
 the way on:
 
 ```
-  nas: a sync was interrupted before it finished: run `squirrel runs fail 42`, then `squirrel sync docs --to nas`
+  nas: a sync was interrupted before it finished: run `squirrel sync docs --to nas`
 ```
 
-A sync stopped with Ctrl-C, or by stopping the agent, ends as `aborted`, and
-the line names the next sync alone.
-[`runs fail`](#squirrel-runs-fail) is named while the interrupted run still
-reads `running`, which keeps the next sync from starting. After it the row reads
-`failed`, and red, until that sync has run. The
-[agent](/squirrel/guides/agent/#orphaned-runs-are-reaped-at-startup) ends such
-runs as `aborted` when it starts, and the line then names the sync alone.
+A sync stopped with Ctrl-C, or by stopping the agent, ends as `aborted`. A killed
+one can still read `running`, until the next sync or the agent's next start
+[ends it](/squirrel/concepts/runs/#runs-of-a-killed-process). The line reads the
+same for both.
 
-A sync that still works changes nothing. `status` tells the two apart by a lock
-that every sync of this machine holds while it works, on the empty file
-`….syncing.lock` next to the index database. So while any sync works, or hangs,
-an interrupted one that still reads `running` isn't reported until that process
-has ended.
+A sync that still works changes nothing. `status` tells it from a killed one by
+the [lock its run holds](/squirrel/concepts/runs/#runs-of-a-killed-process).
 
 `DURABLE` says, for a target in `offload_requires`, whether
 [`offload`](#squirrel-offload) would free every file of the folder as far as
@@ -659,7 +653,7 @@ it can't look at or one that lies inside the folder, of a node it can't reach or
 that looks at this very folder, or of a node that has an offload of the volume
 open itself. So a destination has to be mounted or reachable for offload.
 Its run stays open while its process works: neither a starting
-[agent](/squirrel/guides/agent/#orphaned-runs-are-reaped-at-startup) nor
+[agent](/squirrel/guides/agent/#runs-of-a-killed-process) nor
 [`squirrel runs fail`](#squirrel-runs-fail) ends it.
 
 Offloads of different folders work at once. While any of them does,
@@ -956,6 +950,10 @@ index restored from the backup of 21 December 2026, from nas (run 1798372800 on 
 
 **Mark a stuck running run as failed.**
 
+A killed process's run [ends by
+itself](/squirrel/concepts/runs/#runs-of-a-killed-process). This command is for
+a run whose process hangs and can't be ended.
+
 ```
 squirrel runs fail <id>
 ```
@@ -964,9 +962,9 @@ Exactly one positional — a run id. Only runs currently in status `running` may
 failed; it writes a `manual-fail` audit row and preserves the running row's
 file count. No flags.
 
-It refuses the run of an offload while an offload or a restore of the same folder,
-or a sync that fetches files into it, works, because only the offload's own process may end its run while it works. To
-stop one that hangs, end the process first.
+It refuses the run of an offload while its process works, because only the
+offload's own process may end its run then. To stop one that hangs, end the
+process first.
 
 For a sync received from another machine, see [when a sync stops
 halfway](/squirrel/guides/peer-sync/#when-a-sync-stops-halfway).
@@ -1484,6 +1482,9 @@ No arguments, no flags. Requires an `[agent]` block in config. See
 A machine that only runs cadences and never receives from a peer does not need a
 listener: omit `listen` and the agent runs listener-less, with no HTTP surface
 and no auth token to configure.
+
+[One agent runs on an index](/squirrel/guides/agent/#one-agent-per-index): a
+second one exits with an error and changes nothing.
 
 ### squirrel agent cert
 

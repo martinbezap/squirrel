@@ -192,7 +192,7 @@ the volumes. *Only you can start it.*
 |---|---|
 | `verify clear-alarm <destination or node>` | You have seen an alarm, and don't need the lost copy there |
 | `tombstone <volume> <path…>` | You accept that an offloaded file is gone forever. This also ends an alarm that is only about such files |
-| `runs fail <id>` | A run was killed and still counts as running |
+| `runs fail <id>` | A run's process hangs and can't be ended. The run of a killed process ends by itself |
 | `destination reset <destination>` | A destination was wiped or replaced, and Squirrel should forget what it recorded there. `--dry-run` previews it, `--yes` does it, and `--forget-offloaded` gives up files that may be only there |
 
 ### Set up and maintain
