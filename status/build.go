@@ -94,12 +94,18 @@ func configDrift(ctx context.Context, s *store.Store, now time.Time) (*ConfigDri
 	if err != nil {
 		return nil, fmt.Errorf("look up config drift: %w", err)
 	}
-	return &ConfigDrift{
+	drift := ConfigDriftAt(d, now)
+	return &drift, nil
+}
+
+// ConfigDriftAt is the standing latch d as a report made at now shows it.
+func ConfigDriftAt(d store.ConfigDrift, now time.Time) ConfigDrift {
+	return ConfigDrift{
 		Path:        d.Path,
 		PendingKeys: d.PendingKeys,
 		ApplyError:  d.ApplyError,
 		Since:       now.Sub(time.Unix(0, d.RaisedAtNs)),
-	}, nil
+	}
 }
 
 // indexAlarms keys the active alarms by destination name for O(1) lookup

@@ -819,7 +819,7 @@ type nodeClient struct {
 }
 
 func newNodeClient(n *config.Node) *nodeClient {
-	cli := &http.Client{Transport: buildTransport(n)}
+	cli := &http.Client{Transport: PinnedTransport(n.CertFingerprint)}
 	return &nodeClient{node: n, client: cli, stallTimeout: peerUploadStallTimeout}
 }
 
@@ -831,17 +831,17 @@ func (c *nodeClient) url(urlPath string) string {
 	return full.String()
 }
 
-// buildTransport returns an http.Transport tuned for the node. When
-// the node carries a cert fingerprint, the transport's
-// VerifyConnection callback enforces it (the standard chain
-// verification is disabled in that path because self-signed certs
-// are normal — pinning is the trust anchor).
-func buildTransport(n *config.Node) *http.Transport {
+// PinnedTransport returns the transport for an agent. With a sha256: cert
+// fingerprint, the transport's VerifyConnection callback enforces it (the
+// standard chain verification is disabled in that path because self-signed
+// certs are normal — pinning is the trust anchor). An empty fingerprint keeps
+// the standard verification.
+func PinnedTransport(fingerprint string) *http.Transport {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
-	if n.CertFingerprint == "" {
+	if fingerprint == "" {
 		return tr
 	}
-	expected, _ := hex.DecodeString(stripFingerprintPrefix(n.CertFingerprint))
+	expected, _ := hex.DecodeString(stripFingerprintPrefix(fingerprint))
 	tr.TLSClientConfig = &tls.Config{
 		// We do our own verification below; skip the default chain
 		// check because pin-trust is the contract for self-signed
@@ -854,7 +854,7 @@ func buildTransport(n *config.Node) *http.Transport {
 			actual := sha256.Sum256(cs.PeerCertificates[0].Raw)
 			if !bytes.Equal(actual[:], expected) {
 				return fmt.Errorf("peer cert fingerprint mismatch: got %s, want %s",
-					hex.EncodeToString(actual[:]), n.CertFingerprint)
+					hex.EncodeToString(actual[:]), fingerprint)
 			}
 			return nil
 		},

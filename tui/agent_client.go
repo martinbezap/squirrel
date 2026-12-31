@@ -2,63 +2,59 @@ package tui
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
-	"time"
 
+	"github.com/mbertschler/squirrel/agent"
 	"github.com/mbertschler/squirrel/config"
+	"github.com/mbertschler/squirrel/sync"
 )
 
-// errNoAgent is returned by agentClient methods when the TUI was launched
-// without an [agent] config block. Browse and history work fine without an
-// agent — only write actions surface this error to the user.
-var errNoAgent = errors.New("no agent configured: add an [agent] block to ~/.squirrel/config.toml to kick runs from the TUI")
-
-// agentClient is a thin HTTP client for the local agent. v1 only needs a
-// "ping" probe so the Dashboard can show "agent: up/down"; the write
-// endpoints (kick index, kick sync, cancel run) will be added once the
-// matching routes land on the agent side.
-type agentClient struct {
-	baseURL string
-	token   string
-	hc      *http.Client
+// agentStatus is what the window knows of this machine's agent.
+type agentStatus struct {
+	// inConfig reports an [agent] block.
+	inConfig bool
+	// url is where the agent is asked, empty for one without `listen`.
+	url string
+	// err is why it did not answer, nil for a running agent.
+	err error
 }
 
-func newAgentClient(cfg *config.Config) *agentClient {
-	if cfg == nil || cfg.Agent == nil || cfg.Agent.Listen == "" {
-		return &agentClient{}
+// askAgent asks the agent of cfg for its health.
+func askAgent(ctx context.Context, cfg *config.Config) agentStatus {
+	if cfg == nil || cfg.Agent == nil {
+		return agentStatus{}
+	}
+	if cfg.Agent.Listen == "" {
+		return agentStatus{inConfig: true}
 	}
 	scheme := "http"
 	if cfg.Agent.TLSCert != "" {
 		scheme = "https"
 	}
-	return &agentClient{
-		baseURL: fmt.Sprintf("%s://%s", scheme, cfg.Agent.Listen),
-		token:   cfg.Agent.Token,
-		hc:      &http.Client{Timeout: 2 * time.Second},
-	}
+	st := agentStatus{inConfig: true, url: fmt.Sprintf("%s://%s", scheme, cfg.Agent.Listen)}
+	st.err = health(ctx, st.url, cfg.Agent.TLSCert)
+	return st
 }
 
-// configured reports whether the TUI has an agent to talk to. Browse mode
-// works without one; write actions need it.
-func (c *agentClient) configured() bool {
-	return c.baseURL != ""
-}
-
-// health probes /v1/health. A nil error means the agent is reachable and
-// returned 2xx; any other outcome — DNS failure, refused connection,
-// timeout, non-2xx — returns a non-nil error which the caller renders as
-// "agent: down".
-func (c *agentClient) health(ctx context.Context) error {
-	if !c.configured() {
-		return errNoAgent
+// health probes /v1/health at url. With a certificate file it accepts an agent
+// that shows exactly that certificate.
+func health(ctx context.Context, url, certFile string) error {
+	client := &http.Client{}
+	if certFile != "" {
+		fingerprint, err := agent.FingerprintCertFile(certFile)
+		if err != nil {
+			return err
+		}
+		transport := sync.PinnedTransport(fingerprint)
+		defer transport.CloseIdleConnections()
+		client.Transport = transport
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/v1/health", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url+"/v1/health", nil)
 	if err != nil {
 		return err
 	}
-	resp, err := c.hc.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return err
 	}

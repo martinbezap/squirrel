@@ -99,12 +99,13 @@ func TestRenderConfigDrift(t *testing.T) {
 		t.Errorf("renderConfigDrift with nothing latched = %q, want empty", got)
 	}
 	m.data.coverage.ConfigDrift = &status.ConfigDrift{
-		Path:  "/etc/squirrel/config.toml",
-		Since: 90 * time.Minute,
+		Path:        "/etc/squirrel/config.toml",
+		PendingKeys: []string{"agent.tls"},
+		Since:       90 * time.Minute,
 	}
 	got := m.renderConfigDrift()
 	if !strings.Contains(got, "Config drift") ||
-		!strings.Contains(got, "restart to apply") ||
+		!strings.Contains(got, "agent.tls still need a restart") ||
 		!strings.Contains(got, "/etc/squirrel/config.toml") {
 		t.Errorf("panel = %q, want the header, the restart sentence, and the path", got)
 	}

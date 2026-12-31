@@ -81,14 +81,20 @@ func configChanges(running, booted, next *config.Config) (applied, pending []str
 	if agentBlock(running).VerifyWarnAfter != agentBlock(next).VerifyWarnAfter {
 		applied = append(applied, keyAgentVerifyWarn)
 	}
+	return applied, restartChanges(booted, next)
+}
+
+// restartChanges lists the settings of next that differ from the ones the
+// process was started with and that only a restart adopts.
+func restartChanges(booted, next *config.Config) []string {
+	var pending []string
 	if booted.DB != next.DB {
 		pending = append(pending, keyDB)
 	}
 	if booted.NodeName != next.NodeName {
 		pending = append(pending, keyNodeName)
 	}
-	pending = append(pending, agentProcessChanges(agentBlock(booted), agentBlock(next))...)
-	return applied, pending
+	return append(pending, agentProcessChanges(agentBlock(booted), agentBlock(next))...)
 }
 
 // sameVolumeTable reports whether two volumes resolve from the same [volumes]
@@ -150,11 +156,6 @@ type reloader struct {
 // reloadResult is one reload attempt's outcome: what changed, what of it
 // was adopted, and what the operator must still restart for.
 type reloadResult struct {
-	// cfg is the configuration now in force — the whole file, including the
-	// keys whose effect a restart still owes, since the agent parsed all of
-	// it. Only ever read on the success path; a refused reload returns the
-	// zero result alongside its error.
-	cfg *config.Config
 	// applied and pending name the changed config keys on either side of
 	// the reloadable line. Both empty means the file's bytes changed but
 	// nothing it resolves to did — a comment, a reordering, a reformat.
@@ -172,5 +173,5 @@ func (r *reloader) apply(path string) (reloadResult, error) {
 	}
 	applied, pending := configChanges(r.live.Get(), r.booted, next)
 	r.live.Store(next)
-	return reloadResult{cfg: next, applied: applied, pending: pending}, nil
+	return reloadResult{applied: applied, pending: pending}, nil
 }

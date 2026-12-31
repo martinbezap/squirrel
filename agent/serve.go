@@ -43,7 +43,7 @@ const (
 // end-to-end without binding a fixed port.
 //
 // When the config gives the scheduler work it runs in a sibling goroutine off
-// the same context, and when the agent knows its config file the config-drift
+// the same context, and when the agent can reload its config the config-drift
 // monitor (#191) runs in another. Cancelling ctx stops all of them.
 func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	s.removeLeftoverIncoming(ctx)
@@ -86,10 +86,9 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 // cancelled, then waits for an in-flight loop tick to finish its volume,
 // mirroring Serve's shutdown discipline minus the HTTP server. The loops
 // are gated exactly as under Serve (scheduler only when there is scheduled
-// work; config-drift monitor
-// only when the agent knows its config file), so an agent with nothing
-// scheduled and no config path runs no goroutines and simply waits for
-// cancellation.
+// work or the config can be reloaded; config-drift monitor only when it can),
+// so an embedder's agent with nothing scheduled runs no goroutines and simply
+// waits for cancellation.
 func (s *Server) RunSchedulers(ctx context.Context) error {
 	loopCtx, cancelLoops := context.WithCancel(ctx)
 	defer cancelLoops()
@@ -126,11 +125,10 @@ func (s *Server) startSchedulerLoop(ctx context.Context, wg *sync.WaitGroup) {
 }
 
 // startConfigDriftLoop spins up the config-drift monitor (#191, F9) in a
-// sibling goroutine, but only when the agent knows which config file it was
-// started from. It runs under both Serve and RunSchedulers, and regardless
-// of whether anything is scheduled: an agent whose only job is receiving
-// peer syncs is just as capable of running config its operator has since
-// edited.
+// sibling goroutine, but only for an agent that can reload its config. It runs
+// under both Serve and RunSchedulers, and regardless of whether anything is
+// scheduled: an agent whose only job is receiving peer syncs is just as capable
+// of running config its operator has since edited.
 func (s *Server) startConfigDriftLoop(ctx context.Context, wg *sync.WaitGroup) {
 	monitor := newConfigMonitor(s)
 	if monitor == nil {

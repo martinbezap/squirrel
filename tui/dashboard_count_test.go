@@ -89,7 +89,7 @@ func TestDashboardSaysYesOnlyWithACount(t *testing.T) {
 	m.Update(count())
 	wantCell(t, m, "yes", "(1 files) of")
 
-	m.Update(dashboardCountMsg{err: errors.New("disk on fire")})
+	m.Update(dashboardCountMsg{cfg: m.cfg, err: errors.New("disk on fire")})
 	wantCell(t, m, "unknown", "counting the files failed: disk on fire")
 }
 

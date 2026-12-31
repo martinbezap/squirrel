@@ -15,18 +15,28 @@ squirrel        # bare invocation opens the TUI when stdin/stdout are a terminal
 invocation opens it **only** when both stdin and stdout are a terminal; otherwise
 it prints help.
 
+The window reads the config file again at each refresh of the dashboard, so a
+folder you add, a new target or another port of the agent shows without a new
+start. While the file does not load, the dashboard stays on the last config that
+did and says so in one line, with the reason. The index is the one it opened:
+start it again after you change `db`.
+
 ## The dashboard
 
 The first screen is ordered by urgency — anything wrong appears above the
 routine state, so a healthy fleet is a short screen.
 
+- **Agent** — whether this machine's agent answers on the port `[agent] listen`
+  names. With `[agent.tls]` the window accepts exactly the certificate in the
+  `cert` file, so a self-signed one works and another one reads as down. An agent
+  without `listen` has no port to ask, and the line says that.
 - **Config drift** — shown right under the agent's health when a config edit is
   not fully in force. The [agent](/squirrel/guides/agent/) applies what it can
   on its own, so this line names what is left: the keys that still want a
   restart (*"the agent applied what it could and agent.auth.token still need a
-  restart"*), or the reason an edit could not be adopted at all. It stands until
-  the restart happens or the file comes back, so neither a forgotten restart nor
-  a config that stopped parsing can hide.
+  restart"*), why the file does not load, or both. It stands until
+  the agent restarts or the old values are back, and the file loads, so neither a
+  forgotten restart nor a config that stopped parsing can hide.
 - **Key file** — on a machine with a key file or an
   [encrypted](/squirrel/layouts/encrypted/) destination, when something needs
   you: what is wrong with the key file, such as a key a kit check recorded that
@@ -81,7 +91,10 @@ current.
 
 The coverage panel and
 [`squirrel status`](/squirrel/reference/cli/#squirrel-status) render the same
-facts from the same query layer, so a headless box and a TUI never disagree.
+facts from the same query layer and go by the same config file, so a headless box
+and a TUI never disagree about a file that loads, as long as they use the same
+index. While it does not load, `status` fails with the reason, and the window goes
+on with the last config that loaded.
 Use `status` when you want an exit code; use the TUI when you want to look.
 
 ## Other tabs

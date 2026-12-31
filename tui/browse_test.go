@@ -3,7 +3,6 @@ package tui
 import (
 	"bytes"
 	"context"
-	"errors"
 	"testing"
 
 	"github.com/mbertschler/squirrel/store"
@@ -122,8 +121,5 @@ func TestBrowseLoadPathMissingFolder(t *testing.T) {
 	// than a raw sql.ErrNoRows.
 	if msg.err == nil {
 		t.Fatalf("expected error for un-indexed volume root")
-	}
-	if errors.Is(msg.err, errNoAgent) {
-		t.Errorf("wrong error kind: %v", msg.err)
 	}
 }
