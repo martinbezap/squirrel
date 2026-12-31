@@ -179,28 +179,23 @@ func (f *nodeFetch) decideDeletion(file peerFile) (deletionAction, store.FileRow
 	here, err := f.store.GetByPath(f.ctx, f.volID, file.rel)
 	if store.IsNotFound(err) {
 		here = store.FileRow{Path: file.rel, Blake3: file.digest}
-		if agreed.Deleted || f.standsAt(file.rel) {
-			return deletionLeft, here, nil
-		}
-		return deletionKnown, here, nil
-	}
-	if err != nil {
+	} else if err != nil {
 		return deletionLeft, here, fmt.Errorf("look up %s: %w", file.rel, err)
 	}
 	same := bytes.Equal(here.Blake3, file.digest)
-	switch here.Status {
-	case store.StatusOffloaded:
-		if !agreed.Deleted {
+	switch state := deletions.StateOf(here.Status, agreed, false); {
+	case state == deletions.PutBack, state == deletions.Deleted, state == deletions.FreedAndDeleted:
+		return deletionLeft, here, nil
+	case state == deletions.Freed, here.Status == "":
+		if !f.standsAt(file.rel) {
 			return deletionKnown, here, nil
 		}
-	case store.StatusMissing:
-		if agreed.Blake3 != nil || same || !f.standsAt(file.rel) {
+	case here.Status == store.StatusMissing:
+		if state != deletions.Unshared || same || !f.standsAt(file.rel) {
 			return deletionHeard, here, nil
 		}
-	default:
-		if !agreed.Deleted && (same || bytes.Equal(here.Blake3, agreed.Blake3)) {
-			return deletionDone, here, nil
-		}
+	case same || bytes.Equal(here.Blake3, agreed.Blake3):
+		return deletionDone, here, nil
 	}
 	return deletionLeft, here, nil
 }
