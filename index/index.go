@@ -2,6 +2,7 @@ package index
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -58,6 +59,9 @@ type Report struct {
 	// Lost names the files of those counted as Missing which count as lost
 	// (store.MarkLost), in a folder which other machines sync to.
 	Lost []string
+	// UnfinishedRestore is volmark.UnfinishedRestore of the folder. Where it is
+	// set, the run records no file as missing.
+	UnfinishedRestore string
 	// Errors is the count of per-file errors encountered during the walk.
 	Errors int
 	// ErrorList contains the actual errors. Callers (CLI, tests) decide how
@@ -179,6 +183,8 @@ type indexer struct {
 	volumeExists bool
 	opts         Options
 	startedAtNs  int64
+	// unfinishedRestore is volmark.UnfinishedRestore as the walk began.
+	unfinishedRestore string
 	// runID is the row in the runs table for this invocation. Zero in DryRun
 	// mode; non-dry-run callers must always have a valid run.
 	runID int64
@@ -272,6 +278,11 @@ func newIndexer(ctx context.Context, s *store.Store, root string, opts Options) 
 		}
 	}
 
+	unfinished, err := volmark.UnfinishedRestore(absRoot)
+	if err != nil {
+		return nil, err
+	}
+
 	idx := &indexer{
 		ctx:          ctx,
 		store:        s,
@@ -285,6 +296,8 @@ func newIndexer(ctx context.Context, s *store.Store, root string, opts Options) 
 		results:      make(chan resultItem, queueDepth),
 		walkErrCh:    make(chan error, 1),
 		lock:         lock,
+
+		unfinishedRestore: unfinished,
 	}
 	if opts.DryRun {
 		idx.seen = make(map[string]struct{})
@@ -630,12 +643,16 @@ func (i *indexer) waitForWalker() error {
 // MarkMissing is skipped and report.Missing stays at zero in that case. The
 // caller surfaces partial-ness via the run's status='partial'.
 //
-// A brand-new dry-run volume (volumeExists=false) has no rows to flip.
+// A brand-new dry-run volume (volumeExists=false) has no rows to flip. A restore
+// which is unfinished as the walk begins or ends may still bring back what the
+// walk didn't find, so those rows stay as they are.
 func (i *indexer) finalizeMissing(report *Report) error {
-	if !i.volumeExists {
-		return nil
+	atEnd, err := volmark.UnfinishedRestore(i.absRoot)
+	if err != nil {
+		return err
 	}
-	if report.Errors > 0 {
+	report.UnfinishedRestore = cmp.Or(i.unfinishedRestore, atEnd)
+	if !i.volumeExists || report.Errors > 0 || report.UnfinishedRestore != "" {
 		return nil
 	}
 	if !i.opts.DryRun {

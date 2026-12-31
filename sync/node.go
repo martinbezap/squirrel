@@ -423,8 +423,12 @@ func (d *nodeSyncDriver) warnLeftOut() {
 	if len(d.gone) > 0 {
 		gone = fmt.Sprintf(" (%d gone from this disk since a sync carried them, such as %s)", len(d.gone), firstNames(d.gone))
 	}
-	d.report.Warnings = append(d.report.Warnings, fmt.Sprintf("%d file(s) were not sent to %[3]s%[4]s: run `squirrel index %[2]s` if you changed or deleted them on purpose, "+
-		"or `squirrel restore %[2]s --from %[3]s --in-place` if they should be there", n, d.vol.Name, d.node.Name, gone))
+	advice := fmt.Sprintf("run `squirrel index %[1]s` if you changed or deleted them on purpose, "+
+		"or `squirrel restore %[1]s --from %[2]s --in-place` if they should be there", d.vol.Name, d.node.Name)
+	if from, err := volmark.UnfinishedRestore(d.vol.Path); err == nil && from != "" {
+		advice = volmark.UnfinishedRestoreSentence(d.vol.Name, from)
+	}
+	d.report.Warnings = append(d.report.Warnings, fmt.Sprintf("%d file(s) were not sent to %s%s: %s", n, d.node.Name, gone, advice))
 }
 
 // carriedBefore returns a test for whether the last successful sync to this
