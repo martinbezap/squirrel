@@ -91,7 +91,7 @@ func RestoreFromNode(ctx context.Context, s *store.Store, vol *config.Volume, no
 			runErr = pr.restore(ctx, &rep, listed, missing)
 		}
 		pr.placer.warnReplaced(&rep)
-		finishRestore(ctx, s, opts.DryRun, run.id, &rep, runErr)
+		finishRestore(ctx, s, run, &rep, runErr)
 		return runErr
 	})
 	return rep, err
@@ -348,7 +348,7 @@ func (pr *peerRestore) fetchAll(ctx context.Context, rep *Report, wanted []peerF
 		}
 	}
 	if rep.Transfer.Errors > 0 {
-		return fmt.Errorf("restore of %q from %q: %d file(s) failed", pr.vol.Name, rep.Destination, rep.Transfer.Errors)
+		return fmt.Errorf("restore of %q from %q: %d file(s) %w", pr.vol.Name, rep.Destination, rep.Transfer.Errors, errSomeFailed)
 	}
 	return nil
 }
@@ -371,6 +371,10 @@ func endsRestore(err error) bool {
 func (c *nodeClient) fetchInto(ctx context.Context, volume string, f peerFile, placer *restorePlacer) (int64, error) {
 	body, err := c.download(ctx, "/v1/sync/fetch",
 		syncproto.FetchRequest{Volume: volume, Blake3Hex: hex.EncodeToString(f.digest)})
+	var refused *peerStatusError
+	if errors.As(err, &refused) && refused.status == http.StatusGone {
+		err = lackingError{err}
+	}
 	if err != nil {
 		return 0, err
 	}

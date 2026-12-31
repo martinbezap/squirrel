@@ -147,9 +147,14 @@ type Report struct {
 	// correctly but the audit-trail row got stuck in 'running'. Callers
 	// should surface this distinctly from Transfer errors.
 	FinishErr error
-	// InPlace is set on a restore of the whole folder that started writing into
-	// the volume's own folder.
-	InPlace bool
+	// UnfinishedRestore is set on a restore of the whole folder into its own
+	// place which hasn't ended the folder's unfinished state, and names what it
+	// reads from.
+	UnfinishedRestore string
+	// lacked counts the failures of a restore which say that its source lacks a
+	// file, and lacking names the paths of those files.
+	lacked  int64
+	lacking []string
 	// Warnings is a list of non-fatal advisories the CLI should surface.
 	// Currently used for "source volume contains a reserved
 	// .squirrel-history directory" so the user knows that content was
@@ -617,6 +622,9 @@ type restoreRun struct {
 	// newHere is store.NewHere for the volume.
 	newHere bool
 	named   pathselect.Selection
+	// root is the volume's folder, and unfinished names what the restore reads
+	// from. Both are set in a restore of the whole folder into its own place.
+	root, unfinished string
 }
 
 // restoreInto takes the steps every restore shares, whatever it reads from, and
@@ -663,13 +671,15 @@ func restoreInto(ctx context.Context, s *store.Store, vol *config.Volume, opts R
 	if run.id, err = beginRestoreRun(context.WithoutCancel(ctx), s, opts.DryRun, v.ID, rep.Destination, run.newHere && reached && len(paths) == 0); err != nil {
 		return err
 	}
-	rep.InPlace = targetInPlace && !opts.DryRun && len(paths) == 0
-	if claim && reached {
-		if err := claimFolder(ctx, s, vol); err != nil {
-			return fmt.Errorf("volume %q: %w", vol.Name, err)
-		}
-		defer unclaimIfNothingLanded(vol, rep)
+	if targetInPlace && !opts.DryRun && len(paths) == 0 {
+		run.root, run.unfinished = vol.Path, rep.Destination
+		rep.UnfinishedRestore = rep.Destination
 	}
+	release, err := markUnfinished(ctx, s, vol, run, claim, reached, rep)
+	if err != nil {
+		return fmt.Errorf("volume %q: %w", vol.Name, err)
+	}
+	defer release()
 	return pull(run)
 }
 

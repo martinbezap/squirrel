@@ -105,3 +105,80 @@ func (s *Store) ListCopies(ctx context.Context, volumeID int64, digest []byte) (
 
 const presentByContent = `SELECT ` + fileSelectColumns + ` FROM ` + fileFromJoin + `
 	WHERE c.blake3 = ? AND fo.volume_id = ? AND f.status = 'present'`
+
+// givenUpByRestore restricts a read of files f to the rows which a restore gave
+// up, see GiveUpRestore.
+const givenUpByRestore = `f.status = 'missing' AND EXISTS (
+	SELECT 1 FROM runs r WHERE r.id = f.status_changed_run_id AND r.kind = 'restore')`
+
+// GivenUpByRestore reports whether row is of a file which a restore gave up.
+func (s *Store) GivenUpByRestore(ctx context.Context, row FileRow) (bool, error) {
+	if row.Status != StatusMissing || !row.StatusChangedRunID.Valid {
+		return false, nil
+	}
+	run, err := s.GetRun(ctx, row.StatusChangedRunID.Int64)
+	if err != nil {
+		return false, fmt.Errorf("look up the run which recorded %q as missing: %w", row.Path, err)
+	}
+	return run.Kind == RunKindRestore, nil
+}
+
+// GiveUpRestore records that restore run runID couldn't bring back the files at
+// paths, where nothing is on the disk. The present row of each becomes missing,
+// and what every peer agreed on about it is dropped, so that it never travels as
+// a deletion. A later restore still takes such a row, and a sync brings the file
+// back. In a folder which other machines sync to, the files count as lost, as by
+// MarkLost. An offloaded row stays as it is.
+func (s *Store) GiveUpRestore(ctx context.Context, volumeID, runID int64, paths []string) error {
+	receives, err := s.ReceivesSyncs(ctx, volumeID)
+	if err != nil {
+		return err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin giving up: %w", err)
+	}
+	defer tx.Rollback()
+	if err := requireRunNotEndedTx(ctx, tx, runID); err != nil {
+		return err
+	}
+	for _, path := range paths {
+		if err := giveUpTx(ctx, tx, volumeID, runID, path); err != nil {
+			return fmt.Errorf("give up %q: %w", path, err)
+		}
+	}
+	if receives {
+		if _, err := alarmLostTx(ctx, tx, volumeID, runID); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func giveUpTx(ctx context.Context, tx *sql.Tx, volumeID, runID int64, path string) error {
+	folderPath, name := splitFilePath(path)
+	var folderID int64
+	var status string
+	err := tx.QueryRowContext(ctx, `
+		SELECT f.folder_id, f.status FROM files f JOIN folders fo ON fo.id = f.folder_id
+		WHERE fo.volume_id = ? AND fo.path = ? AND f.name = ? AND f.status != 'superseded'`,
+		volumeID, folderPath, name).Scan(&folderID, &status)
+	if err != nil && !IsNotFound(err) {
+		return err
+	}
+	if status == StatusOffloaded {
+		return nil
+	}
+	if status == StatusPresent {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE files SET status = 'missing', last_seen_run_id = ?1, status_changed_run_id = ?1
+			WHERE folder_id = ?2 AND name = ?3 AND status = 'present'`, runID, folderID, name); err != nil {
+			return err
+		}
+		if err := forgetFolderHashesTx(ctx, tx, folderID); err != nil {
+			return err
+		}
+	}
+	_, err = tx.ExecContext(ctx, `DELETE FROM agreed_files WHERE volume_id = ? AND path = ?`, volumeID, path)
+	return err
+}

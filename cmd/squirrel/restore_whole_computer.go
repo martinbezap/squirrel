@@ -414,16 +414,16 @@ func restoreVolumesPhase(cmd *cobra.Command, cfg *config.Config, plan wholeCompu
 		"phase 2: restore %d volume(s) from %s into their configured paths?", len(plan.volumes), plan.dest.Name),
 		"the index is installed and no folder is restored")
 	if err != nil {
-		return false, fmt.Errorf("%w. %s", err, unfinishedRestoreWarning)
+		return false, fmt.Errorf("%w. %s", err, notStartedRestoreWarning)
 	}
 	if !ok {
 		fmt.Fprintf(cmd.OutOrStdout(), "The index is installed and no volume has been restored. "+
-			"To restore them, run the same command again. %s.\n", unfinishedRestoreWarning)
+			"To restore them, run the same command again. %s.\n", notStartedRestoreWarning)
 		return false, nil
 	}
-	if err := claimVolumeFolders(cmd, cfg, plan.volumes); err != nil {
+	if err := claimVolumeFolders(cmd, cfg, plan.volumes, plan.dest.Name); err != nil {
 		return false, fmt.Errorf("%w — the restore stopped here; the index is installed and no volume has been restored. "+
-			"Fix the cause, then run the same command again. %s", err, unfinishedRestoreWarning)
+			"Fix the cause, then run the same command again. %s", err, notStartedRestoreWarning)
 	}
 	// The config was read before the index was replaced; volumes are keyed
 	// by name in both, so the list stays valid across the install.
@@ -467,7 +467,7 @@ func restorePlannedVolumes(cmd *cobra.Command, cfg *config.Config, plan wholeCom
 	return nil
 }
 
-func claimVolumeFolders(cmd *cobra.Command, cfg *config.Config, names []string) error {
+func claimVolumeFolders(cmd *cobra.Command, cfg *config.Config, names []string, from string) error {
 	s, err := openStore(cmd, cfg)
 	if err != nil {
 		return err
@@ -477,7 +477,7 @@ func claimVolumeFolders(cmd *cobra.Command, cfg *config.Config, names []string) 
 	for i, name := range names {
 		vols[i] = cfg.Volumes[name]
 	}
-	return sync.ClaimRestoreFolders(cmd.Context(), s, vols)
+	return sync.ClaimRestoreFolders(cmd.Context(), s, vols, from)
 }
 
 // printRepairGuidance names the commands that re-establish each peer

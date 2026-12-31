@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"slices"
 
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/store"
@@ -17,7 +18,8 @@ import (
 // each empty one. A folder that already carries its volume's marker passes.
 // One that holds files without a marker, or carries another volume's, is
 // refused, and every folder is checked before the first is created or marked.
-func ClaimRestoreFolders(ctx context.Context, s *store.Store, vols []*config.Volume) error {
+// Each marker records that its folder waits for the restore from from.
+func ClaimRestoreFolders(ctx context.Context, s *store.Store, vols []*config.Volume, from string) error {
 	var unclaimed []*config.Volume
 	for _, vol := range vols {
 		claim, err := needsClaim(vol)
@@ -28,8 +30,14 @@ func ClaimRestoreFolders(ctx context.Context, s *store.Store, vols []*config.Vol
 			unclaimed = append(unclaimed, vol)
 		}
 	}
-	for _, vol := range unclaimed {
-		if err := claimFolder(ctx, s, vol); err != nil {
+	for _, vol := range vols {
+		var err error
+		if slices.Contains(unclaimed, vol) {
+			err = claimFolder(ctx, s, vol, from)
+		} else {
+			err = volmark.SetUnfinishedRestore(vol.Path, from)
+		}
+		if err != nil {
 			return fmt.Errorf("volume %q: %w", vol.Name, err)
 		}
 	}
@@ -60,7 +68,7 @@ func needsClaim(vol *config.Volume) (bool, error) {
 	return true, nil
 }
 
-func claimFolder(ctx context.Context, s *store.Store, vol *config.Volume) error {
+func claimFolder(ctx context.Context, s *store.Store, vol *config.Volume, unfinished string) error {
 	if err := os.MkdirAll(vol.Path, 0o755); err != nil {
 		if errors.Is(err, fs.ErrExist) {
 			err = fmt.Errorf("a link leads nowhere, so mount the disk or create the folder it leads to (%w)", err)
@@ -71,5 +79,6 @@ func claimFolder(ctx context.Context, s *store.Store, vol *config.Volume) error 
 	if err != nil {
 		return err
 	}
+	m.UnfinishedRestore = unfinished
 	return volmark.Write(vol.Path, m)
 }

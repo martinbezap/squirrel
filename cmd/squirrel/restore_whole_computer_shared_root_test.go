@@ -154,11 +154,37 @@ func TestWholeRestoreOffersTheFoldersNewestOtherCopy(t *testing.T) {
 	}
 }
 
-// TestWholeRestoreNamesAFolderRecordedAsDeleted: a restore that couldn't read the
-// packs, then two rounds of index and sync, leave index copies that record every
-// file as missing. Restoring with one brings nothing back and says so, and the
-// copies offered lead back to one that restores the files.
+// TestWholeRestoreNamesAFolderRecordedAsDeleted: the files were deleted, then two
+// rounds of index and sync left index copies that record every file as missing.
+// Restoring with one brings nothing back and says so, and the copies offered
+// lead back to one that restores the files.
 func TestWholeRestoreNamesAFolderRecordedAsDeleted(t *testing.T) {
+	m := loseMachineAfter(t, "format = \"encrypted\"\n", func(m lostMachine) {
+		for _, name := range []string{"a.txt", filepath.Join("sub", "b.txt")} {
+			if err := os.Remove(filepath.Join(m.path("docs"), name)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for range 2 {
+			m.indexAndSync(t)
+		}
+	}, "docs")
+
+	out, err := runCLIExpectErr(t, m.wholeRestoreArgs()...)
+
+	wantContains(t, err.Error(), "restore docs", "records its 2 file(s) as deleted", "If you deleted them yourself, nothing is missing")
+	if strings.Contains(out, "restore complete") {
+		t.Errorf("restore complete with no file back:\n%s", out)
+	}
+	_, err = runCLIExpectErr(t, m.args(suggestion(t, err)...)...)
+	runCLI(t, m.args(suggestion(t, err)...)...)
+	m.checkRestored(t, "docs")
+}
+
+// TestWholeRestoreBringsBackWhatAFailedRestoreCouldNotRead: a restore that
+// couldn't read the packs, then two rounds of index and sync, leave the files to
+// restore. None of them counts as deleted.
+func TestWholeRestoreBringsBackWhatAFailedRestoreCouldNotRead(t *testing.T) {
 	m := loseMachineAfter(t, "format = \"encrypted\"\n", nil, "docs")
 	putBack := holdBack(t, m.dest, "packs")
 	_, err := runCLIExpectErr(t, m.wholeRestoreArgs()...)
@@ -171,14 +197,8 @@ func TestWholeRestoreNamesAFolderRecordedAsDeleted(t *testing.T) {
 		}
 	}
 
-	out, err := runCLIExpectErr(t, m.wholeRestoreArgs()...)
+	runCLI(t, m.wholeRestoreArgs()...)
 
-	wantContains(t, err.Error(), "restore docs", "records its 2 file(s) as deleted", "If you deleted them yourself, nothing is missing")
-	if strings.Contains(out, "restore complete") {
-		t.Errorf("restore complete with no file back:\n%s", out)
-	}
-	_, err = runCLIExpectErr(t, m.args(suggestion(t, err)...)...)
-	runCLI(t, m.args(suggestion(t, err)...)...)
 	m.checkRestored(t, "docs")
 }
 
