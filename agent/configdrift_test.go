@@ -166,7 +166,7 @@ func TestConfigMonitorUnreadableFileDoesNotLatch(t *testing.T) {
 func TestConfigMonitorRunClearsStaleLatch(t *testing.T) {
 	f := newReloadFixture(t)
 	ctx := context.Background()
-	if _, err := f.store.RaiseConfigDrift(ctx, store.ConfigDriftState{Path: f.path, Loaded: f.live.Get().Digest, Disk: bytes.Repeat([]byte{7}, config.DigestLen)}); err != nil {
+	if err := f.store.RaiseConfigDrift(ctx, store.ConfigDriftState{Path: f.path, Loaded: f.live.Get().Digest, Disk: bytes.Repeat([]byte{7}, config.DigestLen)}); err != nil {
 		t.Fatalf("plant a previous process's latch: %v", err)
 	}
 
@@ -235,7 +235,7 @@ func TestConfigMonitorRetriesFailedWrite(t *testing.T) {
 			t.Fatalf("%s: latch %+v standing %v, want %v", step, d, ok, standing)
 		}
 	}
-	if _, err := f.store.RaiseConfigDrift(ctx, store.ConfigDriftState{
+	if err := f.store.RaiseConfigDrift(ctx, store.ConfigDriftState{
 		Path: f.path, Loaded: f.live.Get().Digest, Disk: f.live.Get().Digest, PendingKeys: []string{keyDB},
 	}); err != nil {
 		t.Fatalf("plant a previous process's latch: %v", err)

@@ -93,8 +93,8 @@ type ConfigDriftState struct {
 	ApplyError  string
 }
 
-// RaiseConfigDrift latches config drift and reports whether this call began
-// a new episode. An episode is the continuous stretch during which the file
+// RaiseConfigDrift latches config drift, or refreshes the standing latch. An
+// episode is the continuous stretch during which the file
 // on disk is not the configuration the agent is running; a re-check every
 // cadence tick neither resets "changed since" nor appends a second audit
 // entry for one edit.
@@ -110,34 +110,28 @@ type ConfigDriftState struct {
 // never invisible (ux-principle 5) — in the same transaction as the latch
 // insert, so a crash can leave neither a latch without its run nor a run
 // without its latch.
-func (s *Store) RaiseConfigDrift(ctx context.Context, st ConfigDriftState) (raised bool, err error) {
+func (s *Store) RaiseConfigDrift(ctx context.Context, st ConfigDriftState) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return false, fmt.Errorf("begin raise config drift: %w", err)
+		return fmt.Errorf("begin raise config drift: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	write := refreshConfigDriftTx
 	var standing int64
-	switch err := tx.QueryRowContext(ctx,
-		`SELECT raised_run_id FROM config_drift WHERE id = 1`).Scan(&standing); {
-	case IsNotFound(err):
-		if err := insertConfigDriftTx(ctx, tx, st); err != nil {
-			return false, err
-		}
-		if err := tx.Commit(); err != nil {
-			return false, fmt.Errorf("commit raise config drift: %w", err)
-		}
-		return true, nil
-	case err != nil:
-		return false, fmt.Errorf("read config drift: %w", err)
+	err = tx.QueryRowContext(ctx, `SELECT raised_run_id FROM config_drift WHERE id = 1`).Scan(&standing)
+	if IsNotFound(err) {
+		write = insertConfigDriftTx
+	} else if err != nil {
+		return fmt.Errorf("read config drift: %w", err)
 	}
-	if err := refreshConfigDriftTx(ctx, tx, st); err != nil {
-		return false, err
+	if err := write(ctx, tx, st); err != nil {
+		return err
 	}
 	if err := tx.Commit(); err != nil {
-		return false, fmt.Errorf("commit refresh config drift: %w", err)
+		return fmt.Errorf("commit config drift: %w", err)
 	}
-	return false, nil
+	return nil
 }
 
 // insertConfigDriftTx opens a new drift episode: the run recording the

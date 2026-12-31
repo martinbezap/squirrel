@@ -24,15 +24,12 @@ func TestConfigDriftLifecycle(t *testing.T) {
 	ctx := context.Background()
 	loaded, disk := digestFixture(1), digestFixture(2)
 
-	raised, err := s.RaiseConfigDrift(ctx, ConfigDriftState{
+	err := s.RaiseConfigDrift(ctx, ConfigDriftState{
 		Path: "/etc/squirrel.toml", Loaded: loaded, Disk: disk,
 		PendingKeys: []string{"agent.tls"},
 	})
 	if err != nil {
 		t.Fatalf("RaiseConfigDrift: %v", err)
-	}
-	if !raised {
-		t.Fatal("first raise reported not-raised, want a fresh latch")
 	}
 	got, err := s.GetConfigDrift(ctx)
 	if err != nil {
@@ -70,15 +67,12 @@ func TestConfigDriftLifecycle(t *testing.T) {
 	// says without disturbing when it started, so "noticed N ago" never
 	// resets — and writes no second run row.
 	runsBefore := countRuns(t, s)
-	reraised, err := s.RaiseConfigDrift(ctx, ConfigDriftState{
+	err = s.RaiseConfigDrift(ctx, ConfigDriftState{
 		Path: "/etc/squirrel.toml", Loaded: loaded, Disk: digestFixture(3),
 		PendingKeys: []string{"agent.auth.token"},
 	})
 	if err != nil {
 		t.Fatalf("re-raise: %v", err)
-	}
-	if reraised {
-		t.Fatal("second raise reported a fresh latch, want not-raised (idempotent)")
 	}
 	got, err = s.GetConfigDrift(ctx)
 	if err != nil {
@@ -143,7 +137,7 @@ func TestRaiseConfigDriftAfterClear(t *testing.T) {
 	s := openTestStore(t)
 	ctx := context.Background()
 
-	if _, err := s.RaiseConfigDrift(ctx, ConfigDriftState{
+	if err := s.RaiseConfigDrift(ctx, ConfigDriftState{
 		Path: "/c.toml", Loaded: digestFixture(1), Disk: digestFixture(2),
 	}); err != nil {
 		t.Fatalf("first raise: %v", err)
@@ -155,14 +149,11 @@ func TestRaiseConfigDriftAfterClear(t *testing.T) {
 	if _, err := s.ClearConfigDrift(ctx, ConfigDriftClearedByRevert); err != nil {
 		t.Fatalf("clear: %v", err)
 	}
-	raised, err := s.RaiseConfigDrift(ctx, ConfigDriftState{
+	err = s.RaiseConfigDrift(ctx, ConfigDriftState{
 		Path: "/c.toml", Loaded: digestFixture(1), Disk: digestFixture(4),
 	})
 	if err != nil {
 		t.Fatalf("second raise: %v", err)
-	}
-	if !raised {
-		t.Fatal("raise after clear reported not-raised, want a fresh latch")
 	}
 	second, err := s.GetConfigDrift(ctx)
 	if err != nil {
@@ -180,7 +171,7 @@ func TestRaiseConfigDriftAfterClear(t *testing.T) {
 // CHECK guards the latch: a truncated digest is a bug, not a shorter hash.
 func TestRaiseConfigDriftRejectsShortDigest(t *testing.T) {
 	s := openTestStore(t)
-	if _, err := s.RaiseConfigDrift(context.Background(), ConfigDriftState{
+	if err := s.RaiseConfigDrift(context.Background(), ConfigDriftState{
 		Path: "/c.toml", Loaded: digestFixture(1)[:16], Disk: digestFixture(2),
 	}); err == nil {
 		t.Fatal("RaiseConfigDrift accepted a 16-byte digest, want a CHECK failure")

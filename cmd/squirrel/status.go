@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"text/tabwriter"
 	"time"
 
@@ -82,9 +83,14 @@ func runStatus(cmd *cobra.Command, volume string) error {
 // printLatchOfUnloadedConfig prints what the agent latched about the config
 // file that did not load, which only the agent knows: which settings wait for a
 // restart. The index is the one --db names, else the default one, and the latch
-// counts only where it names this file.
+// counts only where it names this file. The path in the file itself is out of
+// reach, so where the default index knows nothing of it, a line asks for --db.
 func printLatchOfUnloadedConfig(cmd *cobra.Command) {
 	configPath, err := cmd.Flags().GetString("config")
+	if err != nil {
+		return
+	}
+	configFile, err := os.Stat(configPath)
 	if err != nil {
 		return
 	}
@@ -93,10 +99,13 @@ func printLatchOfUnloadedConfig(cmd *cobra.Command) {
 		return
 	}
 	drift, err := store.ReadConfigDrift(cmd.Context(), dbPath)
-	if err != nil || drift.Path != configPath {
-		return
+	latchedFile, _ := os.Stat(drift.Path)
+	switch {
+	case err == nil && os.SameFile(configFile, latchedFile):
+		fmt.Fprintln(cmd.OutOrStdout(), status.ConfigDriftLabel(status.ConfigDriftAt(drift, time.Now())))
+	case !store.IsNotFound(err) && !cmd.Flags().Changed("db"):
+		fmt.Fprintln(cmd.OutOrStdout(), "to see which settings wait for a restart of the agent, name its index with --db")
 	}
-	fmt.Fprintln(cmd.OutOrStdout(), status.ConfigDriftLabel(status.ConfigDriftAt(drift, time.Now())))
 }
 
 // renderStatus prints the grid and returns the worst level across the

@@ -171,7 +171,7 @@ func (m *configMonitor) settle(ctx context.Context) {
 }
 
 func (m *configMonitor) raise(ctx context.Context, want store.ConfigDriftState) {
-	if _, err := m.store.RaiseConfigDrift(ctx, want); err != nil {
+	if err := m.store.RaiseConfigDrift(ctx, want); err != nil {
 		m.logger.Error("config drift raise failed",
 			"config", m.path, "err", err.Error())
 		return

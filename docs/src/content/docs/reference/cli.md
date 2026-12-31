@@ -365,7 +365,8 @@ The same line reports an edit the agent could not adopt at all — a file that n
 longer parses — in which case it is still running the last config it loaded, and
 names the keys that wait for a restart beside it. `status` cannot report on the
 volumes of such a file: it fails with the reason, and prints that line first where
-it finds the index without the file, at the default path or with `--db`.
+it finds the index without the file, at the default path or with `--db`. Where it
+finds none, it asks for `--db`.
 
 A config with an [encrypted destination or a key file](#squirrel-key) can add
 lines above the grid too. These hold the report at amber, on every scope: the

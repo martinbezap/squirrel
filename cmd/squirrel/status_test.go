@@ -138,8 +138,23 @@ func TestCLIStatusNamesRestartBesideBrokenConfig(t *testing.T) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
 	}
-	if out, _ := runCLIExpectErr(t, "--config", cfg+".other", "--db", db, "status"); strings.Contains(out, "restart") {
+
+	t.Setenv("HOME", t.TempDir())
+	if out, _ := runCLIExpectErr(t, "--config", cfg, "status"); !strings.Contains(out, "name its index with --db") {
+		t.Errorf("no word about --db where the index is not found:\n%s", out)
+	}
+
+	other := cfg + ".other"
+	if err := os.WriteFile(other, []byte("[volumes.x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, _ := runCLIExpectErr(t, "--config", other, "--db", db, "status"); strings.Contains(out, "restart") {
 		t.Errorf("another file's latch is shown:\n%s", out)
+	}
+
+	t.Chdir(filepath.Dir(cfg))
+	if out, _ := runCLIExpectErr(t, "--config", filepath.Base(cfg), "--db", db, "status"); !strings.Contains(out, "agent.tls still need a restart") {
+		t.Errorf("a relative path hides the latch:\n%s", out)
 	}
 }
 
@@ -157,7 +172,7 @@ func raiseTestConfigDrift(t *testing.T, dbPath, configPath string) {
 	defer s.Close()
 	loaded, disk := make([]byte, 32), make([]byte, 32)
 	disk[0] = 1
-	if _, err := s.RaiseConfigDrift(context.Background(), store.ConfigDriftState{Path: configPath, Loaded: loaded, Disk: disk, PendingKeys: []string{"agent.tls"}}); err != nil {
+	if err := s.RaiseConfigDrift(context.Background(), store.ConfigDriftState{Path: configPath, Loaded: loaded, Disk: disk, PendingKeys: []string{"agent.tls"}}); err != nil {
 		t.Fatalf("RaiseConfigDrift: %v", err)
 	}
 }
