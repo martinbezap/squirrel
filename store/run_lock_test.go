@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 )
@@ -159,4 +160,24 @@ func TestALivingRunIsNeverReaped(t *testing.T) {
 	if len(reaped) != 0 {
 		t.Errorf("reaped working runs %v", reaped)
 	}
+}
+
+// TestOneAgentPerIndex: the second agent is refused until the first has ended.
+func TestOneAgentPerIndex(t *testing.T) {
+	path := openTestStore(t).Path()
+	first, err := LockAgent(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LockAgent(path); !errors.Is(err, ErrAgentRunning) {
+		t.Fatalf("a second agent = %v, want %v", err, ErrAgentRunning)
+	}
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	second, err := LockAgent(path)
+	if err != nil {
+		t.Fatalf("after the first agent ended: %v", err)
+	}
+	_ = second.Close()
 }

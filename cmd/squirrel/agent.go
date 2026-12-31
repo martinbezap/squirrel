@@ -40,11 +40,11 @@ func runAgent(cmd *cobra.Command) error {
 	if cfg.Agent == nil {
 		return fmt.Errorf("no [agent] block in %s", cfg.Path)
 	}
-	s, err := openAgentStore(cmd, cfg)
+	s, unlock, err := openAgentStore(cmd, cfg)
 	if err != nil {
 		return err
 	}
-	defer s.Close()
+	defer unlock()
 
 	logger := slog.New(slog.NewTextHandler(cmd.ErrOrStderr(), &slog.HandlerOptions{Level: slog.LevelInfo}))
 	if err := reapDeadRunsAtStartup(cmd.Context(), s, logger); err != nil {
@@ -143,15 +143,30 @@ func logSchedulerOnlyStartup(logger *slog.Logger) {
 // agent block. The orphan-volume warning is intentionally skipped here
 // — the agent process is long-running and a single-shot stderr advisory
 // at startup would either spam or get lost in journald output.
-func openAgentStore(cmd *cobra.Command, cfg *config.Config) (*store.Store, error) {
+//
+// It takes the agent lock before it opens the index, so that a second agent
+// changes nothing. unlock closes the store and then lets go of the lock.
+func openAgentStore(cmd *cobra.Command, cfg *config.Config) (_ *store.Store, unlock func(), err error) {
 	dbPath, err := resolveAgentDBPath(cmd, cfg)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := os.MkdirAll(filepath.Dir(dbPath), 0o755); err != nil {
-		return nil, fmt.Errorf("create db directory: %w", err)
+		return nil, nil, fmt.Errorf("create db directory: %w", err)
 	}
-	return store.OpenWithOptions(dbPath, store.OpenOptions{NodeName: cfg.NodeName})
+	lock, err := store.LockAgent(dbPath)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%s: %w", dbPath, err)
+	}
+	s, err := store.OpenWithOptions(dbPath, store.OpenOptions{NodeName: cfg.NodeName})
+	if err != nil {
+		_ = lock.Close()
+		return nil, nil, err
+	}
+	return s, func() {
+		_ = s.Close()
+		_ = lock.Close()
+	}, nil
 }
 
 func resolveAgentDBPath(cmd *cobra.Command, cfg *config.Config) (string, error) {
