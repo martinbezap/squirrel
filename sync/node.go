@@ -699,12 +699,11 @@ func (d *nodeSyncDriver) phaseVerify() error {
 	var resp syncproto.VerifyResponse
 	var err error
 	if !d.opts.DryRun {
-		resp, err = d.client.verify(d.ctx, syncproto.VerifyRequest{ReceiverRunID: d.receiverRunID})
+		resp, err = d.verifyArrivals(nil)
 	}
 	if err != nil {
 		return err
 	}
-	d.report.NodeVerify = resp
 
 	for attempt := 0; attempt < nodeSyncRetries && verifyHasDelta(resp); attempt++ {
 		failing := failingPaths(resp)
@@ -715,14 +714,9 @@ func (d *nodeSyncDriver) phaseVerify() error {
 		if err := d.uploadPaths(retry); err != nil {
 			return fmt.Errorf("retry %d transfer: %w", attempt+1, err)
 		}
-		resp, err = d.client.verify(d.ctx, syncproto.VerifyRequest{
-			ReceiverRunID: d.receiverRunID,
-			Paths:         failing,
-		})
-		if err != nil {
+		if resp, err = d.verifyArrivals(failing); err != nil {
 			return err
 		}
-		d.report.NodeVerify = resp
 	}
 	if verifyHasDelta(resp) || d.report.Transfer.Errors > 0 {
 		if !d.opts.DryRun {
@@ -737,6 +731,18 @@ func (d *nodeSyncDriver) phaseVerify() error {
 	}
 	d.report.Status = store.RunStatusSuccess
 	return nil
+}
+
+// verifyArrivals has the receiver read the files at paths, without paths all that it
+// was to get, and records as agreed those which it has: also one whose upload got no
+// answer.
+func (d *nodeSyncDriver) verifyArrivals(paths []string) (syncproto.VerifyResponse, error) {
+	resp, err := d.client.verify(d.ctx, syncproto.VerifyRequest{ReceiverRunID: d.receiverRunID, Paths: paths})
+	if err != nil {
+		return resp, err
+	}
+	d.report.NodeVerify = resp
+	return resp, d.agree(resp.Matched)
 }
 
 // phaseClose tells the receiver to commit. We always send the final
