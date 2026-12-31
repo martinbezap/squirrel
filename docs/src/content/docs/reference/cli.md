@@ -86,27 +86,39 @@ Indexing by raw path is not supported. See [Indexing](/squirrel/guides/indexing/
 A folder of an indexed volume that has no `.squirrel-volume` marker and holds none
 of its files is refused, and nothing is recorded as missing: see
 [a missing or empty folder](/squirrel/guides/restore/#a-missing-or-empty-folder).
+While a [restore of the folder is unfinished](/squirrel/guides/restore/#a-restore-that-didnt-finish),
+it records no file as missing, and says so with the command that finishes the
+restore.
 While a sync from another machine is being received into the volume, the command
 is refused: it exits non-zero, records no run and names the sync's run. See
 [indexing beside a sync](/squirrel/guides/indexing/#beside-a-sync-from-another-machine).
+A file or folder that
+[can't be read](/squirrel/guides/indexing/#what-cant-be-read) is skipped. The command
+names each one and exits non-zero. It does the same for a file that vanished while the
+run worked, but that run stays `success`, and the next one records what is gone.
 On a machine that others sync to, the command warns about files that are
 [gone from its disk](/squirrel/guides/peer-sync/#a-file-that-vanishes-from-the-hub),
 and names the first.
 
 In an [archive](/squirrel/guides/peer-sync/#archive-and-mutable-folders), on a machine
-that syncs the folder to a hub, it also names what the next sync brings back:
+that syncs the folder to a hub, it also names what the next sync brings back, and which
+old names it takes away:
 
 ```
 Edited: cat.jpg, dog.jpg. The next sync brings the originals back and keeps your versions beside them.
 Missing: bird.jpg. The next sync brings them back. To delete them for good, run `squirrel delete pictures <file>`.
+Renamed: cat.jpg to kitten.jpg, a.jpg to trips/a.jpg. The next sync takes the old names away everywhere.
 ```
 
-It names the first 20 files of each kind, and the number of the rest. The list holds the
-files that a hub has another version of or still has at their name. So a new file, a
-renamed or offloaded one, an ignored name, a file under `mutable_names` and a database
-that a program has open are not in it, and a mutable folder and a hub get no list. A
+It names the first 20 files of each kind, and the number of the rest. A renamed file is
+one that is gone from its name while another file of the folder has its content. Where
+several have it, the line names the one that was listed last. The lists hold the files
+that a hub has another version of or still has at their name. So a new file, an offloaded
+one, an ignored name, a file that `mutable_names` makes mutable and a database that a
+program has open are not in them, and a mutable folder and a hub get no list. A
 machine that no hub has told the mode yet names the files without the second sentence.
-The agent's index runs don't name files.
+The agent's index runs don't name files. [`squirrel status`](#squirrel-status) says when
+there are edited or missing ones.
 
 | Flag | Default | Meaning |
 |---|---|---|
@@ -155,6 +167,8 @@ needs a look:
 | `not listed yet` | The index run after the fetch failed, and why. Run `squirrel index` before you delete or rename a fetched file, or it comes back. |
 | `fetch stopped` | Something else works on the folder here. The push went on, and the next sync fetches the rest. |
 | `behind <path>` | This machine has [an old copy](/squirrel/guides/peer-sync/#an-old-copy-never-replaces-a-newer-version), which the other has replaced since. Nothing was sent, and the run ends `partial`. The next sync brings the later version, unless a folder has taken the place of the file there. |
+| `<path> was changed on <machine> itself` | The original of an archived file is [back at its name there](/squirrel/guides/peer-sync/#an-edit-in-an-archive), and the line names the file with the changed version. It changes no status. |
+| `warning: <path> was changed on <machine> itself, and the version that was offloaded or removed here is no longer at that name there` | An archived file which is offloaded or missing here was changed on that machine's own disk. A machine which still has the version from here [sends it back](/squirrel/guides/peer-sync/#an-edit-in-an-archive) with its next sync. One line covers several files, with their number. It changes no status. |
 | `conflict <path>` | [Edited on two machines](/squirrel/guides/peer-sync/#the-same-file-edited-on-two-machines), or [edited in an archive](/squirrel/guides/peer-sync/#an-edit-in-an-archive), where the sync brings the other version back before it ends. The line below names the file with this machine's version, or says why it could not be renamed yet. The run ends `partial`. |
 | `replaced <path>, the old version is kept in .squirrel-history` | Where [the old version](/squirrel/guides/peer-sync/#where-the-replaced-version-goes) of a replaced file is, and for how long at least. Missing where `keep_replaced_for` is `"0s"`. |
 | `<size> of old versions kept in .squirrel-history` | The bytes of the versions that this sync moved there, which still take space on the disk. |
@@ -217,8 +231,43 @@ docs  /home/you/Documents  [amber]
 overall: amber
 ```
 
+The index line also says whether the last index run got through the whole folder. It goes by
+the last run that ended as `success`, `partial` or `failed`. A run that still works or
+was [`aborted`](/squirrel/concepts/runs/), such as at a restart of the agent, changes
+nothing.
+
+| `index:` | Level | Meaning |
+|---|---|---|
+| `never indexed` | amber | No index run of the folder has ended yet. |
+| `2h ago` | by the rest | The last index run skipped nothing. The agent's frequent run [doesn't open a file it knows](/squirrel/guides/indexing/#what-cant-be-read). |
+| `2h ago, incomplete: …` | amber | The last index run couldn't read some files or folders. The line names the first three and how many there are. Deletions in this folder wait until they can be read, as no vanished file is recorded as missing meanwhile. |
+| `2h ago, failing: …` | amber | The last index run failed, with this error. The age is that of the last run that got through, or `never indexed`. |
+
+```
+  index: 2h ago, incomplete: couldn't read 2 paths: "2026", "new-photo.jpg"; deletions in this folder wait until they can be read
+```
+
+A sync still copies what the index holds, so its row can read `ok` beside an amber
+folder. Let the user of `squirrel` read the paths, or take them out of the folder, then
+run `squirrel index <volume>` or wait for the agent's next one. The root of a disk also
+holds folders of the system that nobody may read, such as `.Trashes`: use a folder below
+it as the volume. A machine that only
+receives syncs indexes on its own only with `index_every` or `full_index_every`:
+without one, its folders read `never indexed` until you run `squirrel index` once.
+
 A volume with [deletions that wait](/squirrel/guides/peer-sync/#many-deletions-wait-for-you)
 is amber, and a line says how many and what to do.
+
+On a machine that syncs an [archive](/squirrel/guides/peer-sync/#archive-and-mutable-folders)
+to a hub, a line says that files were edited or are missing here since a hub last had them:
+
+```
+  3 edited and 1 missing file(s) in this archive, such as cat.jpg: the next sync brings the originals back and keeps your edited versions beside them. `squirrel index pictures` names them.
+```
+
+It counts the files that [`squirrel index`](#squirrel-index) names as edited and missing, as
+of the last index run, also one of the agent. Renamed files aren't counted. A machine that no
+hub has told the mode gets no line. It changes no colour: the next sync settles these files.
 
 On a machine that no other syncs to, a line counts the
 [old files that wait](/squirrel/guides/peer-sync/#where-the-replaced-version-goes) in the
@@ -232,22 +281,14 @@ it has an alarm, a refusal or a failed sync to show. A line under the grid gives
 the way on:
 
 ```
-  nas: a sync was interrupted before it finished: run `squirrel runs fail 42`, then `squirrel sync docs --to nas`
+  nas: a sync was interrupted before it finished: run `squirrel sync docs --to nas`
 ```
 
 A sync stopped with Ctrl-C, or by stopping the agent, ends as `aborted`, and
-the line names the next sync alone.
-[`runs fail`](#squirrel-runs-fail) is named while the interrupted run still
-reads `running`, which keeps the next sync from starting. After it the row reads
-`failed`, and red, until that sync has run. The
-[agent](/squirrel/guides/agent/#orphaned-runs-are-reaped-at-startup) ends such
-runs as `aborted` when it starts, and the line then names the sync alone.
+[so does a killed one](/squirrel/concepts/runs/#runs-of-a-killed-process).
 
-A sync that still works changes nothing. `status` tells the two apart by a lock
-that every sync of this machine holds while it works, on the empty file
-`….syncing.lock` next to the index database. So while any sync works, or hangs,
-an interrupted one that still reads `running` isn't reported until that process
-has ended.
+A sync that still works changes nothing. `status` tells it from a killed one by
+the [lock its run holds](/squirrel/concepts/runs/#runs-of-a-killed-process).
 
 `DURABLE` says, for a target in `offload_requires`, whether
 [`offload`](#squirrel-offload) would free every file of the folder as far as
@@ -362,7 +403,11 @@ config on disk has changed; the agent applied what it could and agent.auth.token
 ```
 
 The same line reports an edit the agent could not adopt at all — a file that no
-longer parses — in which case it is still running the last config it loaded.
+longer parses — in which case it is still running the last config it loaded, and
+names the keys that wait for a restart beside it. `status` cannot report on the
+volumes of such a file: it fails with the reason, and prints that line first where
+it finds the index without the file, at the default path or with `--db`. Where it
+finds none, it asks for `--db`.
 
 A config with an [encrypted destination or a key file](#squirrel-key) can add
 lines above the grid too. These hold the report at amber, on every scope: the
@@ -501,7 +546,7 @@ check without parsing the grid:
 | Exit | Level | Meaning |
 |---|---|---|
 | `0` | green / neutral | Caught up within cadence and durable where policy requires; nothing to report. |
-| `1` | amber | Not caught up yet, needs a one-time bootstrap, a sync was interrupted, `offload` would refuse a file on a required target, the agent's config has drifted from the file on disk, the key file needs attention, a destination's or machine's last `verify` did not succeed, a destination has not been verified since a whole-computer restore or `db restore`, a destination or machine that holds offloaded files has had no successful check for `verify_warn_after`, an offloaded file has no proven copy and no accepted loss, or a volume was never indexed, its folder is missing or not the one indexed, or its `path` differs from the index. Recoverable and expected. |
+| `1` | amber | Not caught up yet, needs a one-time bootstrap, a sync was interrupted, `offload` would refuse a file on a required target, the agent's config has drifted from the file on disk, the key file needs attention, a destination's or machine's last `verify` did not succeed, a destination has not been verified since a whole-computer restore or `db restore`, a destination or machine that holds offloaded files has had no successful check for `verify_warn_after`, an offloaded file has no proven copy and no accepted loss, a folder's restore is unfinished, or a volume's index is never indexed, incomplete or failing, its folder is missing or not the one indexed, or its `path` differs from the index. Recoverable and expected. |
 | `2` | red | A latched alarm, a failed or regressed sync, or a pair far past its cadence. |
 
 Passing a volume name scopes both the grid and the exit code to that volume, so
@@ -553,8 +598,9 @@ root. A file that needs another is a finding: the pass names the key, counts the
 file as `lacking_key`, raises the alarm and exits non-zero.
 
 A clean pass with nothing `unchecked` renews the destination's durability
-evidence, and stamps it content-verified for each volume with no file waiting for
-a fingerprint, present or once uploaded. A mismatch **latches a standing alarm**
+evidence, and stamps it content-verified for each volume that synced there since
+the last reset and has no file waiting for a fingerprint, present or once
+uploaded. A mismatch **latches a standing alarm**
 on the destination that survives the run and shows on every surface until it is
 cleared. A copy, object or pack found gone or changed stops counting for [`offload`](#squirrel-offload), and
 its volumes' evidence drops to `presence+size`. A mirror's next push writes the
@@ -659,7 +705,7 @@ it can't look at or one that lies inside the folder, of a node it can't reach or
 that looks at this very folder, or of a node that has an offload of the volume
 open itself. So a destination has to be mounted or reachable for offload.
 Its run stays open while its process works: neither a starting
-[agent](/squirrel/guides/agent/#orphaned-runs-are-reaped-at-startup) nor
+[agent](/squirrel/guides/agent/#runs-of-a-killed-process) nor
 [`squirrel runs fail`](#squirrel-runs-fail) ends it.
 
 Offloads of different folders work at once. While any of them does,
@@ -956,6 +1002,12 @@ index restored from the backup of 21 December 2026, from nas (run 1798372800 on 
 
 **Mark a stuck running run as failed.**
 
+A killed process's run [ends by
+itself](/squirrel/concepts/runs/#runs-of-a-killed-process). This command is for
+a run whose process hangs and can't be ended. Where the process of the run is
+gone after all, it ends the run as `aborted`, which is what `squirrel runs`
+already shows, and says so.
+
 ```
 squirrel runs fail <id>
 ```
@@ -964,9 +1016,9 @@ Exactly one positional — a run id. Only runs currently in status `running` may
 failed; it writes a `manual-fail` audit row and preserves the running row's
 file count. No flags.
 
-It refuses the run of an offload while an offload or a restore of the same folder,
-or a sync that fetches files into it, works, because only the offload's own process may end its run while it works. To
-stop one that hangs, end the process first.
+It refuses the run of an offload while its process works, because only the
+offload's own process may end its run then. To stop one that hangs, end the
+process first.
 
 For a sync received from another machine, see [when a sync stops
 halfway](/squirrel/guides/peer-sync/#when-a-sync-stops-halfway).
@@ -995,7 +1047,9 @@ squirrel restore --whole-computer --from <destination>
 ```
 
 Without a path it brings back every path the index records as `present` or
-`offloaded`. With paths it brings back [only those files and
+`offloaded`, except
+[offloaded files that were deleted elsewhere](/squirrel/guides/restore/#offloaded-files-that-were-deleted-elsewhere).
+With paths it brings back [only those files and
 folders](/squirrel/guides/restore/#single-files-and-folders), and replaces nothing
 without `--in-place`. A restore of a whole folder that holds files needs the flag
 too. A file indexed as `missing` comes back when its own path is named, from a
@@ -1003,7 +1057,10 @@ machine also when a folder above it is, and a path with no file to restore write
 nothing. See [Restoring](/squirrel/guides/restore/).
 A [missing or empty folder](/squirrel/guides/restore/#a-missing-or-empty-folder)
 is created and claimed first; one that holds files without a `.squirrel-volume`
-marker is refused.
+marker is refused. A restore of a whole folder into its own place that starts and
+doesn't end as a success leaves the folder
+[waiting for it](/squirrel/guides/restore/#a-restore-that-didnt-finish): no file
+there counts as missing and no deletion of it is sent.
 
 [From a machine](/squirrel/guides/restore/#from-another-machine), a folder that
 is new to this index gets every file that the machine holds for it, except the
@@ -1465,7 +1522,8 @@ the flattened DDL.
 squirrel tui
 ```
 
-No arguments, no flags. Always opens the TUI regardless of TTY state. See
+No arguments, no flags. Always opens the TUI regardless of TTY state. It reads
+the config file again at each refresh of the dashboard. See
 [Terminal UI](/squirrel/guides/tui/).
 
 ---
@@ -1484,6 +1542,9 @@ No arguments, no flags. Requires an `[agent]` block in config. See
 A machine that only runs cadences and never receives from a peer does not need a
 listener: omit `listen` and the agent runs listener-less, with no HTTP surface
 and no auth token to configure.
+
+[One agent runs on an index](/squirrel/guides/agent/#one-agent-per-index): a
+second one exits with an error and changes nothing.
 
 ### squirrel agent cert
 

@@ -360,12 +360,9 @@ between the two machines' folders. A network drive that shows the node an old
 list of a folder can hide it too. Keep each machine's folder outside the other's
 too: a folder inside the other one isn't always noticed.
 
-While the node has an offload of the volume open, it confirms no file, so two
-machines that require each other keep a copy when both offload at once. The
-node answers the same while the run of a killed offload is still open there,
-which its agent ends at its next start and
-[`squirrel runs fail`](/squirrel/reference/cli/#squirrel-runs-fail) ends by hand.
-A real run also gets that answer when the node's `endpoint` leads to the asking
+While the node has an offload of the volume at work, it confirms no file, so two
+machines that require each other keep a copy when both offload at once. A real
+run also gets that answer when the node's `endpoint` leads to the asking
 machine itself.
 
 A node that can't be reached, or gives no answer, frees nothing. The files of a
@@ -504,10 +501,12 @@ ends, with `--force` too, so that no file it deletes drops out of the index.
 The last two refuse beside any other command that has the index open.
 
 A killed offload can leave one file on disk that is already recorded
-`offloaded`. Its run stays open until the agent's next start or
-[`squirrel runs fail`](/squirrel/reference/cli/#squirrel-runs-fail) ends it. The
-next [`index`](/squirrel/guides/indexing/) then records the file `present`, and
-after the next sync offload can free it.
+`offloaded`. The next [`index`](/squirrel/guides/indexing/)
+[ends the offload's run](/squirrel/concepts/runs/#runs-of-a-killed-process) and
+records the file `present`, and after the next sync offload can free it.
+
+A killed offload also has [a cost for files you deleted or edited here and had not
+synced](/squirrel/guides/peer-sync/#after-an-older-index-was-installed).
 
 The indexer treats an offloaded row's on-disk absence as expected (it never
 becomes `missing`), and re-acquiring the bytes

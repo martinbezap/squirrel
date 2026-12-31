@@ -123,7 +123,7 @@ func TestBuildFullyDurable(t *testing.T) {
 		t.Fatalf("volumes = %d, want 1", len(rep.Volumes))
 	}
 	vs := rep.Volumes[0]
-	if !vs.Indexed || vs.LastIndexAgo == nil {
+	if vs.Index.State != IndexComplete || vs.LastIndexAgo == nil {
 		t.Fatalf("volume not indexed/aged: %+v", vs)
 	}
 	if len(vs.Targets) != 1 {
@@ -282,7 +282,7 @@ func TestBuildConfigDrift(t *testing.T) {
 	root, _ := indexTree(t, s, "media")
 	loaded, disk := make([]byte, 32), make([]byte, 32)
 	disk[0] = 1
-	if _, err := s.RaiseConfigDrift(ctx, store.ConfigDriftState{Path: "/etc/squirrel/config.toml", Loaded: loaded, Disk: disk}); err != nil {
+	if err := s.RaiseConfigDrift(ctx, store.ConfigDriftState{Path: "/etc/squirrel/config.toml", Loaded: loaded, Disk: disk, PendingKeys: []string{"agent.tls"}}); err != nil {
 		t.Fatalf("RaiseConfigDrift: %v", err)
 	}
 	cfg := cfgFor("media", root, nil, nil, nil, nil)
@@ -300,7 +300,7 @@ func TestBuildConfigDrift(t *testing.T) {
 		t.Errorf("report level = %v, want amber", rep.Level())
 	}
 	label := ConfigDriftLabel(*rep.ConfigDrift)
-	if !strings.Contains(label, "restart to apply") || !strings.Contains(label, "/etc/squirrel/config.toml") {
+	if !strings.Contains(label, "agent.tls still need a restart") || !strings.Contains(label, "/etc/squirrel/config.toml") {
 		t.Errorf("label = %q, want the restart sentence and the path", label)
 	}
 }
@@ -331,7 +331,7 @@ func TestBuildNeverIndexed(t *testing.T) {
 		t.Fatalf("Build: %v", err)
 	}
 	vs := rep.Volumes[0]
-	if vs.Indexed {
+	if vs.Index.State != IndexNever {
 		t.Errorf("volume should not be indexed")
 	}
 	if len(vs.Targets) != 1 || vs.Targets[0].Kind != KindNode {
@@ -358,7 +358,7 @@ func TestBuildNeverIndexedReportsPolicy(t *testing.T) {
 		t.Fatalf("Build: %v", err)
 	}
 	vs := rep.Volumes[0]
-	if vs.Indexed {
+	if vs.Index.State != IndexNever {
 		t.Errorf("volume should not be indexed")
 	}
 	if !vs.Offload.Applicable {

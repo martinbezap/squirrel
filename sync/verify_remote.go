@@ -252,8 +252,8 @@ func countLackedKeys(dest *config.Destination, rows []store.RemoteObjectRecord, 
 // volume as fingerprint-verified where the destination now carries a
 // verified fingerprint behind all its present content
 // (UpgradeDestinationVectorToFingerprintVerified is a no-op for a volume
-// that was never pushed to the destination or still has a pending
-// artifact, so iterating every volume is safe and self-limiting).
+// that was not pushed to the destination since its last reset or still has a
+// pending artifact, so iterating every volume is safe and self-limiting).
 func upgradeFingerprintVectors(ctx context.Context, s *store.Store, destination string) error {
 	self, err := s.GetSelfNode(ctx)
 	if err != nil {
@@ -298,8 +298,8 @@ func verifyThrough(ctx context.Context, s *store.Store, dest *config.Destination
 
 // markedVolumes names the volumes whose marker the destination's root must
 // hold before a sweep may call an artifact missing: those with a successful
-// sync to it, and those whose runs uploaded a recorded artifact, which a
-// failed sync leaves behind too.
+// sync to it since its last reset, and those whose runs uploaded a recorded
+// artifact, which a failed sync leaves behind too.
 func markedVolumes(ctx context.Context, s *store.Store, destination string, rows []store.RemoteObjectRecord, packs []store.RemotePackRecord) ([]string, error) {
 	volumes, err := syncedVolumes(ctx, s, destination)
 	if err != nil {
@@ -333,7 +333,7 @@ func markedVolumes(ctx context.Context, s *store.Store, destination string, rows
 }
 
 // syncedVolumes names the volumes that have a successful sync to the
-// destination: those whose marker its root must hold.
+// destination since its last reset.
 func syncedVolumes(ctx context.Context, s *store.Store, destination string) ([]string, error) {
 	all, err := s.ListVolumes(ctx)
 	if err != nil {
@@ -341,7 +341,7 @@ func syncedVolumes(ctx context.Context, s *store.Store, destination string) ([]s
 	}
 	var out []string
 	for _, v := range all {
-		_, err := s.LatestSuccessfulSyncRun(ctx, v.ID, destination, store.PushToDestination)
+		_, err := s.LatestSuccessfulSyncSinceReset(ctx, v.ID, destination, store.PushToDestination)
 		switch {
 		case err == nil:
 			out = append(out, v.Name)

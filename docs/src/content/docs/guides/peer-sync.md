@@ -36,7 +36,7 @@ It says what a sync may do with a file that exists.
 [volumes.pictures]
 path          = "~/pictures"
 mode          = "archive"
-mutable_names = ["*.xmp", "catalog.lrcat"]  # optional, only in an archive
+mutable_names = ["*.xmp", "catalog.lrcat", "*.lrdata/"]  # optional, only in an archive
 ```
 
 - `mode = "archive"`: a file stays until [`squirrel delete`](#deleted-files).
@@ -45,6 +45,10 @@ mutable_names = ["*.xmp", "catalog.lrcat"]  # optional, only in an archive
   such as the side files which a photo program rewrites. A pattern is compared with the
   file name alone, in any case. So a copy that a conflict made matches `*.xmp`, and
   doesn't match `catalog.lrcat`.
+- A pattern that ends in `/` names a folder, such as `*.lrdata/` or `previews/`. Every
+  file below a folder with that name is mutable, at any depth, and so is a copy that a
+  conflict made there. A file that you move into or out of such a folder loses its old
+  name on every machine.
 
 There is no default. The hub refuses to sync a folder without a mode and names the
 line to add, and the other folders of the same sync go on. Indexing, `status`,
@@ -66,8 +70,8 @@ In an archive, an edit never takes the place of the original. The sync from the 
 with the edit renames the edited file to `cat (edited on laptop, 29 December).jpg`, and
 brings the original back to its name before it ends. That sync ends **partial** and names
 the file. The other machines get the edited version as a new file. An edit of that copy is
-named after the original too, so no name carries two labels. A file under
-`mutable_names` is edited like one in a mutable folder.
+named after the original too, so no name carries two labels. A file that
+`mutable_names` makes mutable is edited like one in a mutable folder.
 
 An edited [database](#a-database-that-a-program-has-open) that a program has open isn't sent. The sync
 says so and ends **partial**, and the first sync after the program has closed it sends one
@@ -76,21 +80,49 @@ for the newer files of the folder: close the program, or name the file in `mutab
 
 A machine replaces its unchanged copy of an archived file only when the hub answers that
 it still has that version, in its history or at another name, as after
-[a new version](#a-new-version-of-a-file-in-an-archive). Without that answer the file
-here stays as it is, and the report says why.
+[a new version](#a-new-version-of-a-file-in-an-archive), and did not write another one over
+it on its own disk. Without that answer the file here stays as it is, and the report says
+why.
 
-Change an archived file on a laptop, not on the hub. Where the hub's file was changed on
-its own disk, the hub has lost the original there, and no sync brings it back. To end that,
-give the changed file another name on the hub and index there. For `cat.jpg` in the volume
-`pictures`:
+Change an archived file on a laptop, not on the hub. Where a file was changed on the
+hub's own disk, the next sync of a laptop which has the original puts it back there, once
+an index run on the hub has seen the change. The changed version is kept beside it under
+the hub's name, and the report says so:
 
-```sh
-mv -n ~/pictures/cat.jpg ~/pictures/"cat changed on the hub.jpg" && squirrel index pictures
+```
+  cat.jpg was changed on nas itself. The original is back there, and that version is kept as cat (edited on nas, 31 December).jpg.
 ```
 
-The next sync of a laptop which still has the original puts it back under `cat.jpg`. Where
-a sync still says that the file here stays, as where the hub's history copy of a replaced
-original is damaged, give your own copy of the original another name.
+Every machine that syncs with the hub then gets the original under `cat.jpg` and the
+changed version beside it.
+
+- A laptop which edited the file too keeps its own version as one more file.
+- Where no laptop has an earlier version, the changed one keeps the name.
+- A laptop which offloaded or removed the original can't send it back, and its sync warns of
+  the file:
+
+  ```
+    warning: cat.jpg was changed on nas itself, and the version that was offloaded or removed here is no longer at that name there. A machine that still has it sends it back with its next sync.
+  ```
+
+  For a removed file the warning comes once, because the same sync takes the hub's version.
+  For an offloaded one it comes with every sync until the offloaded version is back under the
+  name, as the original is once a laptop that has it has synced. A version which was itself a
+  change on the hub may never get the name back. Then, as when no machine has the version any
+  more, the warning goes away once the file on the hub is renamed or removed and an index run
+  there has seen that.
+
+- A change on the hub which also leaves a copy of the original under another name, as some
+  photo programs do, counts as a rename where one index run sees both. The laptops then take
+  the change, and the original stays in the copy.
+- After two changes on the hub, a laptop which took the first and syncs before one with the
+  original puts that first change back under the name, and calls it the original. The
+  original takes its place with the next sync of a laptop which has it.
+- A file which a program on the hub has open as a
+  [database](#a-database-that-a-program-has-open) stays while it is open.
+
+Where a sync says that the file here stays and names `squirrel index`, as where the hub's
+copy of a replaced original is damaged, run it on the hub.
 
 ## New files and edits come here first
 
@@ -134,8 +166,8 @@ beside it stay where they are.
 
 A fetch reads the node's index, so a file saved or edited there by hand comes after an
 index run there. The [agent](/squirrel/guides/agent/) logs how many files a sync
-`fetched`, how many it `removed` here and `deleted` on the hub, and why one ended partial
-as `scheduler.incomplete`.
+`fetched`, how many it `removed` here and `deleted` on the hub, why one ended partial
+as `scheduler.incomplete`, and each warning as `scheduler.warning`.
 
 ### Where the replaced version goes
 
@@ -202,7 +234,9 @@ In a mutable folder an edit replaces the version it was made from. For that, eac
 every file which version it and the hub last both had. When this machine sends a version
 that the hub had there before and has replaced since, the hub leaves its file alone. The
 report names the file as `behind`, the run ends **partial**, and the next sync brings the
-hub's version.
+hub's version. In an archive that holds while the hub still has your version somewhere.
+Where it has it nowhere, the original [returns](#an-edit-in-an-archive), or your version is
+kept beside the hub's.
 
 - **To go back to an earlier version** in a mutable folder, put it at its name and sync.
   It replaces the later one if this machine had that one, as with any edit.
@@ -253,6 +287,12 @@ copy, so none of them is deleted elsewhere. One with a later version than the co
 comes back here. Delete such a file on another machine, or
 [restore](/squirrel/guides/restore/#single-files-and-folders) it here by its name.
 
+The same happens after an [offload](/squirrel/guides/offloading/) that was killed, as by a
+power cut, because its index can't tell how far it got. No file is deleted elsewhere for
+it. Files which you deleted here and had not synced yet stay on the other machines: name
+them with [`squirrel delete`](#deleting-with-squirrel-delete). A file which you edited
+here since the last sync ends as two versions.
+
 ## A database that a program has open
 
 A program with a SQLite database open keeps its newest writes in files beside it, such
@@ -288,15 +328,16 @@ Close such programs before you sync by hand, because a sync can't notice every o
 - **A program that is idle, on a database without a `-wal` file**, isn't noticed
   either. The new version takes the name, and the program's next save fails with an
   error such as `attempt to write a readonly database`.
-- **The hub doesn't look at its own disk.** A sync from a laptop replaces a database
-  there, also while a program on the hub has it open.
+- **A database in use on the hub** can be replaced: a sync from a laptop takes its place
+  also while a program on the hub has it open.
 
 ## Deleted files
 
 In an **archive**, a file that you delete by hand on a laptop comes back with the next
 index run and sync, and no other machine loses it. Until then
 [`squirrel index`](/squirrel/reference/cli/#squirrel-index) names it, as it names an
-[edited one](#an-edit-in-an-archive). To delete it everywhere, run
+[edited one](#an-edit-in-an-archive), and
+[`squirrel status`](/squirrel/reference/cli/#squirrel-status) says that there are such files. To delete it everywhere, run
 [`squirrel delete`](#deleting-with-squirrel-delete) there or on the hub. A renamed or moved file loses
 its old name on every machine, as in a mutable folder, because its content is still in
 the folder. Squirrel tells a move by the content alone: delete one of two files with the
@@ -350,8 +391,8 @@ afterwards. To get the new one there, run `squirrel restore pictures cat.jpg --f
 which brings the old one back, then `squirrel index pictures` and `squirrel sync pictures`,
 which replace it with the new one.
 
-A command that was killed leaves its run `running`, and the volume's index runs and syncs
-wait until you end it with `squirrel runs fail <id>`, or until the agent starts again:
+A command that was killed holds nothing up: the volume's next index run or sync
+[ends its run](/squirrel/concepts/runs/#runs-of-a-killed-process) and starts.
 
 - Then run `squirrel index pictures` before `squirrel sync pictures`. In an archive the
   replacement can still be undone, after a kill right after the rename or by a sync without
@@ -507,7 +548,9 @@ a whole-computer restore or `db restore`, this exception waits for the next succ
 Run `squirrel index <folder>` when you changed or deleted a file on purpose (on a
 machine that others sync to, delete with `squirrel delete`), and
 `squirrel restore <folder> --from <machine> --in-place` when it should be there,
-with its path after it to bring back that file alone.
+with its path after it to bring back that file alone. In a folder whose
+[restore is unfinished](/squirrel/guides/restore/#a-restore-that-didnt-finish),
+the warning names the command that finishes it, and no deletion is sent.
 A folder without its `.squirrel-volume` marker, or with another folder's, is
 refused before the run begins.
 
@@ -563,6 +606,13 @@ Either way the run on the receiver is recorded `failed` with the reason, and the
 volume is free. A sender that returns to an ended sync is refused and records its
 own run as `failed`.
 
+At its end a sync asks the receiver what it holds, and the sender records that as the
+version both last had. So an edit that arrived counts as sent, also where the answer to
+its upload got lost, and turning the edit back is a new edit. Where the connection stays
+down until the sync gives up, that question gets no answer. Turn such an edit back before
+the next sync, and it looks like an old copy: the sync replaces it with the version that
+arrived, and moves your file to `.squirrel-history/run-<id>/` in your folder.
+
 A push from the receiver to a destination records less evidence while a sync to
 the receiver is unfinished: still open, or ended `partial`, `failed` or
 `aborted`. It leaves out the files which that sync brought new to the folder, and
@@ -608,9 +658,9 @@ To free the volume sooner, run
 receiving machine with the id of its running sync. The agent ends the session
 within a minute, once no call of the sender is in progress.
 
-A `squirrel sync` that was killed also leaves its run `running` on the sender,
-which refuses a new sync until that run is ended: by the sender's agent at its
-next start, or by `squirrel runs fail` there.
+On the sender, the run of a killed `squirrel sync` reads
+[`aborted`](/squirrel/concepts/runs/#runs-of-a-killed-process) and holds nothing
+up: the next sync of the folder from there just starts.
 
 ## What the other machine holds
 

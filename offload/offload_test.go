@@ -702,7 +702,7 @@ func TestOffloadRefusedWhileRunInFlight(t *testing.T) {
 	_, err = Offload(ctx, s, root, Options{
 		Name: volName, Paths: []string{"."}, Require: []string{"t1"}, Machines: holdsAll("t1"),
 	})
-	if want := fmt.Sprintf("`squirrel runs fail %d`", stuckID); err == nil || !strings.Contains(err.Error(), want) {
+	if want := fmt.Sprintf("run %d is already running", stuckID); err == nil || !strings.Contains(err.Error(), want) {
 		t.Fatalf("err = %v, want an already-running refusal naming %s", err, want)
 	}
 	mustExist(t, filepath.Join(root, "a.txt"))

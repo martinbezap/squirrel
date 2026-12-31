@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -26,15 +27,14 @@ const (
 )
 
 // Run statuses. A run begins in 'running' and is moved to a terminal state by
-// FinishRun. 'partial' means the walk completed but some files errored.
+// FinishRun. 'partial' means the run completed, but not with every file.
 // 'refused' means a preflight safety gate declined before the operation
 // began — a missing/mismatched volume marker, a layout guard — so the refusal reaches the
 // audit trail instead of living only in a caller's error (#157, F26). It is
 // distinct from 'failed', which is a mid-flight failure. 'aborted' is terminal
 // and records that the run was stopped before it completed: an index run whose
-// context was cancelled, or a 'running' row reaped because the process that
-// owned it died mid-run (the agent reaps its own orphans at startup — #157,
-// F14).
+// context was cancelled, or a 'running' row whose process is gone, ended by the
+// agent or by a later run it was in the way of (#157, F14).
 const (
 	RunStatusRunning = "running"
 	RunStatusSuccess = "success"
@@ -156,6 +156,11 @@ func (r Run) NoOp() bool {
 	return r.FileCount == 0
 }
 
+// Finished reports whether the process of the run recorded its end.
+func (r Run) Finished() bool {
+	return r.Status != RunStatusRunning && r.Status != RunStatusAborted
+}
+
 // BeginRun records the start of a sync or restore run and returns its
 // id. Callers must pair it with FinishRun (typically via defer with an
 // error pointer or an explicit terminal call). volumeID must reference
@@ -169,35 +174,19 @@ func (s *Store) BeginRun(ctx context.Context, kind string, volumeID int64, desti
 	if destination != "" {
 		destVal = sql.NullString{String: destination, Valid: true}
 	}
-	res, err := s.db.ExecContext(ctx, `
+	return s.beginRunning(ctx, "run", `
 		INSERT INTO runs (kind, volume_id, destination, started_at_ns, status, file_count, shallow)
 		VALUES (?, ?, ?, ?, 'running', 0, ?)
 	`, kind, volumeID, destVal, NowNs(), sql.NullBool{Valid: kind == RunKindRestore})
-	if err != nil {
-		return 0, fmt.Errorf("insert run: %w", err)
-	}
-	id, err := res.LastInsertId()
-	if err != nil {
-		return 0, fmt.Errorf("run last insert id: %w", err)
-	}
-	return id, nil
 }
 
 // BeginIndexRun records the start of an index run, which walks the disk, and
 // whether the walk runs in shallow mode (skip rehash when size/mtime match).
 func (s *Store) BeginIndexRun(ctx context.Context, volumeID int64, shallow bool) (int64, error) {
-	res, err := s.db.ExecContext(ctx, `
+	return s.beginRunning(ctx, "index run", `
 		INSERT INTO runs (kind, volume_id, destination, started_at_ns, status, file_count, shallow)
 		VALUES (?, ?, NULL, ?, 'running', 0, ?)
 	`, RunKindIndex, volumeID, NowNs(), shallow)
-	if err != nil {
-		return 0, fmt.Errorf("insert index run: %w", err)
-	}
-	id, err := res.LastInsertId()
-	if err != nil {
-		return 0, fmt.Errorf("index run last insert id: %w", err)
-	}
-	return id, nil
 }
 
 // beginVolumelessAuditRun inserts a 'running' kind='audit' row with NULL
@@ -212,18 +201,10 @@ func (s *Store) BeginIndexRun(ctx context.Context, volumeID int64, shallow bool)
 // label names the operation for the insert's error messages. Callers must
 // pair it with FinishRun.
 func (s *Store) beginVolumelessAuditRun(ctx context.Context, label string) (int64, error) {
-	res, err := s.db.ExecContext(ctx, `
+	return s.beginRunning(ctx, label+" run", `
 		INSERT INTO runs (kind, volume_id, destination, started_at_ns, status, file_count)
 		VALUES ('audit', NULL, NULL, ?, 'running', 0)
 	`, NowNs())
-	if err != nil {
-		return 0, fmt.Errorf("insert %s run: %w", label, err)
-	}
-	id, err := res.LastInsertId()
-	if err != nil {
-		return 0, fmt.Errorf("%s run last insert id: %w", label, err)
-	}
-	return id, nil
 }
 
 // RecordKitCheck records a kit check that found these keys, as a finished
@@ -306,20 +287,12 @@ func (s *Store) BeginPeerSyncRun(ctx context.Context, volumeID, peerNodeID, corr
 	if destination == "" {
 		return 0, fmt.Errorf("BeginPeerSyncRun: destination must be non-empty")
 	}
-	res, err := s.db.ExecContext(ctx, `
+	return s.beginRunning(ctx, "peer-sync run", `
 		INSERT INTO runs (
 			kind, volume_id, destination, started_at_ns, status, file_count,
 			peer_node_id, correlated_run_id
 		) VALUES ('sync', ?, ?, ?, 'running', 0, ?, ?)
 	`, volumeID, destination, NowNs(), peerNodeID, correlatedRunID)
-	if err != nil {
-		return 0, fmt.Errorf("insert peer-sync run: %w", err)
-	}
-	id, err := res.LastInsertId()
-	if err != nil {
-		return 0, fmt.Errorf("peer-sync run last insert id: %w", err)
-	}
-	return id, nil
 }
 
 // SetCorrelatedRunID stamps the supplied correlated id onto an
@@ -440,6 +413,7 @@ func (s *Store) finishRun(ctx context.Context, runID int64, status string, errMs
 		return fmt.Errorf("finish run %d read status: %w", runID, err)
 	}
 	if isTerminalStatus(current) {
+		s.releaseRun(runID)
 		return fmt.Errorf("finish run %d (status %s): %w", runID, current, ErrAlreadyFinished)
 	}
 
@@ -461,6 +435,7 @@ func (s *Store) finishRun(ctx context.Context, runID int64, status string, errMs
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit finish run %d: %w", runID, err)
 	}
+	s.releaseRun(runID)
 	return nil
 }
 
@@ -497,8 +472,8 @@ func scanRunRow(s rowScanner) (Run, error) {
 	return scanRun(s.Scan)
 }
 
-// ListRuns returns runs matching opts. See ListRunsOpts for filter and
-// ordering semantics.
+// ListRuns returns runs matching opts, each as it is shown (see asShown). See
+// ListRunsOpts for filter and ordering semantics.
 func (s *Store) ListRuns(ctx context.Context, opts ListRunsOpts) ([]Run, error) {
 	query := `SELECT ` + runColumns + ` FROM runs`
 	var args []any
@@ -515,7 +490,31 @@ func (s *Store) ListRuns(ctx context.Context, opts ListRunsOpts) ([]Run, error) 
 		query += ` LIMIT ?`
 		args = append(args, opts.Limit)
 	}
-	return queryRows(ctx, s.db, query, scanRunRow, args...)
+	runs, err := queryRows(ctx, s.db, query, scanRunRow, args...)
+	if err != nil {
+		return nil, err
+	}
+	return s.asShown(ctx, runs)
+}
+
+// asShown gives every run whose process is gone the status 'aborted', which it
+// has in the index once something ends it. A process ends its run before it lets
+// go of the run's lock, so a run found without one is read again.
+func (s *Store) asShown(ctx context.Context, runs []Run) ([]Run, error) {
+	for i, r := range runs {
+		if r.Status != RunStatusRunning || s.RunAlive(r) {
+			continue
+		}
+		now, err := s.GetRun(ctx, r.ID)
+		if err != nil {
+			return nil, fmt.Errorf("read run %d again: %w", r.ID, err)
+		}
+		if now.Status == RunStatusRunning {
+			now.Status = RunStatusAborted
+		}
+		runs[i] = now
+	}
+	return runs, nil
 }
 
 // ListRunsByPeer returns kind='sync' runs whose peer_node_id matches
@@ -636,10 +635,9 @@ type SyncRunSpec struct {
 //
 // Returns (newID, nil, nil) when the row was inserted; (0, &blocker,
 // nil) when refused — the caller is expected to render a diagnostic
-// using the blocker's id and started_at_ns. Stale rows from crashed
-// runs keep blocking here until cleared via `runs fail` (#37); the
-// agent's scheduler (#39) uses the same call so CLI and scheduler
-// share one gate.
+// using the blocker's id and started_at_ns. A run whose process is gone
+// blocks nothing: it is ended as aborted here. The agent's scheduler (#39)
+// uses the same call so CLI and scheduler share one gate.
 func (s *Store) BeginSyncRunIfClear(ctx context.Context, spec SyncRunSpec) (int64, *Run, error) {
 	if spec.Destination == "" {
 		return 0, nil, fmt.Errorf("BeginSyncRunIfClear: destination must be non-empty")
@@ -650,57 +648,34 @@ func (s *Store) BeginSyncRunIfClear(ctx context.Context, spec SyncRunSpec) (int6
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	row := tx.QueryRowContext(ctx, `
-		SELECT `+runColumns+`
-		FROM runs
-		WHERE status = 'running' AND volume_id = ?
-		  AND (
-		    (kind = 'sync' AND destination = ?)
-		    OR kind IN ('index', 'audit', 'offload')
-		  )
-		ORDER BY id LIMIT 1
-	`, spec.VolumeID, spec.Destination)
-	blocker, scanErr := scanRun(row.Scan)
-	if scanErr == nil {
-		return 0, &blocker, nil
+	blocker, err := s.endDeadBlockers(ctx, tx,
+		`volume_id = ? AND (kind = 'sync' AND destination = ? OR kind IN ('index', 'audit', 'offload'))`,
+		spec.VolumeID, spec.Destination)
+	if err != nil || blocker != nil {
+		return 0, blocker, err
 	}
-	if !errors.Is(scanErr, sql.ErrNoRows) {
-		return 0, nil, fmt.Errorf("check running sync: %w", scanErr)
-	}
-
-	id, err := insertSyncRun(ctx, tx.ExecContext, spec)
-	if err != nil {
-		return 0, nil, err
-	}
-	if err := tx.Commit(); err != nil {
-		return 0, nil, fmt.Errorf("commit sync run: %w", err)
-	}
-	return id, nil, nil
+	insert, args := syncRunInsert(spec)
+	id, err := s.commitRunning(ctx, tx, "sync run", insert, args...)
+	return id, nil, err
 }
 
 // BeginRefusedSyncRun inserts the row BeginSyncRunIfClear would, past its
 // concurrency gate, for a push refused before it transfers anything. The
 // caller finishes it at once.
 func (s *Store) BeginRefusedSyncRun(ctx context.Context, spec SyncRunSpec) (int64, error) {
-	return insertSyncRun(ctx, s.db.ExecContext, spec)
+	insert, args := syncRunInsert(spec)
+	return s.beginRunning(ctx, "sync run", insert, args...)
 }
 
-func insertSyncRun(ctx context.Context, exec func(context.Context, string, ...any) (sql.Result, error), spec SyncRunSpec) (int64, error) {
-	res, err := exec(ctx, `
+func syncRunInsert(spec SyncRunSpec) (string, []any) {
+	args := []any{spec.VolumeID, spec.Destination, NowNs(), spec.PeerNodeID, spec.CorrelatedRunID,
+		sql.NullBool{Valid: spec.PeerNodeID.Valid}}
+	return `
 		INSERT INTO runs (
 			kind, volume_id, destination, started_at_ns, status, file_count,
 			peer_node_id, correlated_run_id, shallow
 		) VALUES ('sync', ?, ?, ?, 'running', 0, ?, ?, ?)
-	`, spec.VolumeID, spec.Destination, NowNs(), spec.PeerNodeID, spec.CorrelatedRunID,
-		sql.NullBool{Valid: spec.PeerNodeID.Valid})
-	if err != nil {
-		return 0, fmt.Errorf("insert sync run: %w", err)
-	}
-	id, err := res.LastInsertId()
-	if err != nil {
-		return 0, fmt.Errorf("sync run last insert id: %w", err)
-	}
-	return id, nil
+	`, args
 }
 
 // BeginIndexRunIfClear atomically inserts a 'running' kind='index' row for
@@ -724,8 +699,7 @@ func insertSyncRun(ctx context.Context, exec func(context.Context, string, ...an
 // while a sync captures its enumeration — lives on the sync side.
 //
 // Returns (newID, nil, nil) when the row was inserted; (0, &blocker,
-// nil) when refused. Stale rows from crashed runs keep blocking here
-// until cleared via `runs fail` (#37), same recovery story as sync.
+// nil) when refused. A run whose process is gone is ended as aborted.
 func (s *Store) BeginIndexRunIfClear(ctx context.Context, volumeID int64, shallow bool) (int64, *Run, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -733,36 +707,15 @@ func (s *Store) BeginIndexRunIfClear(ctx context.Context, volumeID int64, shallo
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	row := tx.QueryRowContext(ctx, `
-		SELECT `+runColumns+`
-		FROM runs
-		WHERE kind IN ('index', 'audit', 'offload') AND status = 'running'
-		  AND volume_id = ?
-		ORDER BY id LIMIT 1
-	`, volumeID)
-	blocker, scanErr := scanRun(row.Scan)
-	if scanErr == nil {
-		return 0, &blocker, nil
+	blocker, err := s.endDeadBlockers(ctx, tx, `kind IN ('index', 'audit', 'offload') AND volume_id = ?`, volumeID)
+	if err != nil || blocker != nil {
+		return 0, blocker, err
 	}
-	if !errors.Is(scanErr, sql.ErrNoRows) {
-		return 0, nil, fmt.Errorf("check running index/audit: %w", scanErr)
-	}
-
-	res, err := tx.ExecContext(ctx, `
+	id, err := s.commitRunning(ctx, tx, "index run", `
 		INSERT INTO runs (kind, volume_id, destination, started_at_ns, status, file_count, shallow)
 		VALUES (?, ?, NULL, ?, 'running', 0, ?)
 	`, RunKindIndex, volumeID, NowNs(), shallow)
-	if err != nil {
-		return 0, nil, fmt.Errorf("insert index run: %w", err)
-	}
-	id, err := res.LastInsertId()
-	if err != nil {
-		return 0, nil, fmt.Errorf("index run last insert id: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return 0, nil, fmt.Errorf("commit index run: %w", err)
-	}
-	return id, nil, nil
+	return id, nil, err
 }
 
 // BeginOffloadRunIfClear atomically inserts a 'running' kind='offload'
@@ -772,8 +725,7 @@ func (s *Store) BeginIndexRunIfClear(ctx context.Context, volumeID int64, shallo
 // concurrent index or audit would race its walk against the unlinks,
 // and a concurrent sync or restore could rewrite a file between the
 // pre-unlink verification and the unlink. Same BEGIN IMMEDIATE
-// check+insert shape as BeginSyncRunIfClear; stale 'running' rows from
-// crashed runs keep blocking until cleared via `runs fail`.
+// check+insert shape as BeginSyncRunIfClear.
 //
 // Returns (newID, nil, nil) when the row was inserted; (0, &blocker,
 // nil) when refused.
@@ -794,35 +746,15 @@ func (s *Store) beginOnIdleVolume(ctx context.Context, volumeID int64, kind stri
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	row := tx.QueryRowContext(ctx, `
-		SELECT `+runColumns+`
-		FROM runs
-		WHERE status = 'running' AND volume_id = ?
-		ORDER BY id LIMIT 1
-	`, volumeID)
-	blocker, scanErr := scanRun(row.Scan)
-	if scanErr == nil {
-		return 0, &blocker, nil
+	blocker, err := s.endDeadBlockers(ctx, tx, `volume_id = ?`, volumeID)
+	if err != nil || blocker != nil {
+		return 0, blocker, err
 	}
-	if !errors.Is(scanErr, sql.ErrNoRows) {
-		return 0, nil, fmt.Errorf("check running runs: %w", scanErr)
-	}
-
-	res, err := tx.ExecContext(ctx, `
+	id, err := s.commitRunning(ctx, tx, "run", `
 		INSERT INTO runs (kind, volume_id, destination, started_at_ns, status, file_count, shallow)
 		VALUES (?, ?, NULL, ?, 'running', 0, ?)
 	`, kind, volumeID, NowNs(), shallow)
-	if err != nil {
-		return 0, nil, fmt.Errorf("insert run: %w", err)
-	}
-	id, err := res.LastInsertId()
-	if err != nil {
-		return 0, nil, fmt.Errorf("run last insert id: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return 0, nil, fmt.Errorf("commit run: %w", err)
-	}
-	return id, nil, nil
+	return id, nil, err
 }
 
 // LatestSuccessfulIndexRun returns the most recent index run for the given
@@ -890,13 +822,17 @@ func (s *Store) LatestFinishedPush(ctx context.Context, volumeID int64, destinat
 
 // UnfinishedPushes returns the pushes this node made of the volume to
 // destination, a target of kind to, that are later than the run afterRunID and
-// read running or aborted.
+// read running or aborted, each as it is shown (see asShown).
 func (s *Store) UnfinishedPushes(ctx context.Context, volumeID int64, destination string, to PushKind, afterRunID int64) ([]Run, error) {
-	return queryRows(ctx, s.db,
+	runs, err := queryRows(ctx, s.db,
 		`SELECT `+runColumns+` FROM runs
 		 WHERE kind = 'sync' AND volume_id = ? AND destination = ? AND id > ?
 		   AND status IN ('running','aborted') AND `+to.runFilter(),
 		scanRunRow, volumeID, destination, afterRunID)
+	if err != nil {
+		return nil, err
+	}
+	return s.asShown(ctx, runs)
 }
 
 // LatestSuccessfulSyncRun returns the most recent push this node made of
@@ -916,6 +852,20 @@ func (s *Store) LatestSuccessfulSyncRun(ctx context.Context, volumeID int64, des
 		ORDER BY id DESC LIMIT 1
 	`, volumeID, destination)
 	return scanRun(row.Scan)
+}
+
+// LatestSuccessfulSyncSinceReset is LatestSuccessfulSyncRun, or sql.ErrNoRows
+// when that run is older than the last reset of destination.
+func (s *Store) LatestSuccessfulSyncSinceReset(ctx context.Context, volumeID int64, destination string, to PushKind) (Run, error) {
+	reset, err := s.LatestDestinationResetRunID(ctx, destination)
+	if err != nil {
+		return Run{}, err
+	}
+	run, err := s.LatestSuccessfulSyncRun(ctx, volumeID, destination, to)
+	if err == nil && run.ID < reset {
+		return Run{}, sql.ErrNoRows
+	}
+	return run, err
 }
 
 // FirstSyncEndedAfter returns when, in nanoseconds, the volume's first
@@ -1041,86 +991,50 @@ func (s *Store) LatestSuccessfulRunsByVolumeAndKind(ctx context.Context) (map[in
 	return out, rows.Err()
 }
 
-// HasRunningRun reports whether any 'running' run of the given kind
-// exists for (volumeID, destination). destination "" matches the
-// SQL NULL column (the schema constraint for index/audit kinds); a
-// non-empty destination is matched exactly.
-//
-// The scheduler calls this before kicking a new run so a stale
-// 'running' row (from a crashed prior run, cleared via `runs fail`)
-// or a concurrent CLI invocation produces a clean skip log rather
-// than racing into a duplicate. Implemented via SELECT EXISTS so
-// SQLite short-circuits at the first match rather than walking every
-// matching row (COUNT(*) semantics).
-func (s *Store) HasRunningRun(ctx context.Context, kind string, volumeID int64, destination string) (bool, error) {
-	var found bool
-	var err error
-	if destination == "" {
-		err = s.db.QueryRowContext(ctx,
-			`SELECT EXISTS (
-			   SELECT 1 FROM runs
-			   WHERE kind = ? AND volume_id = ? AND destination IS NULL
-			     AND status = 'running'
-			 )`,
-			kind, volumeID).Scan(&found)
-	} else {
-		err = s.db.QueryRowContext(ctx,
-			`SELECT EXISTS (
-			   SELECT 1 FROM runs
-			   WHERE kind = ? AND volume_id = ? AND destination = ?
-			     AND status = 'running'
-			 )`,
-			kind, volumeID, destination).Scan(&found)
-	}
+// HasLiveRun reports whether a 'running' run of the given kind exists for
+// (volumeID, destination) whose process may still work. destination "" matches
+// the SQL NULL column, which index and audit kinds have.
+func (s *Store) HasLiveRun(ctx context.Context, kind string, volumeID int64, destination string) (bool, error) {
+	runs, err := queryRows(ctx, s.db,
+		`SELECT `+runColumns+` FROM runs WHERE status = 'running' AND kind = ? AND volume_id = ? AND destination IS ?`,
+		scanRunRow, kind, volumeID, sql.NullString{String: destination, Valid: destination != ""})
 	if err != nil {
 		return false, fmt.Errorf("check running run: %w", err)
 	}
-	return found, nil
+	return slices.ContainsFunc(runs, s.RunAlive), nil
 }
 
-// ReapedRuns is what AbortRunningRuns did with the runs it found running,
-// each list oldest first.
+// ReapedRuns is what AbortDeadRuns did with the runs it found running, each
+// list oldest first.
 type ReapedRuns struct {
 	Aborted []int64
-	// Offloading are left running: the process of each offload still works.
-	Offloading []int64
+	// Alive are left running: the process of each may still work.
+	Alive []int64
 }
 
-// AbortRunningRuns transitions every run currently in 'running' to
-// 'aborted', stamping ended_at_ns, recording reason as the row's error,
-// and appending an 'abort' runs_audit transition per reaped row so the
-// append-only trail records who moved the row and why. The run of an offload
-// whose process still works stays running (see StillOffloading). It returns
-// the ids reaped and those left, so the caller can log them.
+// AbortDeadRuns transitions every 'running' run whose process is gone (see
+// RunAlive) to 'aborted', stamping ended_at_ns, recording reason as the row's
+// error, and appending an 'abort' runs_audit transition per reaped row so the
+// append-only trail records who moved the row and why. It returns the ids
+// reaped and those left, so the caller can log them.
 //
-// Called once at agent startup to clear phantom 'running' rows left by a
-// prior agent that was killed mid-run (#157, F14): those rows otherwise
-// block BeginSyncRunIfClear/BeginIndexRunIfClear forever and render as a
-// live, elapsed-ticking banner in the TUI hours later. A freshly started
-// agent has kicked nothing yet, so at startup every other 'running' row
-// necessarily predates it — the reap assumes the agent is the single
-// writer of runs on this node (the reference-setup model), and a
-// concurrent CLI run started against the same DB is out of scope.
-func (s *Store) AbortRunningRuns(ctx context.Context, reason string) (ReapedRuns, error) {
+// The agent calls it at startup (#157, F14).
+func (s *Store) AbortDeadRuns(ctx context.Context, reason string) (ReapedRuns, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return ReapedRuns{}, fmt.Errorf("begin abort running runs: %w", err)
+		return ReapedRuns{}, fmt.Errorf("begin abort dead runs: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	running, err := runningRunsTx(ctx, tx)
+	running, err := runningRunsTx(ctx, tx, `TRUE`)
 	if err != nil {
 		return ReapedRuns{}, err
 	}
 	var reaped ReapedRuns
 	atNs := NowNs()
 	for _, r := range running {
-		works, err := s.StillOffloading(r)
-		if err != nil {
-			return ReapedRuns{}, err
-		}
-		if works {
-			reaped.Offloading = append(reaped.Offloading, r.ID)
+		if s.RunAlive(r) {
+			reaped.Alive = append(reaped.Alive, r.ID)
 			continue
 		}
 		if err := abortRunTx(ctx, tx, r.ID, reason, atNs); err != nil {
@@ -1129,9 +1043,32 @@ func (s *Store) AbortRunningRuns(ctx context.Context, reason string) (ReapedRuns
 		reaped.Aborted = append(reaped.Aborted, r.ID)
 	}
 	if err := tx.Commit(); err != nil {
-		return ReapedRuns{}, fmt.Errorf("commit abort running runs: %w", err)
+		return ReapedRuns{}, fmt.Errorf("commit abort dead runs: %w", err)
 	}
 	return reaped, nil
+}
+
+// blockerGoneReason is the error of a run whose process a later run found gone.
+const blockerGoneReason = "ended by a later run: its process is gone"
+
+// endDeadBlockers looks at the running runs that match where. It returns the
+// first whose process may still work, and where there is none ends them all as
+// aborted.
+func (s *Store) endDeadBlockers(ctx context.Context, tx *sql.Tx, where string, args ...any) (*Run, error) {
+	running, err := runningRunsTx(ctx, tx, where, args...)
+	if err != nil {
+		return nil, err
+	}
+	if i := slices.IndexFunc(running, s.RunAlive); i >= 0 {
+		return &running[i], nil
+	}
+	atNs := NowNs()
+	for _, r := range running {
+		if err := abortRunTx(ctx, tx, r.ID, blockerGoneReason, atNs); err != nil {
+			return nil, err
+		}
+	}
+	return nil, nil
 }
 
 func abortRunTx(ctx context.Context, tx *sql.Tx, id int64, reason string, atNs int64) error {
@@ -1144,10 +1081,10 @@ func abortRunTx(ctx context.Context, tx *sql.Tx, id int64, reason string, atNs i
 	return appendRunAuditTx(ctx, tx, RunAuditEntry{RunID: id, Transition: TransitionAbort, Note: reason}, atNs)
 }
 
-// runningRunsTx returns every 'running' run inside tx, oldest first, so the
-// reap order and the returned lists are deterministic.
-func runningRunsTx(ctx context.Context, tx *sql.Tx) ([]Run, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT `+runColumns+` FROM runs WHERE status = 'running' ORDER BY id`)
+// runningRunsTx returns the 'running' runs that match where inside tx, oldest
+// first, so the reap order and the returned lists are deterministic.
+func runningRunsTx(ctx context.Context, tx *sql.Tx, where string, args ...any) ([]Run, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT `+runColumns+` FROM runs WHERE status = 'running' AND (`+where+`) ORDER BY id`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list running runs: %w", err)
 	}

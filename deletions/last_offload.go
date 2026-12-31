@@ -8,10 +8,11 @@ import (
 	"github.com/mbertschler/squirrel/volmark"
 )
 
-// KnowsLastOffload reports whether the index has the last offload that the marker of
-// the folder in root names, or forgot what it agreed on since. One that doesn't is a
-// copy from before it, or belongs to another installation, and lists files which that
-// offload removed.
+// KnowsLastOffload reports whether the index shows the end of a run which the marker
+// of the folder in root names: the last offload, or a later one which forgot what it
+// agreed on since. An index without one is a copy from before or during that offload,
+// or belongs to another installation, and lists files which the offload removed. An
+// offload which was killed shows no end either.
 func KnowsLastOffload(ctx context.Context, s *store.Store, root string) (bool, error) {
 	marker, err := volmark.Read(root)
 	if err != nil {
@@ -22,7 +23,7 @@ func KnowsLastOffload(ctx context.Context, s *store.Store, root string) (bool, e
 		if err != nil && !store.IsNotFound(err) {
 			return false, err
 		}
-		if err == nil && run.StartedAtNs == known.StartedAtNs {
+		if err == nil && run.StartedAtNs == known.StartedAtNs && run.Finished() {
 			return true, nil
 		}
 	}

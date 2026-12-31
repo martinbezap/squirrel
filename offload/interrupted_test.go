@@ -13,6 +13,7 @@ import (
 
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/store"
+	"github.com/mbertschler/squirrel/store/storetest"
 	"github.com/mbertschler/squirrel/sync"
 )
 
@@ -212,7 +213,7 @@ func TestOffloadKeepsFileOfARunEndedRightBeforeTheDeletion(t *testing.T) {
 	s, root := pushedToT1(t, "a", "b")
 
 	rep, err := offloadWithLastCheck(context.Background(), t, s, root, func(string) {
-		if _, err := s.AbortRunningRuns(context.Background(), "the agent started"); err != nil {
+		if err := storetest.EndRunningRuns(context.Background(), s); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -297,7 +298,7 @@ func TestOffloadKilledBeforeTheDeletion(t *testing.T) {
 	m.restoreInPlace(t)
 	mustHold(t, filepath.Join(m.root, "a"), "bytes of a")
 
-	if _, err := m.s.AbortRunningRuns(ctx, "the agent started"); err != nil {
+	if err := storetest.EndRunningRuns(ctx, m.s); err != nil {
 		t.Fatal(err)
 	}
 	indexVolume(t, m.s, m.root)

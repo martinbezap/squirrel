@@ -24,12 +24,16 @@ import (
 //     safe?" panel, from the shared status query layer)
 //   - the most recent terminal runs
 //
-// Data is pulled on each tickMsg via a single SQL pass plus one HTTP probe;
-// both run as Bubble Tea commands so the UI never blocks on I/O.
+// Each tickMsg reads the config file, then pulls data with a single SQL pass
+// plus one HTTP probe; the latter two run as Bubble Tea commands so the UI
+// never waits for the index or the agent.
 type dashboardModel struct {
-	store  *store.Store
-	cfg    *config.Config
-	client *agentClient
+	store *store.Store
+	// cfg is the last configuration that loaded, and configErr why the file at
+	// configPath does not load now.
+	cfg        *config.Config
+	configPath string
+	configErr  error
 
 	width, height int
 
@@ -47,7 +51,8 @@ type dashboardModel struct {
 	counting        bool
 	countErr        error
 	ticksSinceCount int
-	runsChanged     bool
+	// recount is set when a run or the config changed what a count would find.
+	recount bool
 }
 
 // countRefreshTicks is how long the timer waits from one count to the next, for
@@ -89,14 +94,10 @@ type dashboardDataMsg struct {
 }
 
 type dashboardCountMsg struct {
+	// cfg is the configuration the files were counted for.
+	cfg    *config.Config
 	counts map[string]status.Counts
 	err    error
-}
-
-type agentStatus struct {
-	configured bool
-	reachable  bool
-	lastErr    string
 }
 
 type agentStatusMsg agentStatus
@@ -104,11 +105,6 @@ type agentStatusMsg agentStatus
 func newDashboardModel(s *store.Store, cfg *config.Config) *dashboardModel {
 	return &dashboardModel{store: s, counter: s, cfg: cfg, counts: map[string]status.Counts{}}
 }
-
-// attachClient is called by the root model after construction so the
-// dashboard can probe the agent. Done separately from newDashboardModel so
-// the constructor stays narrow.
-func (m *dashboardModel) attachClient(c *agentClient) { m.client = c }
 
 // Init counts after the fetch, so that the first screen waits for no count.
 func (m *dashboardModel) Init() tea.Cmd {
@@ -121,8 +117,9 @@ func (m *dashboardModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width, m.height = msg.Width, msg.Height
 		return m, nil
 	case tickMsg:
+		m.readConfig()
 		var count tea.Cmd
-		if m.ticksSinceCount++; m.runsChanged || m.ticksSinceCount >= countRefreshTicks {
+		if m.ticksSinceCount++; m.recount || m.ticksSinceCount >= countRefreshTicks {
 			count = m.countFiles()
 		}
 		return m, tea.Batch(m.fetchData(), count, m.probeAgent())
@@ -131,7 +128,7 @@ func (m *dashboardModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.loadErr = msg.err
 		if msg.err == nil {
 			first := m.data.now.IsZero()
-			m.runsChanged = m.runsChanged || !first && runStateOf(msg.data) != runStateOf(m.data)
+			m.recount = m.recount || !first && runStateOf(msg.data) != runStateOf(m.data)
 			m.data = msg.data
 		}
 		return m, nil
@@ -156,6 +153,9 @@ func (m *dashboardModel) View() string {
 			return failure
 		}
 		sections = append(sections, failure)
+	}
+	if line := m.renderConfigError(); line != "" {
+		sections = append(sections, line)
 	}
 	sections = append(sections, m.renderAgentBlock())
 	if drift := m.renderConfigDrift(); drift != "" {
@@ -236,20 +236,19 @@ func (m *dashboardModel) renderAlarms() string {
 
 func (m *dashboardModel) renderAgentBlock() string {
 	header := styleHeader.Render("Agent")
+	st := m.agentStatus
 	var body string
 	switch {
-	case !m.agentStatus.configured:
+	case !st.inConfig:
 		body = styleMuted.Render("no [agent] in config — Browse and history still work")
-	case m.agentStatus.reachable:
+	case st.url == "":
+		body = styleMuted.Render("this agent has no port to ask: [agent] sets no `listen`")
+	case st.err == nil:
 		dot := lipgloss.NewStyle().Foreground(colourSuccess).Render("●")
-		body = fmt.Sprintf("%s up   %s", dot, styleMuted.Render(m.client.baseURL))
+		body = fmt.Sprintf("%s up   %s", dot, styleMuted.Render(st.url))
 	default:
 		dot := lipgloss.NewStyle().Foreground(colourFailure).Render("●")
-		errText := m.agentStatus.lastErr
-		if errText == "" {
-			errText = "unreachable"
-		}
-		body = fmt.Sprintf("%s down %s   %s", dot, styleMuted.Render(m.client.baseURL), styleErr.Render(errText))
+		body = fmt.Sprintf("%s down %s   %s", dot, styleMuted.Render(st.url), styleErr.Render(st.err.Error()))
 	}
 	return header + "\n" + body
 }
@@ -307,7 +306,11 @@ func (m *dashboardModel) renderVolumeCoverage(v status.VolumeStatus) string {
 	title := fmt.Sprintf("%s %s  %s", dot, v.Name, styleMuted.Render(v.Path))
 	meta := styleMuted.Render(fmt.Sprintf("index %s · %s",
 		status.IndexLabel(v), status.OffloadLabel(v.Offload)))
-	blocks := []string{title, meta, renderVolumeTargets(v.Targets)}
+	blocks := []string{title, meta}
+	if line := status.UnfinishedRestoreLabel(v); line != "" {
+		blocks = append(blocks, styleWarn.Render(line))
+	}
+	blocks = append(blocks, renderVolumeTargets(v.Targets))
 	for _, t := range v.Targets {
 		if line := status.InterruptedLabel(v.Name, t); line != "" {
 			blocks = append(blocks, styleWarn.Render(line))
@@ -324,6 +327,9 @@ func (m *dashboardModel) renderVolumeCoverage(v status.VolumeStatus) string {
 	}
 	for _, line := range status.WaitingLabels(v) {
 		blocks = append(blocks, styleWarn.Render(line))
+	}
+	if line := status.ChangedLabel(v); line != "" {
+		blocks = append(blocks, styleMuted.Render(line))
 	}
 	if line := status.OldVersionsLabel(v); line != "" {
 		blocks = append(blocks, styleMuted.Render(line))
@@ -469,11 +475,12 @@ func (m *dashboardModel) volumeName(id sql.NullInt64) string {
 
 func (m *dashboardModel) fetchData() tea.Cmd {
 	counts, countedAt := m.currentCounts()
+	cfg := m.cfg
 	return func() tea.Msg {
 		// Use a tight per-fetch deadline so a stuck DB doesn't freeze the UI.
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
-		data, err := loadDashboardData(ctx, m.store, m.cfg, counts)
+		data, err := loadDashboardData(ctx, m.store, cfg, counts)
 		data.asOf = time.Now().Round(0)
 		if len(counts) > 0 {
 			data.asOf = countedAt
@@ -494,17 +501,21 @@ func (m *dashboardModel) countFiles() tea.Cmd {
 	if m.counting || m.cfg == nil {
 		return nil
 	}
-	m.counting, m.runsChanged = true, false
+	m.counting, m.recount = true, false
+	cfg := m.cfg
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), countTimeout)
 		defer cancel()
-		counts, err := status.Count(ctx, m.counter, m.cfg)
-		return dashboardCountMsg{counts: counts, err: err}
+		counts, err := status.Count(ctx, m.counter, cfg)
+		return dashboardCountMsg{cfg: cfg, counts: counts, err: err}
 	}
 }
 
 func (m *dashboardModel) applyCount(msg dashboardCountMsg) {
 	m.counting, m.ticksSinceCount = false, 0
+	if msg.cfg != m.cfg {
+		return
+	}
 	m.countedAt = time.Now().Round(0)
 	m.countErr = msg.err
 	m.counts = msg.counts
@@ -514,18 +525,11 @@ func (m *dashboardModel) applyCount(msg dashboardCountMsg) {
 }
 
 func (m *dashboardModel) probeAgent() tea.Cmd {
+	cfg := m.cfg
 	return func() tea.Msg {
-		if m.client == nil || !m.client.configured() {
-			return agentStatusMsg{configured: false}
-		}
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
-		err := m.client.health(ctx)
-		st := agentStatusMsg{configured: true, reachable: err == nil}
-		if err != nil {
-			st.lastErr = err.Error()
-		}
-		return st
+		return agentStatusMsg(askAgent(ctx, cfg))
 	}
 }
 

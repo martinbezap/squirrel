@@ -51,16 +51,22 @@ func cutAtRune(s string, limit int) string {
 	return s[:max(limit, 0)]
 }
 
-var conflictLabel = regexp.MustCompile(` \(edited on [A-Za-z0-9_-]+, \d{1,2} [A-Z][a-z]+(, \d+)?\)$`)
+var conflictLabel = regexp.MustCompile(` \(edited on ([A-Za-z0-9_-]+), \d{1,2} [A-Z][a-z]+(, \d+)?\)$`)
 
 // IsConflictNameOf reports whether ConflictName gives candidate for name, on any
 // node and day.
 func IsConflictNameOf(candidate, name string) bool {
+	return ConflictNameNode(candidate, name) != ""
+}
+
+// ConflictNameNode is the node in the label of candidate, where ConflictName
+// gives candidate for name on that node and any day, and empty otherwise.
+func ConflictNameNode(candidate, name string) string {
 	stem, ext := splitName(name)
 	labelled, hasExt := strings.CutSuffix(candidate, ext)
-	label := conflictLabel.FindString(labelled)
-	if !hasExt || label == "" {
-		return false
+	label := conflictLabel.FindStringSubmatch(labelled)
+	if !hasExt || label == nil || strings.TrimSuffix(labelled, label[0]) != cutAtRune(stem, maxNameBytes-len(label[0])-len(ext)) {
+		return ""
 	}
-	return strings.TrimSuffix(labelled, label) == cutAtRune(stem, maxNameBytes-len(label)-len(ext))
+	return label[1]
 }

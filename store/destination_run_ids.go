@@ -247,13 +247,13 @@ func (s *Store) advanceVector(ctx context.Context, volumeID int64, destination, 
 // selfNodeID is the coordinate NULL-origin content counts under, the same
 // PresentOriginMaxima the push captured. It returns whether the vector was
 // upgraded; a pending artifact, an empty present set, or a destination this
-// volume has never successfully pushed to all return (false, nil) without
-// touching the vector — the last guard keeps content that is durable on the
-// destination only through *another* volume's push (objects are
-// destination-global) from minting a vector component for a volume whose
-// path→hash manifest never landed there.
+// volume has not successfully pushed to since its last reset all return
+// (false, nil) without touching the vector — the last guard keeps content that
+// is durable on the destination only through *another* volume's push (objects
+// are destination-global) from minting a vector component for a volume whose
+// path→hash manifest isn't known to be there.
 func (s *Store) UpgradeDestinationVectorToFingerprintVerified(ctx context.Context, volumeID int64, destination string, selfNodeID int64) (bool, error) {
-	if _, err := s.LatestSuccessfulSyncRun(ctx, volumeID, destination, PushToDestination); err != nil {
+	if _, err := s.LatestSuccessfulSyncSinceReset(ctx, volumeID, destination, PushToDestination); err != nil {
 		if IsNotFound(err) {
 			return false, nil
 		}

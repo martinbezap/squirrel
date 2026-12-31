@@ -82,6 +82,66 @@ func TestAMutableNameInAnArchiveIsDeletedEverywhere(t *testing.T) {
 	requireEverywhere(t, map[string]string{"plan.txt": "plan"}, f.hub, laptop, desktop)
 }
 
+// TestAMutableFolderInAnArchiveIsEditedAndDeletedEverywhere, beside a file of the
+// same name outside it which stays.
+func TestAMutableFolderInAnArchiveIsEditedAndDeletedEverywhere(t *testing.T) {
+	f, laptop, desktop := archivePair(t)
+	f.hub.vol.Mode.MutableNames = []string{"previews/", "*.lrdata/"}
+	for _, rel := range []string{"trip/Previews/cat.jpg", "catalog.lrdata/a/b.bin", "trip/cat.jpg"} {
+		laptop.write(t, rel, "first")
+	}
+	laptop.syncs(t)
+	desktop.syncs(t)
+	laptop.write(t, "trip/Previews/cat.jpg", "edited")
+	laptop.remove(t, "catalog.lrdata/a/b.bin")
+	laptop.remove(t, "trip/cat.jpg")
+
+	laptop.syncs(t)
+	desktop.syncs(t)
+
+	f.settled(t, map[string]string{"plan.txt": "plan", "trip/Previews/cat.jpg": "edited", "trip/cat.jpg": "first"}, laptop, desktop)
+}
+
+func TestAFileWhichMovesIntoOrOutOfAMutableFolderLosesItsOldNameEverywhere(t *testing.T) {
+	f, laptop, desktop := archivePair(t)
+	f.hub.vol.Mode.MutableNames = []string{"previews/"}
+	laptop.write(t, "previews/dog.jpg", "a dog")
+	laptop.write(t, "cat.jpg", "a cat")
+	laptop.syncs(t)
+	desktop.syncs(t)
+	for from, to := range map[string]string{"cat.jpg": "previews/cat.jpg", "previews/dog.jpg": "dog.jpg"} {
+		if err := os.Rename(laptop.path(from), laptop.path(to)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	laptop.syncs(t)
+	desktop.syncs(t)
+
+	requireEverywhere(t, map[string]string{"plan.txt": "plan", "previews/cat.jpg": "a cat", "dog.jpg": "a dog"}, f.hub, laptop, desktop)
+}
+
+func TestAConflictCopyInAMutableFolderIsDeletedEverywhere(t *testing.T) {
+	f, laptop, desktop := archivePair(t)
+	f.hub.vol.Mode.MutableNames = []string{"previews/"}
+	laptop.write(t, "previews/plan.txt", "first")
+	laptop.syncs(t)
+	desktop.syncs(t)
+	laptop.write(t, "previews/plan.txt", "from the laptop")
+	desktop.write(t, "previews/plan.txt", "from the desktop")
+	laptop.syncs(t)
+	desktop.meets(t)
+	laptop.syncs(t)
+	copied := "previews/" + ownName("plan", "desktop")
+	laptop.requireFiles(t, map[string]string{"plan.txt": "plan", "previews/plan.txt": "from the laptop", copied: "from the desktop"})
+
+	laptop.remove(t, copied)
+	laptop.syncs(t)
+	desktop.syncs(t)
+
+	f.settled(t, map[string]string{"plan.txt": "plan", "previews/plan.txt": "from the laptop"}, laptop, desktop)
+}
+
 // TestADeletionOnTheHubPassesThroughALaptopToASecondArchive.
 func TestADeletionOnTheHubPassesThroughALaptopToASecondArchive(t *testing.T) {
 	f, laptop, desktop := archivePair(t)
@@ -191,7 +251,8 @@ func TestAnArchivedFileIsReplacedOnceTheHubHasItInItsHistory(t *testing.T) {
 }
 
 // TestAnArchivedFileStaysWhereTheHubDoesNotAnswerThatItHasIt: it can't be asked,
-// or its file was changed on its own disk. A machine which receives syncs asks too.
+// or its copy is gone from its disk. A machine which receives syncs asks too.
+// Once the hub has indexed that, the file is kept beside the later version.
 func TestAnArchivedFileStaysWhereTheHubDoesNotAnswerThatItHasIt(t *testing.T) {
 	f, laptop, desktop := archivePair(t)
 	f.replaceOnTheHub(t, "a new plan")
@@ -204,15 +265,20 @@ func TestAnArchivedFileStaysWhereTheHubDoesNotAnswerThatItHasIt(t *testing.T) {
 	desktop.requireFiles(t, map[string]string{"plan.txt": "plan"})
 
 	f.intercept = nil
-	laptop.syncs(t)
-	f.hub.adds(t, "plan.txt", "changed on the hub's disk")
-	laptop.index(t)
-	rep := laptop.sync(t, Options{})
+	if err := os.Remove(f.hub.path(f.replacedOnHub(t))); err != nil {
+		t.Fatal(err)
+	}
+	rep := desktop.sync(t, Options{})
 
-	if len(rep.Fetch.Left) != 1 || !strings.Contains(rep.Fetch.Left[0].Message, "the file here stays") {
+	const advice = ". Run `squirrel index pics` on hub, so that it sees what its disk has"
+	if len(rep.Fetch.Left) != 1 || !strings.HasPrefix(rep.Fetch.Left[0].Message, "the file here stays: hub doesn't have this version: ") ||
+		!strings.HasSuffix(rep.Fetch.Left[0].Message, advice) {
 		t.Errorf("left %v, want the file here to stay", rep.Fetch.Left)
 	}
-	laptop.requireFiles(t, map[string]string{"plan.txt": "a new plan"})
+	desktop.requireFiles(t, map[string]string{"plan.txt": "plan"})
+	f.hub.index(t)
+	desktop.meets(t)
+	f.settled(t, map[string]string{"plan.txt": "a new plan", ownName("plan", "desktop"): "plan"}, laptop, desktop)
 }
 
 // changed is what an index run of the machine would name.
@@ -232,8 +298,8 @@ func requireChanges(t *testing.T, m *machine, want deletions.Changes) {
 	}
 }
 
-// TestAnArchiveNamesWhatTheNextSyncBringsBack: the edited and the missing files
-// which the hub agreed on, and after that sync none.
+// TestAnArchiveNamesWhatTheNextSyncBringsBack: the edited, missing and renamed
+// files which the hub agreed on, and after that sync none.
 func TestAnArchiveNamesWhatTheNextSyncBringsBack(t *testing.T) {
 	f, laptop, _ := archivePair(t)
 	f.hub.vol.Mode.MutableNames = []string{"*.xmp"}
@@ -255,7 +321,8 @@ func TestAnArchiveNamesWhatTheNextSyncBringsBack(t *testing.T) {
 
 	laptop.index(t)
 
-	requireChanges(t, laptop, deletions.Changes{Edited: []string{"cat.jpg"}, Missing: []string{"bird.jpg"}, Heard: true})
+	requireChanges(t, laptop, deletions.Changes{Edited: []string{"cat.jpg"}, Missing: []string{"bird.jpg"},
+		Renamed: []deletions.Rename{{From: "fish.jpg", To: "shark.jpg"}}, Heard: true})
 	requireChanges(t, f.hub, deletions.Changes{})
 	row, err := laptop.store.GetByPath(context.Background(), laptop.volumeID(t), "bird.jpg")
 	if err != nil || row.Status != store.StatusMissing {
@@ -265,6 +332,39 @@ func TestAnArchiveNamesWhatTheNextSyncBringsBack(t *testing.T) {
 	laptop.index(t)
 	requireChanges(t, laptop, deletions.Changes{Heard: true})
 	laptop.requireNothing(t, "cat.db-journal")
+}
+
+// TestARenamedFileIsNamedWithThePathListedLast, the first by name among those. A
+// file under a mutable name isn't named.
+func TestARenamedFileIsNamedWithThePathListedLast(t *testing.T) {
+	f, laptop, _ := archivePair(t)
+	f.hub.vol.Mode.MutableNames = []string{"*.xmp"}
+	for rel, body := range map[string]string{"cat.jpg": "a cat", "0.jpg": "a cat", "cat.xmp": "rating 3"} {
+		laptop.write(t, rel, body)
+	}
+	laptop.syncs(t)
+	for from, to := range map[string]string{"cat.jpg": "b.jpg", "cat.xmp": "dog.xmp"} {
+		if err := os.Rename(laptop.path(from), laptop.path(to)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	laptop.write(t, "a.jpg", "a cat")
+	named := func(to string) {
+		t.Helper()
+		laptop.index(t)
+		requireChanges(t, laptop, deletions.Changes{Renamed: []deletions.Rename{{From: "cat.jpg", To: to}}, Heard: true})
+	}
+
+	named("a.jpg")
+	laptop.write(t, "trip/cat.jpg", "a cat")
+	named("trip/cat.jpg")
+
+	rep := laptop.syncs(t)
+
+	if slices.Sort(rep.Deletions.Sent); !slices.Equal(rep.Deletions.Sent, []string{"cat.jpg", "cat.xmp"}) {
+		t.Errorf("sent %q, want the two old names", rep.Deletions.Sent)
+	}
+	requireChanges(t, laptop, deletions.Changes{Heard: true})
 }
 
 // TestACopyInAHistoryBelowTheTopCountsForNoVanishedFile.

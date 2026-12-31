@@ -284,6 +284,7 @@ func (d *nodeSyncDriver) run() error {
 	if err := d.phaseVerify(); err != nil {
 		return d.abortWithError("verify", err)
 	}
+	d.takeRestored(plan)
 	if err := d.phaseClose(); err != nil {
 		d.report.Status = store.RunStatusFailed
 		return fmt.Errorf("close: %w", err)
@@ -423,8 +424,12 @@ func (d *nodeSyncDriver) warnLeftOut() {
 	if len(d.gone) > 0 {
 		gone = fmt.Sprintf(" (%d gone from this disk since a sync carried them, such as %s)", len(d.gone), firstNames(d.gone))
 	}
-	d.report.Warnings = append(d.report.Warnings, fmt.Sprintf("%d file(s) were not sent to %[3]s%[4]s: run `squirrel index %[2]s` if you changed or deleted them on purpose, "+
-		"or `squirrel restore %[2]s --from %[3]s --in-place` if they should be there", n, d.vol.Name, d.node.Name, gone))
+	advice := fmt.Sprintf("run `squirrel index %[1]s` if you changed or deleted them on purpose, "+
+		"or `squirrel restore %[1]s --from %[2]s --in-place` if they should be there", d.vol.Name, d.node.Name)
+	if from, err := volmark.UnfinishedRestore(d.vol.Path); err == nil && from != "" {
+		advice = volmark.UnfinishedRestoreSentence(d.vol.Name, from)
+	}
+	d.report.Warnings = append(d.report.Warnings, fmt.Sprintf("%d file(s) were not sent to %s%s: %s", n, d.node.Name, gone, advice))
 }
 
 // carriedBefore returns a test for whether the last successful sync to this
@@ -694,12 +699,11 @@ func (d *nodeSyncDriver) phaseVerify() error {
 	var resp syncproto.VerifyResponse
 	var err error
 	if !d.opts.DryRun {
-		resp, err = d.client.verify(d.ctx, syncproto.VerifyRequest{ReceiverRunID: d.receiverRunID})
+		resp, err = d.verifyArrivals(nil)
 	}
 	if err != nil {
 		return err
 	}
-	d.report.NodeVerify = resp
 
 	for attempt := 0; attempt < nodeSyncRetries && verifyHasDelta(resp); attempt++ {
 		failing := failingPaths(resp)
@@ -710,14 +714,9 @@ func (d *nodeSyncDriver) phaseVerify() error {
 		if err := d.uploadPaths(retry); err != nil {
 			return fmt.Errorf("retry %d transfer: %w", attempt+1, err)
 		}
-		resp, err = d.client.verify(d.ctx, syncproto.VerifyRequest{
-			ReceiverRunID: d.receiverRunID,
-			Paths:         failing,
-		})
-		if err != nil {
+		if resp, err = d.verifyArrivals(failing); err != nil {
 			return err
 		}
-		d.report.NodeVerify = resp
 	}
 	if verifyHasDelta(resp) || d.report.Transfer.Errors > 0 {
 		if !d.opts.DryRun {
@@ -732,6 +731,18 @@ func (d *nodeSyncDriver) phaseVerify() error {
 	}
 	d.report.Status = store.RunStatusSuccess
 	return nil
+}
+
+// verifyArrivals has the receiver read the files at paths, without paths all that it
+// was to get, and records as agreed those which it has: also one whose upload got no
+// answer.
+func (d *nodeSyncDriver) verifyArrivals(paths []string) (syncproto.VerifyResponse, error) {
+	resp, err := d.client.verify(d.ctx, syncproto.VerifyRequest{ReceiverRunID: d.receiverRunID, Paths: paths})
+	if err != nil {
+		return resp, err
+	}
+	d.report.NodeVerify = resp
+	return resp, d.agree(resp.Matched)
 }
 
 // phaseClose tells the receiver to commit. We always send the final
@@ -818,7 +829,7 @@ type nodeClient struct {
 }
 
 func newNodeClient(n *config.Node) *nodeClient {
-	cli := &http.Client{Transport: buildTransport(n)}
+	cli := &http.Client{Transport: PinnedTransport(n.CertFingerprint)}
 	return &nodeClient{node: n, client: cli, stallTimeout: peerUploadStallTimeout}
 }
 
@@ -830,17 +841,17 @@ func (c *nodeClient) url(urlPath string) string {
 	return full.String()
 }
 
-// buildTransport returns an http.Transport tuned for the node. When
-// the node carries a cert fingerprint, the transport's
-// VerifyConnection callback enforces it (the standard chain
-// verification is disabled in that path because self-signed certs
-// are normal — pinning is the trust anchor).
-func buildTransport(n *config.Node) *http.Transport {
+// PinnedTransport returns the transport for an agent. With a sha256: cert
+// fingerprint, the transport's VerifyConnection callback enforces it (the
+// standard chain verification is disabled in that path because self-signed
+// certs are normal — pinning is the trust anchor). An empty fingerprint keeps
+// the standard verification.
+func PinnedTransport(fingerprint string) *http.Transport {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
-	if n.CertFingerprint == "" {
+	if fingerprint == "" {
 		return tr
 	}
-	expected, _ := hex.DecodeString(stripFingerprintPrefix(n.CertFingerprint))
+	expected, _ := hex.DecodeString(stripFingerprintPrefix(fingerprint))
 	tr.TLSClientConfig = &tls.Config{
 		// We do our own verification below; skip the default chain
 		// check because pin-trust is the contract for self-signed
@@ -853,7 +864,7 @@ func buildTransport(n *config.Node) *http.Transport {
 			actual := sha256.Sum256(cs.PeerCertificates[0].Raw)
 			if !bytes.Equal(actual[:], expected) {
 				return fmt.Errorf("peer cert fingerprint mismatch: got %s, want %s",
-					hex.EncodeToString(actual[:]), n.CertFingerprint)
+					hex.EncodeToString(actual[:]), fingerprint)
 			}
 			return nil
 		},

@@ -53,6 +53,8 @@ type SyncRunReport struct {
 	Incomplete string
 	// LossWarning says which files a scan of the sync found lost.
 	LossWarning string
+	// Warnings are what else the sync has to say about the folder.
+	Warnings []string
 }
 
 // VerifyRunner is the function shape the scheduler delegates one
@@ -155,11 +157,11 @@ type Config struct {
 	DurabilityPuller DurabilityPuller
 	// ConfigPath is the config file this agent was started from, and
 	// ConfigDigest the content digest config.Load computed for the bytes it
-	// parsed (config.Config.Path and .Digest). Both set enables the
+	// parsed (config.Config.Path and .Digest). With Live, they enable the
 	// config-drift monitor (#191, F9): the agent re-hashes the file on a
-	// cadence and latches a standing state when it no longer matches what
-	// it is running. Leaving either unset disables the monitor, which is
-	// what an embedder assembling a Config by hand gets.
+	// cadence, reloads it, and latches what it cannot adopt. Leaving any of
+	// the three unset disables the monitor, which is what an embedder
+	// assembling a Config by hand gets.
 	ConfigPath   string
 	ConfigDigest []byte
 	// ConfigCheckEvery overrides the config-drift re-check period. Zero
@@ -221,9 +223,7 @@ func New(cfg Config, s *store.Store) (*Server, error) {
 
 // reloadable reports whether this agent can adopt a config edit in place:
 // it needs a config file to watch, the digest of the bytes it parsed, and a
-// live holder to swap the result into. An embedder that assembled its
-// configuration by hand has no file to reload from and gets the
-// detect-and-surface behaviour alone.
+// live holder to swap the result into.
 func (s *Server) reloadable() bool {
 	return s.cfg.Live != nil && s.cfg.ConfigPath != "" && len(s.cfg.ConfigDigest) == config.DigestLen
 }

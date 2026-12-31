@@ -3,10 +3,8 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -112,9 +110,49 @@ func TestCLIStatusReportsConfigDrift(t *testing.T) {
 		if !errors.As(err, &ec) || ec.code != 1 {
 			t.Fatalf("%v: exit = %v, want amber (1)", args, err)
 		}
-		if !strings.Contains(out, "restart to apply") || !strings.Contains(out, cfg) {
+		if !strings.Contains(out, "agent.tls still need a restart") || !strings.Contains(out, cfg) {
 			t.Fatalf("%v: status does not report the drift:\n%s", args, out)
 		}
+	}
+}
+
+// TestCLIStatusNamesRestartBesideBrokenConfig: `status` fails on a file that
+// does not load, and still prints what the agent latched about it.
+func TestCLIStatusNamesRestartBesideBrokenConfig(t *testing.T) {
+	cfg := writeStatusConfig(t)
+	db := filepath.Join(filepath.Dir(cfg), "index.db")
+	runCLI(t, "--config", cfg, "index", "pics")
+	raiseTestConfigDrift(t, db, cfg)
+	if err := os.WriteFile(cfg, []byte("[volumes.x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runCLIExpectErr(t, "--config", cfg, "--db", db, "status")
+	var ec exitCodeError
+	if err == nil || errors.As(err, &ec) {
+		t.Fatalf("err = %v, want the parse failure", err)
+	}
+	for _, want := range []string{"agent.tls still need a restart", "parse " + cfg} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+
+	t.Setenv("HOME", t.TempDir())
+	if out, _ := runCLIExpectErr(t, "--config", cfg, "status"); !strings.Contains(out, "name its index with --db") {
+		t.Errorf("no word about --db where the index is not found:\n%s", out)
+	}
+
+	other := cfg + ".other"
+	if err := os.WriteFile(other, []byte("[volumes.x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, _ := runCLIExpectErr(t, "--config", other, "--db", db, "status"); strings.Contains(out, "restart") {
+		t.Errorf("another file's latch is shown:\n%s", out)
+	}
+
+	t.Chdir(filepath.Dir(cfg))
+	if out, _ := runCLIExpectErr(t, "--config", filepath.Base(cfg), "--db", db, "status"); !strings.Contains(out, "agent.tls still need a restart") {
+		t.Errorf("a relative path hides the latch:\n%s", out)
 	}
 }
 
@@ -132,7 +170,7 @@ func raiseTestConfigDrift(t *testing.T, dbPath, configPath string) {
 	defer s.Close()
 	loaded, disk := make([]byte, 32), make([]byte, 32)
 	disk[0] = 1
-	if _, err := s.RaiseConfigDrift(context.Background(), store.ConfigDriftState{Path: configPath, Loaded: loaded, Disk: disk}); err != nil {
+	if err := s.RaiseConfigDrift(context.Background(), store.ConfigDriftState{Path: configPath, Loaded: loaded, Disk: disk, PendingKeys: []string{"agent.tls"}}); err != nil {
 		t.Fatalf("RaiseConfigDrift: %v", err)
 	}
 }
@@ -347,9 +385,11 @@ func TestCLIStatusNamesTheWayOnAfterAKilledSync(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetVolumeByName: %v", err)
 	}
-	id, _, err := s.BeginSyncRunIfClear(ctx, store.SyncRunSpec{VolumeID: vol.ID, Destination: "scratch"})
-	if err != nil {
+	if _, _, err := s.BeginSyncRunIfClear(ctx, store.SyncRunSpec{VolumeID: vol.ID, Destination: "scratch"}); err != nil {
 		t.Fatalf("BeginSyncRunIfClear: %v", err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
 	}
 
 	out, err := runCLIExpectErr(t, "--config", cfg, "status")
@@ -357,12 +397,11 @@ func TestCLIStatusNamesTheWayOnAfterAKilledSync(t *testing.T) {
 	if !errors.As(err, &ec) || ec.code != 1 {
 		t.Fatalf("status = %v, want exit code 1:\n%s", err, out)
 	}
-	want := fmt.Sprintf("run `squirrel runs fail %d`, then `squirrel sync pics --to scratch`", id)
+	want := "run `squirrel sync pics --to scratch`"
 	if !strings.Contains(out, "interrupted") || !strings.Contains(out, want) {
 		t.Fatalf("output lacks \"interrupted\" or %q:\n%s", want, out)
 	}
 
-	runCLI(t, "--config", cfg, "runs", "fail", strconv.FormatInt(id, 10))
 	runCLI(t, "--config", cfg, "sync", "pics")
 	if out := runCLI(t, "--config", cfg, "status"); !strings.Contains(out, "overall: green") {
 		t.Fatalf("after the way on it named, want green:\n%s", out)

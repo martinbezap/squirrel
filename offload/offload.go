@@ -408,9 +408,9 @@ func beginRun(ctx context.Context, s *store.Store, volumeID int64, volumeName st
 		return 0, fmt.Errorf("begin offload run: %w", err)
 	}
 	if blocker != nil {
-		return 0, fmt.Errorf("offload of %s refused: %s run %d is already running (started %s); if its process is gone, run `squirrel runs fail %d`",
+		return 0, fmt.Errorf("offload of %s refused: %s run %d is already running (started %s); wait until it has ended, or end its process, then run the command again",
 			volumeName, blocker.Kind, blocker.ID,
-			time.Unix(0, blocker.StartedAtNs).UTC().Format(time.RFC3339), blocker.ID)
+			time.Unix(0, blocker.StartedAtNs).UTC().Format(time.RFC3339))
 	}
 	return runID, nil
 }

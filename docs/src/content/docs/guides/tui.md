@@ -15,18 +15,28 @@ squirrel        # bare invocation opens the TUI when stdin/stdout are a terminal
 invocation opens it **only** when both stdin and stdout are a terminal; otherwise
 it prints help.
 
+The window reads the config file again at each refresh of the dashboard, so a
+folder you add, a new target or another port of the agent shows without a new
+start. While the file does not load, the dashboard stays on the last config that
+did and says so in one line, with the reason. The index is the one it opened:
+start it again after you change `db`.
+
 ## The dashboard
 
 The first screen is ordered by urgency — anything wrong appears above the
 routine state, so a healthy fleet is a short screen.
 
+- **Agent** — whether this machine's agent answers on the port `[agent] listen`
+  names. With `[agent.tls]` the window accepts exactly the certificate in the
+  `cert` file, so a self-signed one works and another one reads as down. An agent
+  without `listen` has no port to ask, and the line says that.
 - **Config drift** — shown right under the agent's health when a config edit is
   not fully in force. The [agent](/squirrel/guides/agent/) applies what it can
   on its own, so this line names what is left: the keys that still want a
   restart (*"the agent applied what it could and agent.auth.token still need a
-  restart"*), or the reason an edit could not be adopted at all. It stands until
-  the restart happens or the file comes back, so neither a forgotten restart nor
-  a config that stopped parsing can hide.
+  restart"*), why the file does not load, or both. It stands until
+  the agent restarts or the old values are back, and the file loads, so neither a
+  forgotten restart nor a config that stopped parsing can hide.
 - **Key file** — on a machine with a key file or an
   [encrypted](/squirrel/layouts/encrypted/) destination, when something needs
   you: what is wrong with the key file, such as a key a kit check recorded that
@@ -48,7 +58,8 @@ routine state, so a healthy fleet is a short screen.
   state, durability, verify method, and evidence age, each cell coloured by
   severity. This is the per-(volume × destination) grid: a target that has been
   failing for a week cannot hide behind a fresh ✓ earned by a different one.
-  Each volume's header line carries its index freshness and offload readiness.
+  Each volume's header line carries its index freshness and state
+  [as in `squirrel status`](/squirrel/reference/cli/#squirrel-status), and offload readiness.
   A target whose sync was
   [interrupted](/squirrel/reference/cli/#squirrel-status) gets an amber line
   under the grid with the way on.
@@ -64,10 +75,12 @@ routine state, so a healthy fleet is a short screen.
   [offloaded files](/squirrel/reference/cli/#squirrel-status) that no configured
   destination or machine is proven to hold, and a muted one for those with a
   [tombstone](/squirrel/reference/cli/#squirrel-tombstone).
+- **Edited and missing files of an archive** — a muted line
+  [as in `squirrel status`](/squirrel/reference/cli/#squirrel-status).
 
 Whatever needs a look at every file is counted in the background: offload
 readiness, [`DURABLE`](/squirrel/reference/cli/#squirrel-status), the fleet
-rows' `STATE` and `MISSING`, and the line for offloaded files. A count starts as soon
+rows' `STATE` and `MISSING`, and the lines for offloaded, edited and missing files. A count starts as soon
 as a run has started or ended, and otherwise 15 seconds after the last one.
 Without a count from the last minute, and after a failed one, `DURABLE` and
 `STATE` read `unknown`, `MISSING` reads `—`, and the volume's dot is not green.
@@ -78,7 +91,10 @@ current.
 
 The coverage panel and
 [`squirrel status`](/squirrel/reference/cli/#squirrel-status) render the same
-facts from the same query layer, so a headless box and a TUI never disagree.
+facts from the same query layer and go by the same config file, so a headless box
+and a TUI never disagree about a file that loads, as long as they use the same
+index. While it does not load, `status` fails with the reason, and the window goes
+on with the last config that loaded.
 Use `status` when you want an exit code; use the TUI when you want to look.
 
 ## Other tabs
@@ -87,7 +103,7 @@ Use `status` when you want an exit code; use the TUI when you want to look.
 |---|---|---|
 | Dashboard | `1` | The "am I safe?" screen above. |
 | Runs | `2` | The [audit trail](/squirrel/concepts/runs/), newest first — drill into an individual run and what it touched. After `db restore` or a whole-computer restore, a line under the list names the backup the index came from, as [`squirrel runs`](/squirrel/reference/cli/#squirrel-runs) does. |
-| Volumes | `3` | Declared volumes; browse the indexed tree **ncdu-style**, walking by size the way [ncdu](https://dev.yorhel.nl/ncdu) explores disk usage. |
+| Volumes | `3` | Declared volumes, with `incomplete` or `failing` under last index where [the index is](/squirrel/reference/cli/#squirrel-status); browse the indexed tree **ncdu-style**, walking by size the way [ncdu](https://dev.yorhel.nl/ncdu) explores disk usage. |
 
 :::note[Every row carries an "as of"]
 Fleet rows describe another machine as of the last exchange with it, not as of

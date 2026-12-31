@@ -251,6 +251,14 @@ func printVersions(w io.Writer, rep sync.Report) {
 	for _, p := range rep.NodeBehind {
 		fmt.Fprintf(w, "  behind %s: an old version, which %s has replaced since\n", p, rep.Destination)
 	}
+	restored := "is"
+	if rep.Fetch.DryRun {
+		restored = "would be"
+	}
+	for _, c := range rep.NodeRestored {
+		fmt.Fprintf(w, "  %s was changed on %s itself. The original %[3]s back there, and that version %[3]s kept as %[4]s.\n",
+			c.Path, rep.Destination, restored, sync.Printable(c.KeptAs))
+	}
 	for _, c := range rep.NodeConflicts {
 		if c.Archived {
 			fmt.Fprintf(w, "  conflict %s: the version on %s keeps the name, and this one is kept beside it\n", c.Path, rep.Destination)

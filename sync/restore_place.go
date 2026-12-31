@@ -254,7 +254,7 @@ func stageRestored(dst string, r io.Reader, want []byte, mtime time.Time) (strin
 	h := blake3.New()
 	n, err := io.CopyBuffer(io.MultiWriter(f, h), r, make([]byte, copyBufferSize))
 	if err == nil && want != nil && !bytes.Equal(h.Sum(nil), want) {
-		err = fmt.Errorf("the bytes hash to %s, want %s", hex.EncodeToString(h.Sum(nil)), hex.EncodeToString(want))
+		err = lackingError{fmt.Errorf("the bytes hash to %s, want %s", hex.EncodeToString(h.Sum(nil)), hex.EncodeToString(want))}
 	}
 	if err == nil {
 		err = os.Chtimes(f.Name(), mtime, mtime)

@@ -77,9 +77,10 @@ what an interrupted one left.
 
 An [`offload`](/squirrel/guides/offloading/) writes its run and start time as
 `last_offload` into the `.squirrel-volume` marker of the machine's own folder,
-before it removes a file. It refuses when it can't. An index that doesn't know that
-run is an older copy, or belongs to another installation, and lists files which the
-offload removed. Its next sync or offload then forgets what it
+before it removes a file. It refuses when it can't. An index that doesn't show the end
+of that run is a copy from before or during the offload, or belongs to another
+installation, and lists files which the offload removed. The index of an offload that
+was killed shows no end either. Its next sync or offload then forgets what it
 [agreed on](/squirrel/guides/peer-sync/#deleted-files) with the other machines, so that
 no machine takes those files for deleted ones. A sync that forgets adds its own run to
 `last_offload`, and the next offload starts the entry anew.

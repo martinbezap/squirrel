@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"slices"
 
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/store"
@@ -17,7 +18,9 @@ import (
 // each empty one. A folder that already carries its volume's marker passes.
 // One that holds files without a marker, or carries another volume's, is
 // refused, and every folder is checked before the first is created or marked.
-func ClaimRestoreFolders(ctx context.Context, s *store.Store, vols []*config.Volume) error {
+// Each marker records that its folder waits for the restore from from. See
+// claimFolder for what a claim forgets.
+func ClaimRestoreFolders(ctx context.Context, s *store.Store, vols []*config.Volume, from string) error {
 	var unclaimed []*config.Volume
 	for _, vol := range vols {
 		claim, err := needsClaim(vol)
@@ -28,12 +31,32 @@ func ClaimRestoreFolders(ctx context.Context, s *store.Store, vols []*config.Vol
 			unclaimed = append(unclaimed, vol)
 		}
 	}
-	for _, vol := range unclaimed {
-		if err := claimFolder(ctx, s, vol); err != nil {
+	for _, vol := range vols {
+		if err := noteRestore(ctx, s, vol, slices.Contains(unclaimed, vol), from); err != nil {
 			return fmt.Errorf("volume %q: %w", vol.Name, err)
 		}
 	}
 	return nil
+}
+
+// noteRestore writes the folder's marker under its offload lock.
+func noteRestore(ctx context.Context, s *store.Store, vol *config.Volume, claim bool, from string) error {
+	v, err := s.GetVolumeByName(ctx, vol.Name)
+	if store.IsNotFound(err) {
+		v, err = s.CreateVolume(ctx, vol.Name, vol.Path)
+	}
+	if err != nil {
+		return err
+	}
+	lock, err := s.LockOffload(v.ID)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = lock.Close() }()
+	if claim {
+		return claimFolder(ctx, s, v.ID, vol, from)
+	}
+	return volmark.SetUnfinishedRestore(vol.Path, from)
 }
 
 func needsClaim(vol *config.Volume) (bool, error) {
@@ -60,7 +83,10 @@ func needsClaim(vol *config.Volume) (bool, error) {
 	return true, nil
 }
 
-func claimFolder(ctx context.Context, s *store.Store, vol *config.Volume) error {
+// claimFolder writes a new marker into an empty folder. The new one names no
+// offload, so an index which went back would count as current: the files which it
+// records as missing lose their agreements first.
+func claimFolder(ctx context.Context, s *store.Store, volumeID int64, vol *config.Volume, unfinished string) error {
 	if err := os.MkdirAll(vol.Path, 0o755); err != nil {
 		if errors.Is(err, fs.ErrExist) {
 			err = fmt.Errorf("a link leads nowhere, so mount the disk or create the folder it leads to (%w)", err)
@@ -71,5 +97,9 @@ func claimFolder(ctx context.Context, s *store.Store, vol *config.Volume) error 
 	if err != nil {
 		return err
 	}
+	if err := s.ForgetAgreedOnMissing(ctx, volumeID); err != nil {
+		return err
+	}
+	m.UnfinishedRestore = unfinished
 	return volmark.Write(vol.Path, m)
 }

@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -47,6 +48,9 @@ type peerRestore struct {
 	// of them which this restore brings back.
 	deleted []peerFile
 	putBack []peerFile
+	// left names the freed files which this restore leaves out, as they were
+	// deleted elsewhere.
+	left []string
 	// lastSent and lastReceived are the numbers of the last sync which the machine
 	// got from this one, as this one and the machine counted it.
 	lastSent, lastReceived int64
@@ -91,7 +95,7 @@ func RestoreFromNode(ctx context.Context, s *store.Store, vol *config.Volume, no
 			runErr = pr.restore(ctx, &rep, listed, missing)
 		}
 		pr.placer.warnReplaced(&rep)
-		finishRestore(ctx, s, opts.DryRun, run.id, &rep, runErr)
+		finishRestore(ctx, s, run, &rep, runErr)
 		return runErr
 	})
 	return rep, err
@@ -182,14 +186,15 @@ func (pr *peerRestore) selectFiles(ctx context.Context, rep *Report, listed []li
 		}
 		return pr.addDeleted(rep, wanted, listed), namedNothing(pr.run.named)
 	}
-	wanted, at, live, err := pr.selectIndexed(ctx)
+	wanted, at, live, err := pr.selectIndexed(ctx, listed)
 	if err != nil {
 		return nil, err
 	}
 	var leftOut, otherContent, missing []string
 	for _, f := range listed {
 		i, indexed := at[f.rel]
-		if !indexed && pr.leavesIgnored(f.rel) || !pr.run.named.Covers(f.rel) || indexed && bytes.Equal(f.digest, wanted[i].digest) {
+		if !indexed && pr.leavesIgnored(f.rel) || !pr.run.named.Covers(f.rel) || indexed && bytes.Equal(f.digest, wanted[i].digest) ||
+			slices.Contains(pr.left, f.rel) {
 			continue
 		}
 		lost, err := pr.lostByIndex(ctx, f)
@@ -216,6 +221,7 @@ func (pr *peerRestore) selectFiles(ctx context.Context, rep *Report, listed []li
 		return nil, err
 	}
 	pr.warnNotTaken(rep, missing, leftOut, otherContent)
+	pr.warnLeft(rep, wanted)
 	return wanted, namedNothing(pr.run.named)
 }
 
@@ -235,28 +241,52 @@ func (pr *peerRestore) warnNotTaken(rep *Report, missing, leftOut, otherContent 
 	warnFiles(rep, missing, "this index records %[2]d file(s) as missing, such as %[3]s, and a restore without a name leaves them out: "+
 		"to bring them back, name them or their folder, as in `squirrel restore "+pr.vol.Name+" <path> --from %[1]s`")
 	warnFiles(rep, leftOut, "%s holds %d file(s) of this folder that this index doesn't have, such as %s: "+
-		"they were deleted or renamed here, or came from another machine. They are left out. Of these, the next sync with %[1]s brings each file that this index never listed; copy any other you want from its disk")
+		"they were deleted or renamed here, or came from another machine. They are left out. Of these, the next sync with %[1]s brings each file that this index never listed, unless its content was offloaded here; copy any other you want from its disk")
 	warnFiles(rep, otherContent, "%s holds other content at %d path(s) of this folder, such as %s: "+
 		"this index's version was taken, and the other one is on the disk of %[1]s")
 }
 
 // selectIndexed picks what the index has as present or offloaded, and says where in
-// wanted each path is. live is the index row of each path.
-func (pr *peerRestore) selectIndexed(ctx context.Context) (wanted []peerFile, at map[string]int, live map[string]store.FileRow, err error) {
+// wanted each path is. live is the index row of each path. Of the offloaded files
+// which were deleted elsewhere, it takes those which are back on the asked machine:
+// listed has a file at the path, and the path is agreed as deleted with it.
+func (pr *peerRestore) selectIndexed(ctx context.Context, listed []listedFile) (wanted []peerFile, at map[string]int, live map[string]store.FileRow, err error) {
 	rows, err := pr.store.ListRestorableContent(ctx, pr.run.volID)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	rows = slices.DeleteFunc(rows, func(r store.PathDelta) bool {
+		return !pr.run.named.Takes(r.Path) || r.Status == store.StatusPresent && pr.leavesIgnored(r.Path)
+	})
+	there := make(map[string]bool, len(listed))
+	for _, f := range listed {
+		there[f.rel] = true
+	}
+	asked, err := pr.store.GetNodeByName(ctx, pr.client.node.Name)
+	if err != nil && !store.IsNotFound(err) {
+		return nil, nil, nil, fmt.Errorf("look up peer node: %w", err)
+	}
+	rows, pr.left, err = leaveDeletedElsewhere(ctx, pr.store, pr.run.volID, pr.run.named, rows, func(rel string, agreed map[int64]store.Agreement) bool {
+		return there[rel] && agreed[asked.ID].Deleted
+	})
 	if err != nil {
 		return nil, nil, nil, err
 	}
 	at = make(map[string]int, len(rows))
 	for _, r := range rows {
-		if !pr.run.named.Takes(r.Path) || r.Status == store.StatusPresent && pr.leavesIgnored(r.Path) {
-			continue
-		}
 		at[r.Path] = len(wanted)
 		wanted = append(wanted, peerFile{rel: r.Path, digest: r.Blake3, size: r.SizeBytes, mtimeNs: r.MtimeNs})
 	}
 	live, err = pr.store.LoadVolumeIndex(ctx, pr.run.volID)
 	return wanted, at, live, err
+}
+
+// warnLeft warns of the files in left which no deleted file of the machine's list
+// brings back after all.
+func (pr *peerRestore) warnLeft(rep *Report, wanted []peerFile) {
+	warnDeletedElsewhere(rep, pr.vol.Name, slices.DeleteFunc(pr.left, func(rel string) bool {
+		return slices.ContainsFunc(wanted, func(f peerFile) bool { return f.rel == rel })
+	}))
 }
 
 // leavesIgnored reports whether rel has an ignored name, or is a -wal or -shm
@@ -348,7 +378,7 @@ func (pr *peerRestore) fetchAll(ctx context.Context, rep *Report, wanted []peerF
 		}
 	}
 	if rep.Transfer.Errors > 0 {
-		return fmt.Errorf("restore of %q from %q: %d file(s) failed", pr.vol.Name, rep.Destination, rep.Transfer.Errors)
+		return fmt.Errorf("restore of %q from %q: %d file(s) %w", pr.vol.Name, rep.Destination, rep.Transfer.Errors, errSomeFailed)
 	}
 	return nil
 }
@@ -371,6 +401,10 @@ func endsRestore(err error) bool {
 func (c *nodeClient) fetchInto(ctx context.Context, volume string, f peerFile, placer *restorePlacer) (int64, error) {
 	body, err := c.download(ctx, "/v1/sync/fetch",
 		syncproto.FetchRequest{Volume: volume, Blake3Hex: hex.EncodeToString(f.digest)})
+	var refused *peerStatusError
+	if errors.As(err, &refused) && refused.status == http.StatusGone {
+		err = lackingError{err}
+	}
 	if err != nil {
 		return 0, err
 	}
@@ -467,8 +501,14 @@ func (c *nodeClient) refusal(urlPath string, resp *http.Response) error {
 		msg = fmt.Sprintf("%s needs a newer squirrel: its agent doesn't know %s", c.node.Name, urlPath)
 	}
 	refused := &peerStatusError{status: resp.StatusCode, msg: msg}
-	if endsRestore(refused) || resp.StatusCode == http.StatusGone {
+	if endsRestore(refused) || refusesOneFile(resp.StatusCode) {
 		return refused
 	}
 	return fmt.Errorf("%w: %w", errNodeTransfer, refused)
+}
+
+// refusesOneFile reports whether status answers for the asked file alone: the
+// other machine doesn't have it, or can't read it.
+func refusesOneFile(status int) bool {
+	return status == http.StatusGone || status == http.StatusUnprocessableEntity
 }

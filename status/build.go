@@ -94,12 +94,18 @@ func configDrift(ctx context.Context, s *store.Store, now time.Time) (*ConfigDri
 	if err != nil {
 		return nil, fmt.Errorf("look up config drift: %w", err)
 	}
-	return &ConfigDrift{
+	drift := ConfigDriftAt(d, now)
+	return &drift, nil
+}
+
+// ConfigDriftAt is the standing latch d as a report made at now shows it.
+func ConfigDriftAt(d store.ConfigDrift, now time.Time) ConfigDrift {
+	return ConfigDrift{
 		Path:        d.Path,
 		PendingKeys: d.PendingKeys,
 		ApplyError:  d.ApplyError,
 		Since:       now.Sub(time.Unix(0, d.RaisedAtNs)),
-	}, nil
+	}
 }
 
 // indexAlarms keys the active alarms by destination name for O(1) lookup
@@ -142,7 +148,7 @@ func buildVolume(ctx context.Context, s *store.Store, cfg *config.Config, self s
 	if err != nil {
 		return VolumeStatus{}, fmt.Errorf("look up volume %q: %w", vol.Name, err)
 	}
-	vs.Indexed, vs.volumeID = true, dbVol.ID
+	vs.volumeID = dbVol.ID
 	if dbVol.Path != vol.Path {
 		vs.IndexedPath = dbVol.Path
 	}
@@ -150,10 +156,11 @@ func buildVolume(ctx context.Context, s *store.Store, cfg *config.Config, self s
 	if err != nil {
 		return VolumeStatus{}, err
 	}
-	markerErr := volmark.Validate(vol.Path, vol.Name)
-	vs.MarkerMissing = vs.LastIndexAgo != nil && errors.Is(markerErr, volmark.ErrMissing)
-	if mismatch, ok := errors.AsType[*volmark.ErrMismatch](markerErr); ok {
-		vs.MarkerVolume = mismatch.Found
+	if vs.Index, err = ReadIndex(ctx, s, dbVol.ID); err != nil {
+		return VolumeStatus{}, err
+	}
+	if err := vs.readMarker(vol); err != nil {
+		return VolumeStatus{}, err
 	}
 	ev, err := readFleetEvidence(ctx, s, dbVol.ID)
 	if err != nil {
@@ -165,7 +172,7 @@ func buildVolume(ctx context.Context, s *store.Store, cfg *config.Config, self s
 	}
 	vs.Offload, vs.pending, vs.holdsFreed = counts.offload, counts.pending, counts.holdsFreed
 	vs.Unheld, vs.UnheldFirst = counts.unheld, counts.unheldFirst
-	vs.Accepted, vs.Waiting, vs.OldVersions = counts.accepted, counts.waiting, counts.old
+	vs.Accepted, vs.Waiting, vs.OldVersions, vs.Changed = counts.accepted, counts.waiting, counts.old, counts.changed
 	in := &indexedVolume{id: dbVol.ID, selfID: self.ID, counts: counts}
 	if vs.Targets, err = buildTargets(ctx, s, cfg, alarmByDest, vol, in, now); err != nil {
 		return VolumeStatus{}, err
@@ -177,6 +184,22 @@ func buildVolume(ctx context.Context, s *store.Store, cfg *config.Config, self s
 		return VolumeStatus{}, err
 	}
 	return vs, nil
+}
+
+// readMarker fills in what the marker of an indexed volume's folder says.
+func (v *VolumeStatus) readMarker(vol *config.Volume) error {
+	err := volmark.Validate(vol.Path, vol.Name)
+	v.MarkerMissing = v.LastIndexAgo != nil && errors.Is(err, volmark.ErrMissing)
+	if mismatch, ok := errors.AsType[*volmark.ErrMismatch](err); ok {
+		v.MarkerVolume = mismatch.Found
+	}
+	if err != nil {
+		return nil
+	}
+	if v.UnfinishedRestore, err = volmark.UnfinishedRestore(vol.Path); err != nil {
+		return fmt.Errorf("read the marker of volume %q: %w", vol.Name, err)
+	}
+	return nil
 }
 
 func (o Options) counts(ctx context.Context, s *store.Store, cfg *config.Config, vol *config.Volume, volID int64, ev fleetEvidence, refusal offload.KeyRefusal) (Counts, error) {
@@ -245,7 +268,7 @@ func buildTarget(ctx context.Context, s *store.Store, cfg *config.Config, alarmB
 		if lastSync, err = latestSuccessfulSync(ctx, s, in.id, name, ts.Kind); err != nil {
 			return TargetStatus{}, err
 		}
-		if ts.LastSyncAgo, err = coverageAge(ctx, s, ts, lastSync, now); err != nil {
+		if ts.LastSyncAgo, err = coverageAge(ctx, s, in.id, ts, lastSync, now); err != nil {
 			return TargetStatus{}, err
 		}
 		if lastTerminal, err = latestTerminalSync(ctx, s, in.id, name, ts.Kind); err != nil {

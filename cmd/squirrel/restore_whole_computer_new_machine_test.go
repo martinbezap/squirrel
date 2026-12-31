@@ -396,8 +396,8 @@ func TestWholeRestoreRefusesAnOccupiedFolder(t *testing.T) {
 			if !strings.Contains(err.Error(), tc.reason) || !strings.Contains(err.Error(), "photos") {
 				t.Errorf("error = %v; want it to name photos and say %q", err, tc.reason)
 			}
-			if !strings.Contains(err.Error(), unfinishedRestoreWarning) {
-				t.Errorf("error = %v; want the warning for an unfinished restore", err)
+			if !strings.Contains(err.Error(), notStartedRestoreWarning) {
+				t.Errorf("error = %v; want the warning for a restore that hasn't started", err)
 			}
 			if strings.Contains(out, "restoring ") {
 				t.Errorf("a volume was restored before the refusal:\n%s", out)
@@ -429,7 +429,7 @@ func TestWholeRestoreRefusesAnOccupiedFolder(t *testing.T) {
 }
 
 // TestWholeRestoreDeclinedBeforeTheVolumesWarns: the index is already installed when
-// phase 2 asks, so a run that ends there warns like any unfinished restore.
+// phase 2 asks, so a run that ends there warns about the folders.
 func TestWholeRestoreDeclinedBeforeTheVolumesWarns(t *testing.T) {
 	for name, tc := range map[string]struct {
 		answers []string
@@ -454,9 +454,9 @@ func TestWholeRestoreDeclinedBeforeTheVolumesWarns(t *testing.T) {
 			}
 			if tc.fails {
 				wantContains(t, err.Error(), "no answer read, so the index is installed and no folder is restored",
-					"run the same command again and answer, or pass --yes", unfinishedRestoreWarning)
+					"run the same command again and answer, or pass --yes", notStartedRestoreWarning)
 			}
-			if got := strings.Count(out.String(), unfinishedRestoreWarning); got != 1 {
+			if got := strings.Count(out.String(), notStartedRestoreWarning); got != 1 {
 				t.Errorf("the advice is said %d times, want once:\n%s", got, out.String())
 			}
 			if _, err := os.Stat(m.path("docs")); !errors.Is(err, fs.ErrNotExist) {

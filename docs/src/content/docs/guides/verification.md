@@ -32,10 +32,11 @@ on its next tick.
 
 A check that was killed, stopped with Ctrl-C or ended by a power cut holds nothing
 back: the operating system drops its lock, so the next check starts at once. It
-can show as `running` in [`squirrel runs`](/squirrel/concepts/runs/) until the
-agent next starts or you close it with `squirrel runs fail <id>`. After Ctrl-C the
+reads [`aborted`](/squirrel/concepts/runs/#runs-of-a-killed-process) in
+[`squirrel runs`](/squirrel/concepts/runs/). After Ctrl-C the
 losses it had found are recorded, alarm included. A check that is
-still at work when its run is closed that way vouches for nothing from then on:
+still at work when its run is closed with `squirrel runs fail <id>` vouches for
+nothing from then on:
 it verifies no copy, takes no lost one back and ends no alarm, and it still
 records what it finds wrong. The lock is an
 empty `….verify-….lock` file next to the index database, one per destination.
@@ -175,9 +176,12 @@ A pass also counts a file as `unchecked`, on any destination, when its record
 changed while the pass ran, for example because a refused sync took away its
 verified mark. The file is left to a later pass.
 
-A pass first reads each volume's `.squirrel-volume` marker and stops, checking
-nothing, when one is missing: an unmounted disk must not read as every copy
-gone. A volume whose copies on a mirror are all recorded as lost may have left
+A pass first reads the `.squirrel-volume` marker of each volume it expects at the
+destination and stops, checking nothing, when one is missing: an unmounted disk
+must not read as every copy gone. These are the volumes with files recorded
+there, and on an encrypted destination also those that synced to it since its
+last [reset](/squirrel/guides/disasters/#resetting-a-wrecked-destination). A
+volume whose copies on a mirror are all recorded as lost may have left
 it, folder and all: a pass without such a volume's marker leaves it out and
 checks the rest. On a mirror that holds no copy at all, the pass stops when none
 of these volumes has its marker. Each pass is recorded as an `audit` run, with
@@ -302,9 +306,9 @@ version it is. The next pass counts it there. Other bytes move into
 
 A copy stays lost while a newer one holds its place, and while a sync of its
 volume to that destination is at work: the next pass takes it. A sync holds a
-lock for as long as its process works, so a killed one holds nothing back, and a
-run ended with [`squirrel runs fail`](/squirrel/reference/cli/#squirrel-runs-fail)
-or by the agent's start doesn't count as a stopped sync. The lock is an empty
+lock for as long as its process works, so a killed one holds nothing back, and
+ending a run with [`squirrel runs fail`](/squirrel/reference/cli/#squirrel-runs-fail)
+doesn't stop its sync. The lock is an empty
 `….sync-….lock` file next to the index database, one per volume and destination.
 Leave these files in place.
 
@@ -398,7 +402,9 @@ it.
 The push itself records the durability evidence that
 [`offload`](/squirrel/guides/offloading/) uses. A clean pass confirms it again,
 which counts for
-[evidence staleness](/squirrel/guides/offloading/#evidence-staleness-opt-in). A
+[evidence staleness](/squirrel/guides/offloading/#evidence-staleness-opt-in). After
+a [reset](/squirrel/guides/disasters/#resetting-a-wrecked-destination) it does so
+only for the volumes that have synced again. A
 pass that counted a file as `unchecked` confirms nothing again, so the evidence
 keeps ageing.
 

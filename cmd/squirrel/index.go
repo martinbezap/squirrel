@@ -12,6 +12,7 @@ import (
 	"github.com/mbertschler/squirrel/index"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/sync"
+	"github.com/mbertschler/squirrel/volmark"
 )
 
 // newIndexCmd returns the `squirrel index <volume>` cobra command. The
@@ -94,6 +95,9 @@ func runIndex(cmd *cobra.Command, volumeName string, progress bool, opts index.O
 	// three anonymous count lines (friction F11a).
 	fmt.Fprintf(cmd.OutOrStdout(), "%s%s: added=%d modified=%d unchanged=%d missing=%d errors=%d\n",
 		prefix, vol.Name, rep.Added, rep.Modified, rep.Unchanged, rep.Missing, rep.Errors)
+	if rep.UnfinishedRestore != "" {
+		fmt.Fprintln(cmd.OutOrStdout(), volmark.UnfinishedRestoreSentence(vol.Name, rep.UnfinishedRestore))
+	}
 	if !opts.DryRun {
 		if err := printChanges(cmd, s, vol); err != nil {
 			return err
@@ -112,7 +116,7 @@ func runIndex(cmd *cobra.Command, volumeName string, progress bool, opts index.O
 // maxChangedNames is how many files of each kind an index run names.
 const maxChangedNames = 20
 
-// printChanges names the edited and the missing files of an archived folder.
+// printChanges names the edited, missing and renamed files of an archived folder.
 func printChanges(cmd *cobra.Command, s *store.Store, vol *config.Volume) error {
 	v, err := s.GetVolumeByName(cmd.Context(), vol.Name)
 	if err != nil {
@@ -137,6 +141,11 @@ func printChanges(cmd *cobra.Command, s *store.Store, vol *config.Volume) error 
 	}
 	line("Edited", changes.Edited, " The next sync brings the originals back and keeps your versions beside them. `squirrel replace` then makes one the archived version.")
 	line("Missing", changes.Missing, fmt.Sprintf(" The next sync brings them back. To delete them for good, run `squirrel delete %s <file>`.", vol.Name))
+	renamed := make([]string, len(changes.Renamed))
+	for i, r := range changes.Renamed {
+		renamed[i] = r.From + " to " + r.To
+	}
+	line("Renamed", renamed, " The next sync takes the old names away everywhere.")
 	return nil
 }
 

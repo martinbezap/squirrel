@@ -26,8 +26,7 @@ func newTUICmd() *cobra.Command {
 
 // runTUI is the shared implementation used by both the explicit `tui`
 // subcommand and the bare-root TTY-default fallback in newRootCmd. The
-// config is optional: Browse + history work without one, but write actions
-// (kick index/sync) need an [agent] block to talk to.
+// config is optional: Browse + history work without one.
 func runTUI(cmd *cobra.Command) error {
 	cfg, err := tryLoadConfig(cmd)
 	if err != nil {
@@ -38,7 +37,11 @@ func runTUI(cmd *cobra.Command) error {
 		return err
 	}
 	defer s.Close()
-	return tui.Run(cmd.Context(), s, cfg)
+	path, err := cmd.Flags().GetString("config")
+	if err != nil {
+		return err
+	}
+	return tui.Run(cmd.Context(), s, path, cfg)
 }
 
 // stdinIsTTY reports whether the process's stdin AND stdout are both

@@ -21,8 +21,8 @@ const (
 type Mode struct {
 	// Name is ModeArchive, ModeMutable or empty.
 	Name string
-	// MutableNames are patterns of path.Match for the file names which are mutable
-	// in an archive.
+	// MutableNames are patterns of path.Match for what is mutable in an archive: a
+	// file name, or with "/" at its end the name of a folder and all below it.
 	MutableNames []string
 }
 
@@ -36,10 +36,18 @@ func (m Mode) Mutable(rel string) bool {
 }
 
 func (m Mode) namedMutable(rel string) bool {
-	name := folded(path.Base(rel))
+	names := strings.Split(folded(rel), "/")
+	folders, file := names[:len(names)-1], names[len(names)-1:]
 	return slices.ContainsFunc(m.MutableNames, func(pattern string) bool {
-		matched, err := path.Match(folded(pattern), name)
-		return err == nil && matched
+		pattern, ofFolder := strings.CutSuffix(folded(pattern), "/")
+		candidates := file
+		if ofFolder {
+			candidates = folders
+		}
+		return slices.ContainsFunc(candidates, func(name string) bool {
+			matched, err := path.Match(pattern, name)
+			return err == nil && matched
+		})
 	})
 }
 

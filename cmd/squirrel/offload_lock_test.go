@@ -12,9 +12,9 @@ import (
 	"github.com/mbertschler/squirrel/store"
 )
 
-// TestCLILeavesAWorkingOffloadItsRecord: while the offload's process holds the
-// folder's lock, `runs fail` refuses and a starting agent says that it left the
-// run alone. Once the process is gone, the record can be ended.
+// TestCLILeavesAWorkingOffloadItsRecord: while the offload's process works,
+// `runs fail` refuses and a starting agent says that it left the run alone.
+// Once the process is gone, the record can be ended.
 func TestCLILeavesAWorkingOffloadItsRecord(t *testing.T) {
 	ctx := context.Background()
 	db := filepath.Join(t.TempDir(), "index.db")
@@ -27,10 +27,6 @@ func TestCLILeavesAWorkingOffloadItsRecord(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lock, err := s.LockOffload(vol.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
 	runID, _, err := s.BeginOffloadRunIfClear(ctx, vol.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -38,21 +34,21 @@ func TestCLILeavesAWorkingOffloadItsRecord(t *testing.T) {
 	fail := []string{"--db", db, "runs", "fail", strconv.FormatInt(runID, 10)}
 
 	_, err = runCLIExpectErr(t, fail...)
-	if !strings.Contains(err.Error(), "an offload or a restore of its folder, or a sync that fetches files into it, still works; end that process first") {
+	if !strings.Contains(err.Error(), "is an offload's, and its process still works; end that process first") {
 		t.Errorf("runs fail = %v", err)
 	}
 	var log bytes.Buffer
-	if err := reapOrphanedRunsAtStartup(ctx, s, slog.New(slog.NewTextHandler(&log, nil))); err != nil {
+	if err := reapDeadRunsAtStartup(ctx, s, slog.New(slog.NewTextHandler(&log, nil))); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(log.String(), "left running offloads alone") {
+	if !strings.Contains(log.String(), "left running runs alone") {
 		t.Errorf("agent log = %q", log.String())
 	}
 
-	if err := lock.Close(); err != nil {
+	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if out := runCLI(t, fail...); !strings.Contains(out, "as failed") {
+	if out := runCLI(t, fail...); !strings.Contains(out, "recorded as aborted") {
 		t.Errorf("runs fail once the process is gone = %q", out)
 	}
 }
@@ -116,8 +112,15 @@ func TestAResetLetsTheRunOfADeadOffloadBeEnded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runID, _, err := s.BeginOffloadRunIfClear(t.Context(), vol.ID)
+	killed, err := store.Open(db)
 	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	runID, _, err := killed.BeginOffloadRunIfClear(t.Context(), vol.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := killed.Close(); err != nil {
 		t.Fatal(err)
 	}
 	release, err := holdDestination(t.Context(), s, "backup")

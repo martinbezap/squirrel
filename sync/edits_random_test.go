@@ -132,13 +132,18 @@ func (p *play) damageHistory(t *testing.T) {
 }
 
 // loseConnection drops the machine's calls from the n-th on, that one with or
-// without the hub hearing it.
-func (p *play) loseConnection(n int, heard bool) {
+// without the hub hearing it. Or the hub hears the n-th call, only its answer is
+// lost, and the calls after it arrive.
+func (p *play) loseConnection(n int) {
+	heard, oneAnswer := p.random.IntN(2) == 0, p.random.IntN(3) == 0
+	if oneAnswer {
+		p.note("only the answer to call %d is lost", n)
+	}
 	p.intercept = func(w http.ResponseWriter, r *http.Request) bool {
-		if n--; n > 0 {
+		if n--; n > 0 || n < 0 && oneAnswer {
 			return false
 		}
-		if n == 0 && heard {
+		if n == 0 && (heard || oneAnswer) {
 			p.server.ServeHTTP(httptest.NewRecorder(), r)
 		}
 		http.Error(w, "connection lost", http.StatusBadGateway)
@@ -172,7 +177,7 @@ func (p *play) syncNow(t *testing.T, m *machine, cutAt int) {
 	}
 	before, here, onHub := p.everywhere(t), m.visible(t), p.listedOnHub(t)
 	if cutAt > 0 {
-		p.loseConnection(cutAt, p.random.IntN(2) == 0)
+		p.loseConnection(cutAt)
 	}
 	rep, err := SyncNode(context.Background(), m.store, m.vol, p.node, Options{})
 	p.intercept = nil
@@ -293,6 +298,9 @@ func (p *play) step(t *testing.T) {
 		return
 	case 2:
 		p.losesAnOffload(t, m)
+		return
+	case 11, 12:
+		p.offloadsBeforeADeletion(t)
 		return
 	}
 	switch what := p.random.IntN(20); {
@@ -422,6 +430,83 @@ func TestAnythingInAnyOrder(t *testing.T) {
 			p.requireSettled(t, p.hub.visible(t))
 			p.requireADeletionAndItsUndoing(t)
 		})
+	}
+}
+
+// TestChangesOnAnArchivesHubInAnyOrder plays changes on the hub's disk, index
+// runs, syncs and lost connections. No sync loses a content, and in the end every
+// machine has the originals at their names.
+func TestChangesOnAnArchivesHubInAnyOrder(t *testing.T) {
+	for seed := range uint64(playedSeeds) {
+		t.Run(fmt.Sprint("seed ", seed), func(t *testing.T) {
+			t.Parallel()
+			p := newPlay(t, seed)
+			p.hub.vol.Mode = archive
+			laptops, originals := p.machines[1:], map[string]string{}
+			for _, rel := range playedPaths {
+				originals[rel] = "original " + rel
+				laptops[0].write(t, rel, originals[rel])
+			}
+			for _, m := range laptops {
+				m.syncs(t)
+			}
+			for n := range 60 {
+				p.changesTheHub(t, laptops[p.random.IntN(len(laptops))], n)
+			}
+			p.requireOriginals(t, originals, laptops)
+		})
+	}
+}
+
+// changesTheHub is one step on the archive: a change on the hub's disk, an index
+// run there, or a sync of the laptop m, which may be cut.
+func (p *play) changesTheHub(t *testing.T, m *machine, n int) {
+	t.Helper()
+	switch what := p.random.IntN(10); {
+	case what < 3:
+		rel := playedPaths[p.random.IntN(len(playedPaths))]
+		p.hub.write(t, rel, fmt.Sprintf("change %d of %s", n, rel))
+		p.note("hub: %s is changed, %d", rel, n)
+	case what < 5:
+		_ = p.scan(t, p.hub, false)
+	default:
+		_ = p.scan(t, m, false)
+		cutAt := 0
+		if p.random.IntN(2) == 0 {
+			cutAt = 1 + p.random.IntN(12)
+			p.loseConnection(cutAt)
+		}
+		before := p.everywhere(t)
+		rep, err := SyncNode(context.Background(), m.store, m.vol, p.node, Options{})
+		p.intercept = nil
+		p.note("%s: sync%s", p.name(m), told(rep, err, cutAt))
+		p.requireNothingLost(t, before)
+	}
+}
+
+func (p *play) requireOriginals(t *testing.T, originals map[string]string, laptops []*machine) {
+	t.Helper()
+	for range 4 {
+		_ = p.scan(t, p.hub, false)
+		for _, m := range laptops {
+			_ = p.scan(t, m, false)
+			p.dayLater(t, m)
+		}
+	}
+	all := p.hub.visible(t)
+	for rel, body := range originals {
+		if all[rel] != body {
+			t.Errorf("%s is %q on the hub", rel, all[rel])
+		}
+	}
+	requireEverywhere(t, all, laptops...)
+	for _, m := range laptops {
+		if run := m.lastRun(t, false); run.Status != store.RunStatusSuccess {
+			t.Errorf("the last sync of %s ended %s: %s", p.name(m), run.Status, run.Error.String)
+		}
+	}
+	if t.Failed() {
+		t.Log(p.story())
 	}
 }
 

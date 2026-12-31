@@ -2,14 +2,18 @@ package index
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -58,11 +62,17 @@ type Report struct {
 	// Lost names the files of those counted as Missing which count as lost
 	// (store.MarkLost), in a folder which other machines sync to.
 	Lost []string
+	// UnfinishedRestore is volmark.UnfinishedRestore of the folder. Where it is
+	// set, the run records no file as missing.
+	UnfinishedRestore string
 	// Errors is the count of per-file errors encountered during the walk.
 	Errors int
 	// ErrorList contains the actual errors. Callers (CLI, tests) decide how
 	// to surface them; this package never writes to os.Stderr directly.
 	ErrorList []error
+	// Unread are the paths, from the folder's root, which the run could not
+	// read. A file or folder which vanished while the run worked is left out.
+	Unread []string
 	// RunID is the runs.id this invocation wrote to. Zero in DryRun mode
 	// (which never inserts a row). Exposed so callers can correlate
 	// the report with a runs row without a follow-up lookup.
@@ -89,9 +99,9 @@ type ErrAlreadyRunning struct {
 }
 
 func (e *ErrAlreadyRunning) Error() string {
-	return fmt.Sprintf("index of %s refused: %s already running (run=%d, started %s); if its process is gone, run `squirrel runs fail %d`",
+	return fmt.Sprintf("index of %s refused: %s already running (run=%d, started %s); wait until it has ended, or end its process, then run the command again",
 		e.Volume, e.Blocker.Kind, e.Blocker.ID,
-		time.Unix(0, e.Blocker.StartedAtNs).UTC().Format(time.RFC3339), e.Blocker.ID)
+		time.Unix(0, e.Blocker.StartedAtNs).UTC().Format(time.RFC3339))
 }
 
 type changeKind int
@@ -114,6 +124,8 @@ type workItem struct {
 type resultItem struct {
 	row  store.FileRow
 	kind changeKind
+	// path is where err happened, from the folder's root.
+	path string
 	err  error
 }
 
@@ -132,6 +144,30 @@ func (r Report) LossWarning(volume string) string {
 		"and `squirrel status` keeps the warning", volume, r.Lost[0], more)
 }
 
+// maxUnreadNames is how many paths an UnreadWarning names.
+const maxUnreadNames = 3
+
+// UnreadWarning says which paths the run could not read, empty where it read
+// them all. It is the error text of a partial run.
+func (r Report) UnreadWarning() string {
+	if len(r.Unread) == 0 {
+		return ""
+	}
+	sorted := slices.Sorted(slices.Values(r.Unread))
+	names := make([]string, min(len(sorted), maxUnreadNames))
+	for i := range names {
+		names[i] = strconv.Quote(sorted[i])
+	}
+	list := strings.Join(names, ", ")
+	if more := len(sorted) - len(names); more > 0 {
+		list += fmt.Sprintf(" and %d more", more)
+	}
+	if len(sorted) == 1 {
+		return "couldn't read 1 path: " + list
+	}
+	return fmt.Sprintf("couldn't read %d paths: %s", len(sorted), list)
+}
+
 // Index walks root, hashes regular files, and updates s. Paths are stored
 // relative to root; the volume for root is resolved (or created) up front and
 // then referenced by ID on every row. Each non-dry-run invocation creates a
@@ -146,10 +182,16 @@ func Index(ctx context.Context, s *store.Store, root string, opts Options) (repo
 	if err := idx.beginRun(); err != nil {
 		return Report{}, err
 	}
+	defer func() { idx.finishRun(&report, err) }()
+	if err = idx.ensureMarker(); err != nil {
+		return report, err
+	}
+	if idx.unfinishedRestore, err = volmark.UnfinishedRestore(idx.absRoot); err != nil {
+		return report, err
+	}
 	if opts.OnRunID != nil && idx.runID != 0 {
 		opts.OnRunID(idx.runID)
 	}
-	defer func() { idx.finishRun(&report, err) }()
 
 	idx.startWorkers()
 	idx.startWalker()
@@ -179,6 +221,8 @@ type indexer struct {
 	volumeExists bool
 	opts         Options
 	startedAtNs  int64
+	// unfinishedRestore is volmark.UnfinishedRestore as the walk began.
+	unfinishedRestore string
 	// runID is the row in the runs table for this invocation. Zero in DryRun
 	// mode; non-dry-run callers must always have a valid run.
 	runID int64
@@ -252,22 +296,8 @@ func newIndexer(ctx context.Context, s *store.Store, root string, opts Options) 
 		}()
 	}
 
-	// Volume marker: identifies absRoot as the squirrel volume named
-	// opts.Name. Index transparently writes it on first contact and
-	// refuses on mismatch — that's the safety property for any future
-	// command (notably restore) that consults the marker to verify it
-	// hasn't been pointed at the wrong directory. Skipped for dry-run
-	// (no disk writes) and for unnamed legacy callers (no expected
-	// volume to validate against).
 	if !opts.DryRun && opts.Name != "" {
-		self, err := s.GetSelfNode(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("resolve self node for marker: %w", err)
-		}
 		if err := refuseStrangeFolder(ctx, s, vol.ID, absRoot, opts.Name); err != nil {
-			return nil, err
-		}
-		if err := ensureVolumeMarker(absRoot, opts.Name, self.Name); err != nil {
 			return nil, err
 		}
 	}
@@ -330,10 +360,9 @@ func (i *indexer) unlock() {
 
 // finishRun closes out the runs row for this invocation. It is a no-op in
 // DryRun mode. The terminal status is derived from the fatal error (if any)
-// and the per-file error count: a fatal failure yields 'failed', per-file
-// errors with a clean walk yield 'partial', and an entirely clean run yields
-// 'success'. A fatal failure of a cancelled run yields 'aborted', which leaves
-// its cadence window open.
+// and the unread paths: a fatal failure yields 'failed', a path which could not
+// be read yields 'partial', and any other run yields 'success'. A fatal failure
+// of a cancelled run yields 'aborted', which leaves its cadence window open.
 //
 // file_count is everything the walk considered; changed_count narrows that
 // to the observations this run actually recorded — a new path, a path whose
@@ -342,7 +371,7 @@ func (i *indexer) unlock() {
 // whole volume (#182).
 //
 // The row is written also after Ctrl-C has cancelled the run's context: a run
-// left 'running' holds back later runs on the volume.
+// left 'running' by a process that lives on holds back later runs on the volume.
 func (i *indexer) finishRun(report *Report, fatalErr error) {
 	report.RunID = i.runID
 	if i.opts.DryRun || i.runID == 0 {
@@ -367,8 +396,8 @@ func runStatus(report *Report, fatalErr error) (string, string) {
 	if fatalErr != nil {
 		return store.RunStatusFailed, fatalErr.Error()
 	}
-	if report.Errors > 0 {
-		return store.RunStatusPartial, ""
+	if len(report.Unread) > 0 {
+		return store.RunStatusPartial, report.UnreadWarning()
 	}
 	return store.RunStatusSuccess, ""
 }
@@ -408,7 +437,7 @@ func (i *indexer) startWalker() {
 // and hands the rest off to the worker pool via the work channel.
 func (i *indexer) visit(path string, d os.DirEntry, walkErr error) error {
 	if walkErr != nil {
-		i.sendErr(fmt.Errorf("walk %s: %w", path, walkErr))
+		i.sendErr(path, fmt.Errorf("walk %s: %w", path, walkErr))
 		if d != nil && d.IsDir() {
 			return filepath.SkipDir
 		}
@@ -434,12 +463,12 @@ func (i *indexer) visit(path string, d os.DirEntry, walkErr error) error {
 	}
 	fi, err := d.Info()
 	if err != nil {
-		i.sendErr(fmt.Errorf("stat %s: %w", path, err))
+		i.sendErr(path, fmt.Errorf("stat %s: %w", path, err))
 		return nil
 	}
 	relPath, err := filepath.Rel(i.absRoot, path)
 	if err != nil {
-		i.sendErr(fmt.Errorf("rel %s: %w", path, err))
+		i.sendErr(path, fmt.Errorf("rel %s: %w", path, err))
 		return nil
 	}
 	relPath = filepath.ToSlash(relPath)
@@ -476,7 +505,7 @@ func (i *indexer) retireIgnored() error {
 func (i *indexer) enterDir(path string) error {
 	_, received, err := ReceivedRun(i.ctx, i.store, i.volumeID, i.absRoot, path)
 	if err != nil {
-		i.sendErr(fmt.Errorf("look up the run of %s: %w", path, err))
+		i.sendErr(path, fmt.Errorf("look up the run of %s: %w", path, err))
 		return filepath.SkipDir
 	}
 	if received || strings.HasPrefix(filepath.Base(path), volmark.ProbePrefix) {
@@ -505,9 +534,12 @@ func shouldIndex(d os.DirEntry) bool {
 
 // sendErr pushes a per-entry error into the results stream, respecting
 // context cancellation so the walker can unwind cleanly.
-func (i *indexer) sendErr(err error) {
+func (i *indexer) sendErr(path string, err error) {
+	if rel, relErr := filepath.Rel(i.absRoot, path); relErr == nil {
+		path = filepath.ToSlash(rel)
+	}
 	select {
-	case i.results <- resultItem{err: err}:
+	case i.results <- resultItem{path: path, err: err}:
 	case <-i.ctx.Done():
 	}
 }
@@ -552,6 +584,9 @@ func (i *indexer) collect() (Report, error) {
 		if r.err != nil {
 			report.Errors++
 			report.ErrorList = append(report.ErrorList, r.err)
+			if !i.vanished(r) {
+				report.Unread = append(report.Unread, r.path)
+			}
 			continue
 		}
 		tally(&report, r.kind)
@@ -623,19 +658,37 @@ func (i *indexer) waitForWalker() error {
 	return fmt.Errorf("walk: %w", err)
 }
 
+// vanished reports whether r failed because its path is gone. A path which its
+// folder still lists is there, although some network shares answer "no such
+// file" when it is opened.
+func (i *indexer) vanished(r resultItem) bool {
+	if !errors.Is(r.err, fs.ErrNotExist) {
+		return false
+	}
+	dir, name := filepath.Split(filepath.Join(i.absRoot, filepath.FromSlash(r.path)))
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return errors.Is(err, fs.ErrNotExist)
+	}
+	return !slices.ContainsFunc(entries, func(e os.DirEntry) bool { return e.Name() == name })
+}
+
 // finalizeMissing flips DB rows in this volume that we did not encounter to
 // status='missing' (or counts what would be flipped, in DryRun mode). It is
 // only safe to call after a fully clean walk: a partial walk (per-file
 // errors) leaves some files un-touched even though they exist on disk, so
-// MarkMissing is skipped and report.Missing stays at zero in that case. The
-// caller surfaces partial-ness via the run's status='partial'.
+// MarkMissing is skipped and report.Missing stays at zero in that case.
 //
-// A brand-new dry-run volume (volumeExists=false) has no rows to flip.
+// A brand-new dry-run volume (volumeExists=false) has no rows to flip. A restore
+// which is unfinished as the walk begins or ends may still bring back what the
+// walk didn't find, so those rows stay as they are.
 func (i *indexer) finalizeMissing(report *Report) error {
-	if !i.volumeExists {
-		return nil
+	atEnd, err := volmark.UnfinishedRestore(i.absRoot)
+	if err != nil {
+		return err
 	}
-	if report.Errors > 0 {
+	report.UnfinishedRestore = cmp.Or(i.unfinishedRestore, atEnd)
+	if !i.volumeExists || report.Errors > 0 || report.UnfinishedRestore != "" {
 		return nil
 	}
 	if !i.opts.DryRun {
@@ -694,7 +747,7 @@ func (i *indexer) process(w workItem, buf []byte) resultItem {
 
 	hashed, err := hashFile(w.absPath, buf)
 	if err != nil {
-		return resultItem{err: fmt.Errorf("hash %s: %w", w.absPath, err)}
+		return resultItem{path: w.relPath, err: fmt.Errorf("hash %s: %w", w.absPath, err)}
 	}
 
 	row := i.rowFor(w, hashed)
@@ -769,25 +822,51 @@ func refuseStrangeFolder(ctx context.Context, s *store.Store, volumeID int64, ab
 		volumeName, absRoot, volmark.MarkerName, len(present), volumeName, volmark.MarkerName)
 }
 
-// ensureVolumeMarker reads the .squirrel-volume marker at absRoot and
+// ensureMarker checks the marker which identifies the folder as the volume
+// opts.Name, and writes it on first contact. It works inside the run, so that a
+// folder whose marker can't be read or written leaves a failed run. A dry run,
+// which writes nothing, and a volume without a name have no marker to check.
+func (i *indexer) ensureMarker() error {
+	if i.opts.DryRun || i.opts.Name == "" {
+		return nil
+	}
+	self, err := i.store.GetSelfNode(i.ctx)
+	if err != nil {
+		return fmt.Errorf("resolve self node for marker: %w", err)
+	}
+	return i.ensureVolumeMarker(self.Name)
+}
+
+// ensureVolumeMarker reads the .squirrel-volume marker of the folder and
 // writes a fresh one when missing. A mismatch (the marker names a
 // different volume) is refused so a typo'd vol.Path can't silently
 // repurpose another squirrel volume's tree as a new one. The write
 // path stamps node attribution for forensic value; subsequent runs
 // leave the existing marker untouched.
-func ensureVolumeMarker(absRoot, volumeName, nodeName string) error {
-	err := volmark.Validate(absRoot, volumeName)
-	if err == nil {
-		return nil
+//
+// The fresh one names no offload, so an index which went back would count as
+// current. It forgets first, as before an offload which it doesn't know. A machine
+// that others sync to forgets nothing: it proposes no missing file for deletion, and
+// the others hear from its index what was deleted.
+func (i *indexer) ensureVolumeMarker(nodeName string) error {
+	err := volmark.Validate(i.absRoot, i.opts.Name)
+	if !errors.Is(err, volmark.ErrMissing) {
+		return err
 	}
-	if errors.Is(err, volmark.ErrMissing) {
-		return volmark.Write(absRoot, volmark.Marker{
-			Volume:    volumeName,
-			Node:      nodeName,
-			CreatedAt: time.Now().UTC().Format(time.RFC3339),
-		})
+	receives, err := i.store.ReceivesSyncs(i.ctx, i.volumeID)
+	if err != nil {
+		return err
 	}
-	return err
+	if !receives {
+		if err := i.store.ForgetSharedState(i.ctx, i.volumeID); err != nil {
+			return err
+		}
+	}
+	return volmark.Write(i.absRoot, volmark.Marker{
+		Volume:    i.opts.Name,
+		Node:      nodeName,
+		CreatedAt: time.Now().UTC().Format(time.RFC3339),
+	})
 }
 
 // resolveVolume returns the volume for absRoot and whether it already exists

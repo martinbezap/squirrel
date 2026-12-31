@@ -70,10 +70,13 @@ func (f *nodeFetch) askForOld(file peerFile) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	err = f.hasContent(here)
-	if errors.Is(err, errNoGoodCopy) {
-		err = staysError{fmt.Errorf("the file here stays: %w. If it was changed on %s itself, rename it there and run `squirrel index %s`, "+
-			"or else give your own copy another name", err, f.node.Name, f.vol.Name)}
+	err = f.hasContent(here, true)
+	switch {
+	case errors.Is(err, errWrittenOver):
+		err = staysError{fmt.Errorf("the file here stays: %w", err)}
+	case errors.Is(err, errNoGoodCopy):
+		err = staysError{fmt.Errorf("the file here stays: %w. Run `squirrel index %s` on %s, so that it sees what its disk has",
+			err, f.vol.Name, f.node.Name)}
 	}
 	return here.Blake3, err
 }
@@ -130,14 +133,18 @@ func (d *nodeSyncDriver) renameInFolder(from, to string) error {
 	return renameNoReplace(root, filepath.FromSlash(from), filepath.FromSlash(to))
 }
 
-var errNoGoodCopy = errors.New("doesn't have this version")
+var (
+	errNoGoodCopy  = errors.New("doesn't have this version")
+	errWrittenOver = errors.New(syncproto.HeldWhyWrittenOver)
+)
 
 // hasContent fails unless the machine has read the content of old on its disk, at
-// that path or another one of the volume.
-func (d *nodeSyncDriver) hasContent(old store.FileRow) error {
+// that path or another one of the volume, and, with notWrittenOver, never wrote
+// other content over it at that path.
+func (d *nodeSyncDriver) hasContent(old store.FileRow, notWrittenOver bool) error {
 	ctx, cancel := context.WithTimeout(d.ctx, d.client.workAllowance(old.SizeBytes))
 	defer cancel()
-	answers, err := d.client.held(ctx, syncproto.HeldRequest{Volume: d.vol.Name, Read: true,
+	answers, err := d.client.held(ctx, syncproto.HeldRequest{Volume: d.vol.Name, Read: true, NotWrittenOver: notWrittenOver,
 		Files: []syncproto.HeldFile{{Path: old.Path, Blake3Hex: hex.EncodeToString(old.Blake3)}}})
 	if err != nil {
 		return fmt.Errorf("%w: ask %s for it: %w", errNodeTransfer, d.node.Name, err)
@@ -147,6 +154,9 @@ func (d *nodeSyncDriver) hasContent(old store.FileRow) error {
 	}
 	if answers[0].Held || answers[0].Why == syncproto.HeldWhyMoved {
 		return nil
+	}
+	if answers[0].Why == syncproto.HeldWhyWrittenOver {
+		return fmt.Errorf("%s %w: %w", d.node.Name, errNoGoodCopy, errWrittenOver)
 	}
 	return fmt.Errorf("%s %w: %s", d.node.Name, errNoGoodCopy, Printable(answers[0].Why))
 }

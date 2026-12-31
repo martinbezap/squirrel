@@ -14,6 +14,7 @@ import (
 	"github.com/mbertschler/squirrel/sqlitefiles"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/syncproto"
+	"github.com/mbertschler/squirrel/volmark"
 )
 
 // DeletionResult is what a sync with a machine told it about files deleted here.
@@ -55,6 +56,9 @@ func (r DeletionResult) WhyWaiting(volume string) string {
 func (d *nodeSyncDriver) collectDeletions() ([]syncproto.DeletedFile, error) {
 	if d.agreesOnNothing {
 		return nil, nil
+	}
+	if from, err := volmark.UnfinishedRestore(d.vol.Path); err != nil || from != "" {
+		return nil, err
 	}
 	found, err := deletions.Find(d.ctx, d.store, d.vol.Path, d.peer(), d.mode, d.opts.ConfirmDeletions)
 	if err != nil {
@@ -164,7 +168,8 @@ func (f *nodeFetch) standsAt(rel string) bool {
 }
 
 // decideDeletion decides for a path at which the machine deleted file. It returns
-// this machine's row, or one with the machine's content where it has none. A machine
+// this machine's row, or one with the machine's content where it has none. The deletion
+// concerns a file here which is the deleted version, or the one last agreed on. A machine
 // without the file hears of the deletion as well: one added there later is then put
 // back on purpose.
 func (f *nodeFetch) decideDeletion(file peerFile) (deletionAction, store.FileRow, error) {
@@ -175,28 +180,24 @@ func (f *nodeFetch) decideDeletion(file peerFile) (deletionAction, store.FileRow
 	here, err := f.store.GetByPath(f.ctx, f.volID, file.rel)
 	if store.IsNotFound(err) {
 		here = store.FileRow{Path: file.rel, Blake3: file.digest}
-		if agreed.Deleted || f.standsAt(file.rel) {
-			return deletionLeft, here, nil
-		}
-		return deletionKnown, here, nil
-	}
-	if err != nil {
+	} else if err != nil {
 		return deletionLeft, here, fmt.Errorf("look up %s: %w", file.rel, err)
 	}
 	same := bytes.Equal(here.Blake3, file.digest)
-	switch here.Status {
-	case store.StatusOffloaded:
-		if !agreed.Deleted {
+	concerns := same || bytes.Equal(here.Blake3, agreed.Blake3)
+	switch state := deletions.StateOf(here.Status, agreed); {
+	case state == deletions.PutBack, state == deletions.Deleted, state == deletions.FreedAndDeleted:
+		return deletionLeft, here, nil
+	case state == deletions.Freed, here.Status == "":
+		if concerns && !f.standsAt(file.rel) {
 			return deletionKnown, here, nil
 		}
-	case store.StatusMissing:
-		if agreed.Blake3 != nil || same || !f.standsAt(file.rel) {
+	case here.Status == store.StatusMissing:
+		if state != deletions.Unshared || same || !f.standsAt(file.rel) {
 			return deletionHeard, here, nil
 		}
-	default:
-		if !agreed.Deleted && (same || bytes.Equal(here.Blake3, agreed.Blake3)) {
-			return deletionDone, here, nil
-		}
+	case concerns:
+		return deletionDone, here, nil
 	}
 	return deletionLeft, here, nil
 }
@@ -236,7 +237,7 @@ func (f *nodeFetch) removeDeleted(file peerFile) error {
 		return err
 	}
 	if what == deletionDone && !f.keeper {
-		err := f.hasContent(here)
+		err := f.hasContent(here, false)
 		if errors.Is(err, errNoGoodCopy) {
 			err = fmt.Errorf("%w. Run `squirrel index %s` on %s: it ends this, or says what else is wrong", err, f.vol.Name, f.node.Name)
 		}
@@ -325,13 +326,33 @@ func (f *nodeFetch) compareLastOffload() error {
 		older, f.agreesOnNothing = !knows, !knows
 	} else {
 		var err error
-		if older, err = deletions.ForgetBeforeLastOffload(f.ctx, f.store, f.vol.Path, f.volID, f.report.RunID); err != nil {
+		if older, err = f.forgetBeforeLastOffload(); err != nil {
 			return err
 		}
 	}
 	if older {
-		f.report.Warnings = append(f.report.Warnings, "the index of this machine is older than the last offload of the folder: "+
-			"files deleted here since then are not deleted elsewhere")
+		f.report.Warnings = append(f.report.Warnings, "the index of this machine does not show the end of the last offload of the folder: "+
+			"files deleted here and not synced yet are not deleted elsewhere")
 	}
 	return nil
+}
+
+// forgetBeforeLastOffload is deletions.ForgetBeforeLastOffload under the folder's
+// offload lock, which everyone who writes the marker holds. Where another holds
+// it, the index forgets and the marker stays as it is, so that the next sync
+// forgets again.
+func (f *nodeFetch) forgetBeforeLastOffload() (bool, error) {
+	knows, err := deletions.KnowsLastOffload(f.ctx, f.store, f.vol.Path)
+	if err != nil || knows {
+		return false, err
+	}
+	lock, err := f.store.LockOffload(f.volID)
+	if errors.Is(err, store.ErrOffloadRunning) {
+		return true, f.store.ForgetSharedState(f.ctx, f.volID)
+	}
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = lock.Close() }()
+	return deletions.ForgetBeforeLastOffload(f.ctx, f.store, f.vol.Path, f.volID, f.report.RunID)
 }

@@ -30,9 +30,15 @@ func resolveMode(name string, mutableNames []string) (pathselect.Mode, error) {
 }
 
 func validateNamePattern(pattern string) error {
-	if pattern == "" || strings.ContainsAny(pattern, "/\n") {
-		return errors.New("it has to be a pattern for a file name, without a folder")
+	name, ofFolder := strings.CutSuffix(pattern, "/")
+	switch {
+	case name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\n"):
+		return errors.New(`write the name of a file, such as "*.xmp", or of one folder with "/" at its end, such as "previews/"`)
+	case ofFolder && strings.HasPrefix(name, ".squirrel"):
+		return errors.New(`squirrel keeps the folders that start with ".squirrel" for itself: leave the entry out`)
 	}
-	_, err := path.Match(pattern, "")
-	return err
+	if _, err := path.Match(name, ""); err != nil {
+		return fmt.Errorf(`%w: close each "[" with "]", and write "\" before a "[" or "*" that is part of the name`, err)
+	}
+	return nil
 }

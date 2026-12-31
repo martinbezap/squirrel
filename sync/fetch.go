@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/hex"
@@ -169,6 +170,9 @@ type nodeFetch struct {
 	agreed, deleted       []store.AgreedFile
 	// recorded is set once a file left the index.
 	recorded bool
+	// lacking are the archived files which are offloaded or missing here, and for
+	// which the machine lists other content, each with the content here.
+	lacking []syncproto.HeldFile
 }
 
 // fetch brings the machine's new files and later versions. What goes wrong with
@@ -202,8 +206,12 @@ func (f *nodeFetch) run() error {
 			return err
 		}
 	}
-	if err := f.list(); err != nil || len(f.remove)+len(f.replace)+len(f.take) == 0 {
+	if err := f.list(); err != nil {
 		return err
+	}
+	f.warnWrittenOver()
+	if len(f.remove)+len(f.replace)+len(f.take) == 0 {
+		return nil
 	}
 	if !f.opts.DryRun {
 		lock, err := f.store.LockOffload(f.volID)
@@ -410,9 +418,9 @@ func (f *nodeFetch) differingChildren(folders []syncproto.FolderDigest) ([]strin
 
 // agreeBelow notes every file of a folder which is the same on both machines. It
 // reports false where the folder needs a look all the same: this machine offloaded a
-// file there, which the other one had and doesn't have any more.
+// file there, which the other one may have deleted.
 func (f *nodeFetch) agreeBelow(folder string, deep []byte) (bool, error) {
-	if freed, err := f.store.FreedAndAgreed(f.ctx, f.peer(), folder); err != nil || freed {
+	if freed, err := f.store.FreedAndNotDeleted(f.ctx, f.peer(), folder); err != nil || freed {
 		return false, err
 	}
 	files, err := f.store.ListUnagreedBelow(f.ctx, f.peer(), folder, deep)
@@ -431,6 +439,10 @@ func (f *nodeFetch) sortOut(e syncproto.FileEntry) error {
 		return err
 	}
 	what, here, err := f.decide(file)
+	gone := here.Status == store.StatusOffloaded || here.Status == store.StatusMissing
+	if gone && f.mode.Archived(file.rel) && !bytes.Equal(here.Blake3, file.digest) {
+		f.lacking = append(f.lacking, syncproto.HeldFile{Path: file.rel, Blake3Hex: hex.EncodeToString(here.Blake3)})
+	}
 	switch what {
 	case fetchNew:
 		f.take = append(f.take, file)
@@ -441,6 +453,35 @@ func (f *nodeFetch) sortOut(e syncproto.FileEntry) error {
 		f.agree(here)
 	}
 	return err
+}
+
+// warnWrittenOver asks the machine about the lacking files, and warns of those
+// which other content was written over there.
+func (f *nodeFetch) warnWrittenOver() {
+	if len(f.lacking) == 0 {
+		return
+	}
+	answers, err := f.client.held(f.ctx, syncproto.HeldRequest{Volume: f.vol.Name, NotWrittenOver: true, Files: f.lacking})
+	if err == nil && len(answers) != len(f.lacking) {
+		err = fmt.Errorf("it answered for %d of %d files", len(answers), len(f.lacking))
+	}
+	if err != nil {
+		f.fail("", fmt.Errorf("ask %s which originals it was changed over: %w", f.node.Name, err))
+		return
+	}
+	var over []string
+	for i, a := range answers {
+		if a.Why == syncproto.HeldWhyWrittenOver {
+			over = append(over, f.lacking[i].Path)
+		}
+	}
+	if len(over) == 1 {
+		f.report.Warnings = append(f.report.Warnings, fmt.Sprintf("%s was changed on %s itself, and the version that was offloaded or removed here "+
+			"is no longer at that name there. A machine that still has it sends it back with its next sync.", Printable(over[0]), f.node.Name))
+		return
+	}
+	warnFiles(f.report, over, "%[2]d files were changed on %[1]s itself, and the versions that were offloaded or removed here "+
+		"are no longer at those names there, such as %[3]s. A machine that still has them sends them back with its next sync.")
 }
 
 // bringAll brings each file. A failure costs its own file, unless nothing after

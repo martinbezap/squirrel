@@ -40,6 +40,35 @@ func (s *Store) GetAgreed(ctx context.Context, peer Peer, path string) (Agreemen
 	return a, nil
 }
 
+// ListAgreedOnOffloaded returns, by path and by the node ID of the peer, what is
+// agreed about the offloaded files of the volume.
+func (s *Store) ListAgreedOnOffloaded(ctx context.Context, volumeID int64) (map[string]map[int64]Agreement, error) {
+	type agreedAt struct {
+		path string
+		peer int64
+		Agreement
+	}
+	rows, err := queryRows(ctx, s.db, `
+		SELECT a.path, a.peer_node_id, a.blake3, a.deleted FROM `+fileFromJoin+`
+		JOIN agreed_files a ON a.volume_id = fo.volume_id AND a.path = `+pathFromFolderAndName+`
+		WHERE fo.volume_id = ? AND f.status = 'offloaded'`,
+		func(row rowScanner) (agreedAt, error) {
+			var a agreedAt
+			return a, row.Scan(&a.path, &a.peer, &a.Blake3, &a.Deleted)
+		}, volumeID)
+	if err != nil {
+		return nil, fmt.Errorf("list what is agreed on the offloaded files: %w", err)
+	}
+	agreed := map[string]map[int64]Agreement{}
+	for _, a := range rows {
+		if agreed[a.path] == nil {
+			agreed[a.path] = map[int64]Agreement{}
+		}
+		agreed[a.path][a.peer] = a.Agreement
+	}
+	return agreed, nil
+}
+
 // Agree records the files as agreed with the peer.
 func (s *Store) Agree(ctx context.Context, peer Peer, files []AgreedFile) error {
 	return s.agree(ctx, peer, files, false)
@@ -99,29 +128,32 @@ func (s *Store) ListUnagreedBelow(ctx context.Context, peer Peer, folder string,
 }
 
 // ChangedFile is a file which a peer agreed on and which is missing here now, or
-// has other content.
+// has other content. RenamedTo is, for a missing one, the present path which has
+// the agreed content: the last listed of several, and the first by name of those.
 type ChangedFile struct {
-	Path, Peer string
-	Missing    bool
+	Path, Peer, RenamedTo string
+	Missing               bool
 }
 
 // ListChangedSinceAgreed lists those files once for each peer which agreed on
-// them, by path. A missing file whose content is at another present path, as after
-// a rename, is left out.
+// them, by path.
 func (s *Store) ListChangedSinceAgreed(ctx context.Context, volumeID int64) ([]ChangedFile, error) {
 	files, err := queryRows(ctx, s.db, `
-		SELECT a.path, n.name, f.status = 'missing'
-		FROM `+fileFromJoin+` CROSS JOIN nodes n
+		WITH peers AS MATERIALIZED (
+			SELECT id, name FROM nodes p
+			WHERE EXISTS (SELECT 1 FROM agreed_files WHERE peer_node_id = p.id AND volume_id = ?1))
+		SELECT a.path, n.name, f.status = 'missing', CASE f.status WHEN 'missing' THEN IFNULL((
+			SELECT `+pathFromFolderAndName+` FROM `+fileFromJoin+`
+			WHERE c.blake3 = a.blake3 AND fo.volume_id = ?1 AND f.status = 'present' AND `+reservedSubtreeFilter+` AND `+outsideInnerHistory+`
+			ORDER BY f.status_changed_run_id DESC, 1 LIMIT 1), '') ELSE '' END
+		FROM peers n CROSS JOIN `+fileFromJoin+`
 		JOIN agreed_files a ON a.peer_node_id = n.id AND a.volume_id = fo.volume_id AND a.path = `+pathFromFolderAndName+`
 		WHERE fo.volume_id = ?1 AND a.deleted = 0
-		  AND (f.status = 'present' AND c.blake3 != a.blake3
-		    OR f.status = 'missing' AND NOT EXISTS (
-		      SELECT 1 FROM `+fileFromJoin+`
-		      WHERE c.blake3 = a.blake3 AND fo.volume_id = ?1 AND f.status = 'present' AND `+reservedSubtreeFilter+` AND `+outsideInnerHistory+`))
+		  AND (f.status = 'present' AND c.blake3 != a.blake3 OR f.status = 'missing')
 		ORDER BY a.path`,
 		func(row rowScanner) (ChangedFile, error) {
 			var f ChangedFile
-			return f, row.Scan(&f.Path, &f.Peer, &f.Missing)
+			return f, row.Scan(&f.Path, &f.Peer, &f.Missing, &f.RenamedTo)
 		}, volumeID)
 	if err != nil {
 		return nil, fmt.Errorf("list the files changed since they were agreed: %w", err)
@@ -139,6 +171,18 @@ func (s *Store) ForgetAgreed(ctx context.Context, peer Peer) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM agreed_files WHERE peer_node_id = ? AND volume_id = ?`, peer.NodeID, peer.VolumeID)
 	if err != nil {
 		return fmt.Errorf("forget the agreed versions: %w", err)
+	}
+	return nil
+}
+
+// ForgetAgreedOnMissing drops what is agreed with every peer about the files which
+// the index records as missing, so that none of them travels as a deletion.
+func (s *Store) ForgetAgreedOnMissing(ctx context.Context, volumeID int64) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM agreed_files WHERE volume_id = ?1 AND path IN (
+		SELECT `+pathFromFolderAndName+` FROM `+fileFromJoin+`
+		WHERE fo.volume_id = ?1 AND f.status = 'missing')`, volumeID)
+	if err != nil {
+		return fmt.Errorf("forget what was agreed on the missing files: %w", err)
 	}
 	return nil
 }

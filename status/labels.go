@@ -2,12 +2,14 @@ package status
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 	"unicode"
 
 	"github.com/mbertschler/squirrel/store"
+	"github.com/mbertschler/squirrel/volmark"
 )
 
 // This file holds the neutral text labels every surface renders from a
@@ -34,10 +36,8 @@ func HumanAge(d time.Duration) string {
 	}
 }
 
-// IndexLabel renders a volume's index freshness, what is wrong with its
-// folder, or the never-indexed gap
-// (friction-log F4 — a configured-but-unindexed volume must say so, not
-// render blank).
+// IndexLabel renders a volume's index freshness and state, or what is wrong
+// with its folder. A configured-but-unindexed volume says so.
 func IndexLabel(v VolumeStatus) string {
 	if v.IndexedPath != "" {
 		return fmt.Sprintf("folder is at %q in the index but config says %q: index, sync and offload refuse it until `path` is %q again",
@@ -52,10 +52,18 @@ func IndexLabel(v VolumeStatus) string {
 	if v.MarkerVolume != "" {
 		return fmt.Sprintf("folder is marked as volume %q", v.MarkerVolume)
 	}
-	if !v.Indexed || v.LastIndexAgo == nil {
-		return "never indexed"
+	age := "never indexed"
+	if v.LastIndexAgo != nil {
+		age = HumanAge(*v.LastIndexAgo) + " ago"
 	}
-	return HumanAge(*v.LastIndexAgo) + " ago"
+	reason := strings.Map(printableOrSpace, v.Index.Reason)
+	switch v.Index.State {
+	case IndexIncomplete:
+		return fmt.Sprintf("%s, incomplete: %s; deletions in this folder wait until they can be read", age, reason)
+	case IndexFailing:
+		return fmt.Sprintf("%s, failing: %s", age, reason)
+	}
+	return age
 }
 
 // RoleLabel names why a target is in the grid: a sync destination, an
@@ -133,11 +141,16 @@ func InterruptedLabel(volume string, t TargetStatus) string {
 	if !t.Interrupted {
 		return ""
 	}
-	next := fmt.Sprintf("run `squirrel sync %s --to %s`", volume, t.Name)
-	if t.OpenRun != 0 {
-		next = fmt.Sprintf("run `squirrel runs fail %d`, then `squirrel sync %s --to %s`", t.OpenRun, volume, t.Name)
+	return fmt.Sprintf("%s: a sync was interrupted before it finished: run `squirrel sync %s --to %s`", t.Name, volume, t.Name)
+}
+
+// UnfinishedRestoreLabel is the line for a volume whose restore is unfinished,
+// and "" for any other.
+func UnfinishedRestoreLabel(v VolumeStatus) string {
+	if v.UnfinishedRestore == "" {
+		return ""
 	}
-	return fmt.Sprintf("%s: a sync was interrupted before it finished: %s", t.Name, next)
+	return volmark.UnfinishedRestoreSentence(v.Name, v.UnfinishedRestore)
 }
 
 // VerifyFailureLabel is the line under the grid for a VerifyFailure: which
@@ -318,6 +331,18 @@ func AcceptedLabel(v VolumeStatus) string {
 		subject, them = "1 offloaded file is", "it"
 	}
 	return fmt.Sprintf("%s gone forever, which you accepted: `squirrel tombstone %s` lists %s", subject, v.Name, them)
+}
+
+// ChangedLabel is the line for the files of an archive which were edited or went
+// missing here, and "" for a volume with none or whose mode is not heard yet.
+func ChangedLabel(v VolumeStatus) string {
+	edited, missing := len(v.Changed.Edited), len(v.Changed.Missing)
+	if !v.Changed.Heard || edited+missing == 0 {
+		return ""
+	}
+	first := slices.Concat(v.Changed.Edited, v.Changed.Missing)[0]
+	return fmt.Sprintf("%d edited and %d missing file(s) in this archive, such as %s: the next sync brings the originals back and keeps your edited versions beside them. `squirrel index %s` names them.",
+		edited, missing, strings.Map(printableOrSpace, first), v.Name)
 }
 
 // OffloadLabel renders the "N offloadable now" decision-support line

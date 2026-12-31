@@ -159,7 +159,7 @@ func TestUnheldAndAcceptedLabels(t *testing.T) {
 		3: {"3 offloaded files have no proven copy (first a.jpg): `squirrel tombstone photos` lists them and says what to do. It changes nothing.",
 			"3 offloaded files are gone forever, which you accepted: `squirrel tombstone photos` lists them"},
 	} {
-		v := VolumeStatus{Name: "photos", Indexed: true, Unheld: count, UnheldFirst: "a.jpg", Accepted: count}
+		v := VolumeStatus{Name: "photos", Index: Index{State: IndexComplete}, Unheld: count, UnheldFirst: "a.jpg", Accepted: count}
 		if got := UnheldLabel(v); got != want[0] {
 			t.Errorf("UnheldLabel of %d = %q, want %q", count, got, want[0])
 		}
@@ -167,7 +167,7 @@ func TestUnheldAndAcceptedLabels(t *testing.T) {
 			t.Errorf("AcceptedLabel of %d = %q, want %q", count, got, want[1])
 		}
 	}
-	if v := (VolumeStatus{Indexed: true, Accepted: 2}); v.Level() >= LevelWarn {
+	if v := (VolumeStatus{Index: Index{State: IndexComplete}, Accepted: 2}); v.Level() >= LevelWarn {
 		t.Errorf("level with only tombstoned files = %v, want below amber", v.Level())
 	}
 	if got := UnheldLabel(VolumeStatus{Unheld: 1, UnheldFirst: "a\x1bb"}); strings.ContainsRune(got, '\x1b') {

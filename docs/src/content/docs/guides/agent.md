@@ -47,9 +47,9 @@ The agent requires an `[agent]` block in config.
   destinations on its `pull_durability_every` cadence, independent of any sync,
   so [`status`](/squirrel/reference/cli/#squirrel-status) on a receive-only node
   stays current unattended.
-- **HTTP server** — exposes a health endpoint, serves peer syncs, and drives
-  the state the [TUI](/squirrel/guides/tui/) reads. Only when
-  `[agent] listen` is set (see below).
+- **HTTP server** — exposes a health endpoint, which the
+  [TUI](/squirrel/guides/tui/) asks whether the agent runs, and serves peer
+  syncs. Only when `[agent] listen` is set (see below).
 - **Config reload** — notices when the config file on disk stops matching the
   one it is running, applies what it can without a restart, and says on every
   surface which part of the edit a restart still owes (see below).
@@ -128,7 +128,10 @@ config on disk has changed; the agent applied what it could and agent.auth.token
 
 That latch stands until you restart — or until the file's process-shaped keys go
 back to what the running process actually bound, which is what happens if you
-rotate a credential and then think better of it.
+rotate a credential and then think better of it. A save that does not load, and
+its repair, leave it standing: the agent compares what it started with to the
+last file that loaded. If it can't write the latch to the index, it writes it at
+its next check.
 
 ### A config that will not load never reaches the agent
 
@@ -139,6 +142,9 @@ running the last configuration it knows works, and the latch says why.
 ```
 config on disk has changed but could not be applied (parse …: …); the agent is still running the last config it loaded
 ```
+
+When a restart is owed as well, the same line goes on with
+`, and agent.auth.token still need a restart`.
 
 Fix the file and the next check picks it up. A reload can never wedge the agent,
 which is exactly why it is safe to do automatically.
@@ -168,15 +174,31 @@ the event. A latch raised for a pending restart is its own `audit` run, and the
 clear is recorded against that same run — restart, revert, or reload, the trail
 says which resolved it.
 
-## Orphaned runs are reaped at startup
+## One agent per index
 
-A run interrupted by a killed agent would otherwise sit at `running` forever. At
-startup the agent marks each such run
+One agent runs on an index. A second `squirrel agent` on the same index exits
+with an error that says so and changes nothing, with or without a `listen`
+address. The first holds a lock of the operating system on the empty file
+`….agent.lock` next to the index database, so a killed agent holds nothing back.
+
+## Runs of a killed process
+
+At startup the agent marks every run whose
+[process is gone](/squirrel/concepts/runs/#runs-of-a-killed-process)
 [`aborted`](/squirrel/concepts/runs/#run-statuses), a status which, unlike the
-others, does *not* consume the cadence window, so the work is tried again. That
-also hits a command you started by hand and that still works: it finishes, but a
-sync doesn't count and has to run again, so start the agent after it. It leaves a
-working [`squirrel offload`](/squirrel/guides/offloading/) alone, and logs that.
+others, does *not* consume the cadence window, so the work is tried again. It
+leaves the runs of commands that still work alone, such as a `squirrel sync` or
+`restore` you started by hand, and logs that. While it runs, it ends such a run
+when the run stands in the way of its own work.
+
+## A folder that isn't there
+
+The agent indexes a folder right before it syncs it. When that index fails, as
+for a disk that isn't plugged in, it records one `failed` run, and the sync
+waits for `sync_every` as after a failed sync. Once the folder's
+`.squirrel-volume` marker can be read again, the sync is due at once, within
+half a minute. A folder that was never indexed has no marker yet, so there it is
+enough that the folder can be read.
 
 ## Listener-less (cadence-only) machines
 

@@ -41,6 +41,27 @@ func lockIndex(path string, shared bool) (io.Closer, error) {
 	return lock, nil
 }
 
+// ErrAgentRunning refuses a second agent on an index.
+var ErrAgentRunning = errors.New("another squirrel agent already runs on this index: stop it, then start the agent again")
+
+// LockAgent reserves the index at path for one agent, until the returned lock
+// is closed or the process ends, however it ends. It returns ErrAgentRunning at
+// once where an agent holds it, and leaves the index unopened.
+func LockAgent(path string) (io.Closer, error) {
+	file, err := IndexFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("take the agent lock: %w", err)
+	}
+	lock, held, err := lockFile(file+".agent.lock", false)
+	if held {
+		return nil, ErrAgentRunning
+	}
+	if err != nil {
+		return nil, fmt.Errorf("take the agent lock: %w", err)
+	}
+	return lock, nil
+}
+
 // maxLinks bounds the chain of symbolic links IndexFile follows.
 const maxLinks = 40
 

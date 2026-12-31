@@ -108,7 +108,7 @@ const DispositionIgnored = "ignored"
 
 // ProtocolVersion is the version of this package. A machine refuses a peer that
 // speaks another one, whose answers it could misread.
-const ProtocolVersion = 9
+const ProtocolVersion = 10
 
 // BeginRequest opens a peer-sync session.
 type BeginRequest struct {
@@ -279,8 +279,10 @@ type PlanDisposition struct {
 	// X") and so the initiator can sanity-check that the receiver
 	// picked a sane source. Empty for every other disposition.
 	CopyFromPath string `json:"copy_from_path,omitempty"`
-	// KeptAs is set only for Disposition == Conflict: the volume-relative path,
-	// in the same folder, at which the receiver keeps the initiator's version.
+	// KeptAs is a volume-relative path in the same folder. For a conflict the
+	// receiver keeps the initiator's version there. For a supersede it is set
+	// where the initiator's version returns over a change made on the receiver's
+	// disk, and the receiver keeps that change there.
 	KeptAs string `json:"kept_as,omitempty"`
 }
 
@@ -414,6 +416,9 @@ type HeldRequest struct {
 	// initiator that is about to remove its own copy for good. A receiver that
 	// doesn't know the field refuses the request.
 	Read bool `json:"read,omitempty"`
+	// NotWrittenOver asks the receiver to answer "not held" for a version which
+	// other content was written over at its path, whatever copies it has.
+	NotWrittenOver bool `json:"not_written_over,omitempty"`
 	// ReadBytes is the total size of the files, for how long the initiator waits
 	// for an answer with Read. It stays with the initiator.
 	ReadBytes int64 `json:"-"`
@@ -473,6 +478,10 @@ const HeldWhyFreeing = "it is offloading files of this volume itself"
 // HeldWhyMoved is the Why of a file that is no longer at its path while the
 // receiver has its content at another path of the volume.
 const HeldWhyMoved = "it has the file at another path of the volume"
+
+// HeldWhyWrittenOver is the Why, with NotWrittenOver, of a version which other
+// content was written over at its path.
+const HeldWhyWrittenOver = "other content was written over it there"
 
 // HeldWhyNoFile is the Why of a path at which the receiver has no file.
 const HeldWhyNoFile = "its index has no file at this path"

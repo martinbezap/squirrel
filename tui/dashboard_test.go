@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mbertschler/squirrel/deletions"
 	"github.com/mbertschler/squirrel/status"
 	"github.com/mbertschler/squirrel/store"
 )
@@ -98,12 +99,13 @@ func TestRenderConfigDrift(t *testing.T) {
 		t.Errorf("renderConfigDrift with nothing latched = %q, want empty", got)
 	}
 	m.data.coverage.ConfigDrift = &status.ConfigDrift{
-		Path:  "/etc/squirrel/config.toml",
-		Since: 90 * time.Minute,
+		Path:        "/etc/squirrel/config.toml",
+		PendingKeys: []string{"agent.tls"},
+		Since:       90 * time.Minute,
 	}
 	got := m.renderConfigDrift()
 	if !strings.Contains(got, "Config drift") ||
-		!strings.Contains(got, "restart to apply") ||
+		!strings.Contains(got, "agent.tls still need a restart") ||
 		!strings.Contains(got, "/etc/squirrel/config.toml") {
 		t.Errorf("panel = %q, want the header, the restart sentence, and the path", got)
 	}
@@ -168,7 +170,7 @@ func TestRenderVolumeCoverageShowsVerifyFailures(t *testing.T) {
 		{Destination: "old-disk", Ago: time.Hour, Reason: "no route to host"},
 	}
 	volume := status.VolumeStatus{
-		Name: "pics", Indexed: true, VerifyFailures: failures,
+		Name: "pics", Index: status.Index{State: status.IndexComplete}, VerifyFailures: failures,
 		Targets: []status.TargetStatus{{Name: "usb", SyncTarget: true, VerifyFailed: true, SyncLevel: status.LevelWarn}},
 	}
 	got := (&dashboardModel{}).renderVolumeCoverage(volume)
@@ -180,8 +182,8 @@ func TestRenderVolumeCoverageShowsVerifyFailures(t *testing.T) {
 }
 
 func TestRenderVolumeCoverageNamesAnInterruptedSync(t *testing.T) {
-	target := status.TargetStatus{Name: "usb", SyncTarget: true, Interrupted: true, OpenRun: 7, SyncLevel: status.LevelWarn}
-	got := (&dashboardModel{}).renderVolumeCoverage(status.VolumeStatus{Name: "pics", Indexed: true, Targets: []status.TargetStatus{target}})
+	target := status.TargetStatus{Name: "usb", SyncTarget: true, Interrupted: true, SyncLevel: status.LevelWarn}
+	got := (&dashboardModel{}).renderVolumeCoverage(status.VolumeStatus{Name: "pics", Index: status.Index{State: status.IndexComplete}, Targets: []status.TargetStatus{target}})
 	for _, want := range []string{"interrupted", status.InterruptedLabel("pics", target)} {
 		if !strings.Contains(got, want) {
 			t.Errorf("block missing %q:\n%s", want, got)
@@ -212,5 +214,23 @@ func TestDashboardShowsKeyFileLines(t *testing.T) {
 		if !strings.Contains(view, want) {
 			t.Errorf("missing %q in:\n%s", want, view)
 		}
+	}
+}
+
+func TestDashboardSaysThatAnArchiveHasEditedFiles(t *testing.T) {
+	volume := status.VolumeStatus{Name: "pictures", Changed: deletions.Changes{Heard: true, Edited: []string{"cat.jpg"}}}
+
+	out := (&dashboardModel{}).renderVolumeCoverage(volume)
+
+	if want := status.ChangedLabel(volume); want == "" || !strings.Contains(out, want) {
+		t.Errorf("the block lacks %q:\n%s", want, out)
+	}
+}
+
+func TestTheDashboardNamesAnUnfinishedRestore(t *testing.T) {
+	got := (&dashboardModel{}).renderVolumeCoverage(status.VolumeStatus{Name: "pics", UnfinishedRestore: "nas"})
+
+	if !strings.Contains(got, "restore of pics is unfinished") {
+		t.Errorf("missing the unfinished restore in:\n%s", got)
 	}
 }

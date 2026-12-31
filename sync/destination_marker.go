@@ -111,12 +111,8 @@ func (h *destinationRoot) volumeSyncedBefore(ctx context.Context) bool {
 	if err != nil {
 		return false
 	}
-	last, err := h.store.LatestSuccessfulSyncRun(ctx, v.ID, h.dest.Name, store.PushToDestination)
-	if err != nil {
-		return false
-	}
-	reset, err := h.store.LatestDestinationResetRunID(ctx, h.dest.Name)
-	return err == nil && reset < last.ID
+	_, err = h.store.LatestSuccessfulSyncSinceReset(ctx, v.ID, h.dest.Name, store.PushToDestination)
+	return err == nil
 }
 
 func (h *destinationRoot) checkMarker(ctx context.Context, name string, data []byte) error {

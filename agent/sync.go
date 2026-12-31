@@ -103,6 +103,8 @@ type peerSession struct {
 	// comparison is skipped.
 	initiatorNodeName string
 	correlatedRunID   int64
+	// selfName is this machine's node name.
+	selfName string
 	// dispositions stores the receiver's verdict per path so /verify
 	// and /close can rehash and commit without re-running the diff.
 	dispositions map[string]*sessionEntry
@@ -180,8 +182,12 @@ type sessionEntry struct {
 	mode os.FileMode
 	// priorRow is the live row at this path which a supersede replaces.
 	priorRow *store.FileRow
-	// keptAs is the path at which a conflict keeps the initiator's version.
+	// keptAs is the path at which a conflict keeps the initiator's version, or
+	// where the file makes way for a returning one.
 	keptAs string
+	// restores is set where the initiator's version returns over one which this
+	// machine's disk wrote.
+	restores bool
 	// copyFromPath is the volume-relative path whose bytes were
 	// copied to satisfy a CopyFromExisting disposition. Stamped by
 	// classify, consumed by preStageCopyFromExisting, and echoed onto
@@ -478,6 +484,7 @@ func (r *peerSyncRouter) finishBegin(ctx context.Context, body syncproto.BeginRe
 		peerNodeID:        peer.ID,
 		initiatorNodeName: body.InitiatorNodeName,
 		correlatedRunID:   body.InitiatorRunID,
+		selfName:          self.Name,
 		dispositions:      make(map[string]*sessionEntry),
 	})
 	return syncproto.BeginResponse{
@@ -1012,7 +1019,8 @@ func copyFileToPath(srcAbs, dstAbs, incoming string, mtimeNs int64, want []byte,
 
 // preMoveSupersedes moves what this machine has at the path of every superseded
 // entry to the history. It reads each file first: one edited here since the last
-// index run is listed as it is now and becomes a conflict.
+// index run is listed as it is now and becomes a conflict. A file which makes way
+// for a returning version moves once that has arrived (makeWay).
 func (r *peerSyncRouter) preMoveSupersedes(ctx context.Context, sess *peerSession, entries map[string]*sessionEntry) error {
 	ctx = context.WithoutCancel(ctx)
 	for path, entry := range entries {
@@ -1022,6 +1030,9 @@ func (r *peerSyncRouter) preMoveSupersedes(ctx context.Context, sess *peerSessio
 		found, err := readSource(filepath.Join(sess.volume.Path, path), entry.priorRow.Blake3)
 		if err != nil {
 			return fmt.Errorf("re-hash %s: %w", path, err)
+		}
+		if entry.restores && !bytesEqual(found.digest, entry.blake3) {
+			continue
 		}
 		if !found.drifted || entry.priorRow.DamagedInto(found.digest, found.size, found.mtimeNs) {
 			if _, err := r.moveToHistory(ctx, sess, path, found); err != nil {

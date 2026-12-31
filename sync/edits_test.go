@@ -630,9 +630,6 @@ func (m *machine) backUp(t *testing.T) (goesBack func()) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = s.Close() })
-		if _, err := s.AbortRunningRuns(t.Context(), "installed again"); err != nil {
-			t.Fatal(err)
-		}
 		m.store = s
 		m.countPastARestoreOfTheWholeFolder(t, used)
 		for m.latestRun(t) <= used {

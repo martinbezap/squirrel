@@ -176,15 +176,62 @@ func (p *play) losesAnOffload(t *testing.T, m *machine) {
 	}
 }
 
+// offloadsBeforeADeletion lets one machine offload a file which another one then
+// deletes, lets the first one hear of it, and has it restore its folder.
+func (p *play) offloadsBeforeADeletion(t *testing.T) {
+	t.Helper()
+	two := p.random.Perm(len(p.machines) - 1)[:2]
+	m, other := p.machines[1+two[0]], p.machines[1+two[1]]
+	rel, body := p.someFile(t, m)
+	if rel == "" {
+		return
+	}
+	for _, one := range []*machine{m, other, m} {
+		_ = p.scan(t, one, false)
+		p.syncKeeping(t, one)
+	}
+	if other.visible(t)[rel] != body || m.visible(t)[rel] != body || p.scan(t, p.hub, false) != nil {
+		return
+	}
+	offload := m.offloads(t, false, rel)[rel]
+	p.note("%s: offload of %s = %s", p.name(m), rel, offload)
+	if offload != "offloaded" {
+		return
+	}
+	p.takes(t, other, rel, body)
+	delete(p.latest, body)
+	other.remove(t, rel)
+	p.note("%s: %s is deleted", p.name(other), rel)
+	for _, one := range []*machine{other, m} {
+		_ = p.scan(t, one, false)
+		p.syncKeeping(t, one)
+	}
+	gone := deed{rel, body}
+	if _, there := p.hub.visible(t)[rel]; !there && p.away[other][gone] && m.lastRun(t, false).Status == store.RunStatusSuccess {
+		if p.away[m] == nil {
+			p.away[m] = map[deed]bool{}
+		}
+		p.away[m][gone] = true
+		p.note("%s: heard that %s is deleted", p.name(m), rel)
+	}
+	p.restores(t, m)
+}
+
 // restores brings back what the machine offloaded, as a person who wants it here.
 func (p *play) restores(t *testing.T, m *machine) {
 	t.Helper()
 	if m == p.hub {
 		return
 	}
+	p.asksForUnlisted(t, m)
 	before := p.everywhere(t)
-	had := m.visible(t)
+	had, freed := m.visible(t), m.freed(t)
 	rep, err := RestoreFromNode(t.Context(), m.store, m.vol, p.node, RestoreOptions{InPlace: true})
+	for gone := range p.away[m] {
+		if body, back := m.visible(t)[gone.rel]; freed[gone.rel] && back && body == gone.body {
+			t.Fatalf("a restore brought %s of %s back, which was deleted elsewhere:\n%s", gone.rel, p.name(m), p.story())
+		}
+	}
 	for rel, body := range m.visible(t) {
 		if had[rel] != body {
 			p.puts(m, rel, body)
@@ -193,6 +240,17 @@ func (p *play) restores(t *testing.T, m *machine) {
 	}
 	p.note("%s: restore = %s, %v", p.name(m), rep.Status, err)
 	p.requireNothingLost(t, before)
+}
+
+// asksForUnlisted notes that a restore of the whole folder asks for every file which
+// the index lists as present, also for one deleted since the last index run. Where the
+// hub's copy is damaged, it arrives with a later sync.
+func (p *play) asksForUnlisted(t *testing.T, m *machine) {
+	t.Helper()
+	maps.DeleteFunc(p.away[m], func(gone deed, _ bool) bool {
+		row, err := m.store.GetByPath(t.Context(), m.volumeID(t), gone.rel)
+		return err == nil && row.Status == store.StatusPresent
+	})
 }
 
 // requireOnlyDeletedFilesLeft: a file that a sync took off a machine is there under

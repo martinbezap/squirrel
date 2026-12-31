@@ -116,7 +116,7 @@ func (d *nodeSyncDriver) settle(row store.FileRow, run int64, rel string) error 
 	}
 	asked := row
 	asked.Path = rel
-	if err := d.hasContent(asked); err != nil {
+	if err := d.hasContent(asked, false); err != nil {
 		if errors.Is(err, errNoGoodCopy) {
 			err = d.withWayBack(err, row.Path, run, rel)
 		}

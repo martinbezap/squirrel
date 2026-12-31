@@ -151,3 +151,66 @@ func TestNewHere(t *testing.T) {
 	finish(pushed, RunStatusSuccess)
 	check("after a push", false)
 }
+
+// TestWrittenOver pins which ways out of a path count as other content written
+// over the version there. The third run writes over it.
+func TestWrittenOver(t *testing.T) {
+	const name, beside = "trip/cat.jpg", "trip/cat (edited on nas, 31 December).jpg"
+	const byPhone = "trip/cat (edited on phone, 31 December).jpg"
+	cases := map[string]struct {
+		// before, during and after are where else the content of name gets listed:
+		// ahead of the run which writes over it, in that run, and in a later one.
+		before, during, after string
+		want                  bool
+	}{
+		"nowhere else":                {want: true},
+		"an equal file":               {before: "trip/copy.jpg", want: true},
+		"an equal file made later":    {after: "trip/later.jpg", want: true},
+		"the history of another run":  {after: ".squirrel-history/run-2/trip/cat.jpg", want: true},
+		"a new name of the same run":  {during: "trip/kitten.jpg"},
+		"a former name, listed again": {before: "old.jpg", during: "old.jpg"},
+		"the history of the run":      {after: ".squirrel-history/run-3/trip/cat.jpg"},
+		"its second history folder":   {after: ".squirrel-history/run-3-2/trip/cat.jpg"},
+		"kept beside the name":        {after: beside},
+		"beside, by another machine":  {after: byPhone, want: true},
+	}
+	for how, c := range cases {
+		t.Run(how, func(t *testing.T) {
+			s, err := OpenWithOptions(filepath.Join(t.TempDir(), "test.db"), OpenOptions{NodeName: "nas"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = s.Close() })
+			vol := makeVolume(t, s, "/v")
+			run := func(files map[string]byte) {
+				t.Helper()
+				id, err := s.BeginRestoreRun(t.Context(), vol, "nas", false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for path, fill := range files {
+					if path == "" {
+						continue
+					}
+					row := FileRow{VolumeID: vol, Path: path, Blake3: digest(fill), SizeBytes: 1, Status: StatusPresent, FirstSeenRunID: id, LastSeenRunID: id}
+					if err := s.RecordArrival(t.Context(), row, nil); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := s.FinishRun(t.Context(), id, RunStatusSuccess, "", 0); err != nil {
+					t.Fatal(err)
+				}
+			}
+			run(map[string]byte{name: 1, c.before: 1})
+			run(map[string]byte{c.before: 2})
+			run(map[string]byte{name: 3, c.during: 1})
+			run(map[string]byte{c.after: 1})
+
+			over, err := s.WrittenOver(t.Context(), vol, name, digest(1))
+
+			if err != nil || over != c.want {
+				t.Errorf("written over = %v, %v, want %v", over, err, c.want)
+			}
+		})
+	}
+}

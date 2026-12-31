@@ -192,7 +192,7 @@ the volumes. *Only you can start it.*
 |---|---|
 | `verify clear-alarm <destination or node>` | You have seen an alarm, and don't need the lost copy there |
 | `tombstone <volume> <path…>` | You accept that an offloaded file is gone forever. This also ends an alarm that is only about such files |
-| `runs fail <id>` | A run was killed and still counts as running |
+| `runs fail <id>` | A run's process hangs and can't be ended. The run of a killed process ends by itself |
 | `destination reset <destination>` | A destination was wiped or replaced, and Squirrel should forget what it recorded there. `--dry-run` previews it, `--yes` does it, and `--forget-offloaded` gives up files that may be only there |
 
 ### Set up and maintain
@@ -286,7 +286,8 @@ This is the largest part of Squirrel, because it brings its own tasks:
 [mode](/squirrel/guides/peer-sync/#archive-and-mutable-folders) lets them: an archive keeps
 every file until `squirrel delete`. A sync to a hub first brings the
 hub's, then sends this machine's. So all machines that sync a volume with one
-hub end up with the same files. An old copy never replaces a newer edit. The hub keeps
+hub end up with the same files. In a mutable folder an old copy never replaces a newer
+edit. The hub keeps
 [each deleted file](/squirrel/guides/peer-sync/#deleted-files) in its history, and its
 backups get [every old version](/squirrel/reference/on-disk-layout/#the-history-goes-to-the-backups). Only one of
 two machines starts the syncs. To set one up, see

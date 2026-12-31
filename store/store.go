@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -31,6 +32,9 @@ type Store struct {
 	// lock is this Store's share of the index lock, which keeps the file at
 	// path in place.
 	lock io.Closer
+	// runLocks holds the lock of each run this Store has begun and not ended,
+	// by run id.
+	runLocks sync.Map
 }
 
 // Path returns the absolute filesystem path of the live database file
@@ -294,6 +298,7 @@ func sanitiseNodeName(host string) string {
 
 func (s *Store) Close() error {
 	err := s.db.Close()
+	s.releaseAllRuns()
 	if s.lock != nil {
 		err = errors.Join(err, s.lock.Close())
 		s.lock = nil

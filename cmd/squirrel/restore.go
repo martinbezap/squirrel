@@ -13,9 +13,13 @@ import (
 
 // unfinishedRestoreWarning is what to tell an operator whose restore stopped
 // part way.
-const unfinishedRestoreWarning = "Until then keep the agent stopped and don't run " +
-	"`squirrel index` and then `squirrel sync`: that records the files not yet restored as missing, and they stay out. " +
-	"If a file can't be brought back at all, restore the rest and then run `squirrel index`, which records it as missing unless it is offloaded"
+const unfinishedRestoreWarning = "Until then a folder whose restore is unfinished counts no file as missing " +
+	"and passes on no deletion, and `squirrel status` names it"
+
+// notStartedRestoreWarning is what to tell an operator whose whole-computer
+// restore stopped before it started on a folder.
+const notStartedRestoreWarning = "Until then keep the agent stopped: a folder counts its files as missing " +
+	"until its restore has started"
 
 // restoreHelp is the help of `restore`. It starts with the three ways to type it.
 const restoreHelp = `  squirrel restore photos 2024/cat.jpg                    one file from the folder ` + "`photos`" + `
@@ -114,7 +118,7 @@ func checkRestoreArguments(cmd *cobra.Command, args []string, wholeComputer bool
 // when an in-place restore stopped part way.
 func runFolderRestore(cmd *cobra.Command, volumeName, from string, opts sync.RestoreOptions) error {
 	rep, err := runRestore(cmd, volumeName, from, opts)
-	if err != nil && rep.InPlace {
+	if err != nil && rep.UnfinishedRestore != "" {
 		return fmt.Errorf("%w — run it again with --in-place. %s", err, unfinishedRestoreWarning)
 	}
 	return err

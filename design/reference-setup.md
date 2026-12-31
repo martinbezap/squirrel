@@ -298,10 +298,12 @@ bearer = { env = "SQUIRREL_PEER_NAS" }
 [volumes.media]
 path = "/data/media"
 mode = "archive"           # as on the nas
+index_every = "24h"        # a folder no index run has read is amber
 
 [volumes.photos]
 path = "/data/photos"
 mode = "archive"
+index_every = "24h"
 ```
 
 ## Steady state: what runs untyped

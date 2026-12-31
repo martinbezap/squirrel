@@ -20,6 +20,8 @@ Re-running `squirrel index` updates the index incrementally:
 - new files are **added**,
 - modified files are **re-hashed**,
 - files no longer on disk are flagged as **missing** — rows are **not** deleted.
+  While a [restore of the folder is unfinished](/squirrel/guides/restore/#a-restore-that-didnt-finish),
+  none is.
 
 When content at a path changes, the prior row is flipped to `superseded` and a
 new row inserted; the old hash is never rewritten in place. This is the
@@ -34,6 +36,18 @@ them for a moment, while it asks a node or looks at a destination on sftp. So is
 every file with one of the
 [ignored names](/squirrel/reference/configuration/#ignored-names), on a Mac by
 default `.DS_Store`.
+
+## What can't be read
+
+A file or folder without read permission is skipped, and the run ends `partial` with
+the names in its error. A [sync](/squirrel/guides/syncing/) still copies the rest.
+[`squirrel status`](/squirrel/reference/cli/#squirrel-status) reads amber and names
+them until an index run has skipped nothing, and no vanished file of the folder is
+recorded as missing meanwhile. The agent's log names them in an `index.unread` line.
+
+The agent's frequent index run doesn't open a file whose size and time are as it knows
+them. So it doesn't notice that such a file can't be read any more, and `status` is
+green again after it. `squirrel index` and a run of `full_index_every` open every file.
 
 ## Flags
 
@@ -93,9 +107,9 @@ so one waits for the other:
   again with its next one.
 
 `--dry-run` writes nothing and runs beside a sync. A process which is killed lets
-go of the folder, but its run stays `running`, so the next index is refused with
-`index already running` until `squirrel runs fail <id>` or a start of the agent
-has ended that run. One which hangs keeps it until it is ended. The lock is an
+go of the folder, and the next index run or sync
+[ends its run](/squirrel/concepts/runs/#runs-of-a-killed-process) and starts.
+One which hangs keeps the folder until it is ended. The lock is an
 empty `….folder-….lock` file next to the index database, one per volume.
 
 ## Progress output

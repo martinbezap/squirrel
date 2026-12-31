@@ -9,6 +9,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
+	"github.com/mbertschler/squirrel/status"
 	"github.com/mbertschler/squirrel/store"
 )
 
@@ -26,6 +27,7 @@ type volumesModel struct {
 
 	volumes     []store.Volume
 	latestByVol map[int64]map[string]store.Run
+	indexByVol  map[int64]status.Index
 	loaded      bool
 	loadErr     error
 }
@@ -41,6 +43,7 @@ type browseEnterVolumeMsg struct {
 type volumesDataMsg struct {
 	volumes     []store.Volume
 	latestByVol map[int64]map[string]store.Run
+	indexByVol  map[int64]status.Index
 	err         error
 }
 
@@ -81,6 +84,7 @@ func (m *volumesModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err == nil {
 			m.volumes = msg.volumes
 			m.latestByVol = msg.latestByVol
+			m.indexByVol = msg.indexByVol
 			m.refreshRows()
 		}
 		return m, nil
@@ -123,7 +127,7 @@ func (m *volumesModel) refreshRows() {
 		rows = append(rows, table.Row{
 			v.Name,
 			v.Path,
-			m.formatLast(v.ID, store.RunKindIndex, now),
+			m.formatIndex(v.ID, now),
 			m.formatLast(v.ID, store.RunKindSync, now),
 			m.filesAtLastIndex(v.ID),
 		})
@@ -143,6 +147,19 @@ func (m *volumesModel) formatLast(volID int64, kind string, now time.Time) strin
 	}
 	return whenAgo(r.EndedAtNs, now) + " " +
 		lipgloss.NewStyle().Foreground(statusColour(r.Status)).Render(glyphForStatus(r.Status))
+}
+
+// formatIndex renders the state of the index of a folder where it is incomplete
+// or failing, and the age of its last index otherwise.
+func (m *volumesModel) formatIndex(volID int64, now time.Time) string {
+	amber := lipgloss.NewStyle().Foreground(levelColour(status.LevelWarn))
+	switch m.indexByVol[volID].State {
+	case status.IndexIncomplete:
+		return amber.Render("incomplete")
+	case status.IndexFailing:
+		return amber.Render("failing")
+	}
+	return m.formatLast(volID, store.RunKindIndex, now)
 }
 
 func (m *volumesModel) filesAtLastIndex(volID int64) string {
@@ -195,6 +212,12 @@ func (m *volumesModel) fetch() tea.Cmd {
 		if err != nil {
 			return volumesDataMsg{err: err}
 		}
-		return volumesDataMsg{volumes: vols, latestByVol: latestByVol}
+		indexByVol := make(map[int64]status.Index, len(vols))
+		for _, v := range vols {
+			if indexByVol[v.ID], err = status.ReadIndex(ctx, m.store, v.ID); err != nil {
+				return volumesDataMsg{err: err}
+			}
+		}
+		return volumesDataMsg{volumes: vols, latestByVol: latestByVol, indexByVol: indexByVol}
 	}
 }

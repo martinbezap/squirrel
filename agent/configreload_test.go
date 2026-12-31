@@ -187,28 +187,6 @@ func TestConfigMonitorCosmeticEditRecordsNothing(t *testing.T) {
 	}
 }
 
-// TestConfigMonitorWithoutLiveConfigOnlyDetects pins the embedder's
-// behaviour: no live config means no reload, and the latch says exactly what
-// it said before #204.
-func TestConfigMonitorWithoutLiveConfigOnlyDetects(t *testing.T) {
-	f := newDriftFixture(t)
-	ctx := context.Background()
-
-	f.rewrite(addVolumeBody)
-	f.monitor.check(ctx)
-
-	d, ok := f.latch()
-	if !ok {
-		t.Fatal("no latch after the config changed")
-	}
-	if len(d.PendingKeys) != 0 || d.ApplyError != "" {
-		t.Fatalf("latch = %+v, want the plain whole-file-pending shape", d)
-	}
-	if got := store.ConfigDriftMessageFor(d.PendingKeys, d.ApplyError); got != store.ConfigDriftMessage {
-		t.Fatalf("message = %q, want %q", got, store.ConfigDriftMessage)
-	}
-}
-
 // TestSchedulerAdoptsReloadedCadence proves the reload reaches the thing it
 // exists for: a volume that gained a sync cadence while the agent ran is
 // evaluated on the next tick, with no restart and no new scheduler.

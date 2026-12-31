@@ -1,12 +1,16 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/mbertschler/squirrel/agent"
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/pathselect"
 	"github.com/mbertschler/squirrel/store"
@@ -138,9 +142,93 @@ func TestIndexNamesWhatAnArchiveBringsBack(t *testing.T) {
 		writeTestFile(t, filepath.Join(folder, fmt.Sprintf("trip/%03d.jpg", i)), "another picture")
 	}
 	removeFile(t, filepath.Join(folder, "trip/022.jpg"))
+	if err := os.Rename(filepath.Join(folder, "trip/023.jpg"), filepath.Join(folder, "kitten.jpg")); err != nil {
+		t.Fatal(err)
+	}
 
 	requireSays(t, squirrel("index", "pics"),
 		"Edited: trip/000.jpg, trip/001.jpg,",
 		"trip/019.jpg and 2 more. The next sync brings the originals back and keeps your versions beside them. `squirrel replace` then makes one the archived version.\n",
-		"Missing: trip/022.jpg. The next sync brings them back. To delete them for good, run `squirrel delete pics <file>`.\n")
+		"Missing: trip/022.jpg. The next sync brings them back. To delete them for good, run `squirrel delete pics <file>`.\n",
+		"Renamed: trip/023.jpg to kitten.jpg. The next sync takes the old names away everywhere.\n")
+}
+
+// TestStatusNamesWhatAnArchiveBringsBackAfterTheAgentIndexed, at the light and the
+// exit code it had before.
+func TestStatusNamesWhatAnArchiveBringsBackAfterTheAgentIndexed(t *testing.T) {
+	folder, squirrel := syncedFolderOf(t, pathselect.Mode{Name: pathselect.ModeArchive}, 3)
+	configPath := filepath.Join(filepath.Dir(folder), "config.toml")
+	writeTestFile(t, filepath.Join(folder, "trip/000.jpg"), "another picture")
+	removeFile(t, filepath.Join(folder, "trip/001.jpg"))
+	before, beforeErr := statusOf(t, configPath)
+
+	runAgentUntilIndexed(t, configPath)
+
+	after, afterErr := statusOf(t, configPath)
+	const line = "  1 edited and 1 missing file(s) in this archive, such as trip/000.jpg: the next sync brings the originals back" +
+		" and keeps your edited versions beside them. `squirrel index pics` names them.\n"
+	requireSays(t, after, line)
+	if strings.Contains(before, "in this archive") || fmt.Sprint(beforeErr) != fmt.Sprint(afterErr) ||
+		before[strings.LastIndex(before, "overall:"):] != after[strings.LastIndex(after, "overall:"):] {
+		t.Errorf("before the index run (%v):\n%s\nafter it (%v):\n%s", beforeErr, before, afterErr, after)
+	}
+	conflict, _ := runCLIExpectErr(t, "--config", configPath, "sync", "pics", "--to", "nas")
+	requireSays(t, conflict, "conflict trip/000.jpg")
+	squirrel("index", "pics")
+	if out, _ := statusOf(t, configPath); strings.Contains(out, "in this archive") {
+		t.Errorf("the line stands after the sync:\n%s", out)
+	}
+}
+
+// statusOf is what `status` prints, and the error that carries its exit code.
+func statusOf(t *testing.T, configPath string) (string, error) {
+	t.Helper()
+	isolateConfig(t)
+	var out bytes.Buffer
+	root := newRootCmd()
+	root.SetOut(&out)
+	root.SetErr(&out)
+	root.SetArgs([]string{"--config", configPath, "status"})
+	err := root.Execute()
+	return out.String(), err
+}
+
+// runAgentUntilIndexed runs the agent's scheduler until it has indexed pics.
+func runAgentUntilIndexed(t *testing.T, configPath string) {
+	t.Helper()
+	cfg, err := config.Load(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Volumes["pics"].IndexEvery = time.Nanosecond
+	s, err := store.Open(filepath.Join(filepath.Dir(configPath), "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	v, err := s.GetVolumeByName(t.Context(), "pics")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lastIndex := func() int64 {
+		run, err := s.LatestSuccessfulIndexRun(t.Context(), v.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return run.ID
+	}
+	srv, err := agent.New(agent.Config{Token: "test-token", Version: "test", Live: config.NewLive(cfg), SchedulerTick: 10 * time.Millisecond}, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	before, done := lastIndex(), make(chan error, 1)
+	go func() { done <- srv.RunSchedulers(ctx) }()
+	for end := time.Now().Add(time.Minute); lastIndex() == before && time.Now().Before(end); {
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	if err := <-done; err != nil || lastIndex() == before {
+		t.Fatalf("the agent ran no index: %v", err)
+	}
 }

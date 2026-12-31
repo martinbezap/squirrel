@@ -4,11 +4,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"text/tabwriter"
+	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/mbertschler/squirrel/status"
+	"github.com/mbertschler/squirrel/store"
 )
 
 // newStatusCmd returns the `squirrel status [volume]` cobra command: a
@@ -52,6 +55,7 @@ func newStatusCmd() *cobra.Command {
 func runStatus(cmd *cobra.Command, volume string) error {
 	cfg, err := requireConfig(cmd)
 	if err != nil {
+		printLatchOfUnloadedConfig(cmd)
 		return err
 	}
 	if volume != "" {
@@ -74,6 +78,35 @@ func runStatus(cmd *cobra.Command, volume string) error {
 		return exitCodeError{code: code}
 	}
 	return nil
+}
+
+// printLatchOfUnloadedConfig prints what the agent latched about the config
+// file that did not load, which only the agent knows: which settings wait for a
+// restart. The index is the one --db names, else the default one, and the latch
+// counts only where it names this file. The path in the file itself is out of
+// reach: without --db, a line asks for it where the default index can't be read
+// or has latched another file. An index with nothing latched prints nothing.
+func printLatchOfUnloadedConfig(cmd *cobra.Command) {
+	configPath, err := cmd.Flags().GetString("config")
+	if err != nil {
+		return
+	}
+	configFile, err := os.Stat(configPath)
+	if err != nil {
+		return
+	}
+	dbPath, err := resolveDBPath(cmd, nil)
+	if err != nil {
+		return
+	}
+	drift, err := store.ReadConfigDrift(cmd.Context(), dbPath)
+	latchedFile, _ := os.Stat(drift.Path)
+	switch {
+	case err == nil && os.SameFile(configFile, latchedFile):
+		fmt.Fprintln(cmd.OutOrStdout(), status.ConfigDriftLabel(status.ConfigDriftAt(drift, time.Now())))
+	case !store.IsNotFound(err) && !cmd.Flags().Changed("db"):
+		fmt.Fprintln(cmd.OutOrStdout(), "to see which settings wait for a restart of the agent, name its index with --db")
+	}
 }
 
 // renderStatus prints the grid and returns the worst level across the
@@ -120,6 +153,9 @@ func renderStatusNode(w io.Writer, rep status.Report) {
 func renderStatusVolume(w io.Writer, v status.VolumeStatus) {
 	fmt.Fprintf(w, "\n%s  %s  [%s]\n", v.Name, v.Path, status.TrafficLight(v.Level()))
 	fmt.Fprintf(w, "  index: %s\n", status.IndexLabel(v))
+	if line := status.UnfinishedRestoreLabel(v); line != "" {
+		fmt.Fprintf(w, "  %s\n", line)
+	}
 	renderStatusTargets(w, v.Targets)
 	for _, t := range v.Targets {
 		if line := status.InterruptedLabel(v.Name, t); line != "" {
@@ -131,6 +167,9 @@ func renderStatusVolume(w io.Writer, v status.VolumeStatus) {
 	}
 	renderStatusFleet(w, v.Fleet)
 	for _, line := range status.WaitingLabels(v) {
+		fmt.Fprintf(w, "  %s\n", line)
+	}
+	if line := status.ChangedLabel(v); line != "" {
 		fmt.Fprintf(w, "  %s\n", line)
 	}
 	if line := status.OldVersionsLabel(v); line != "" {

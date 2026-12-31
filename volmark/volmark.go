@@ -50,6 +50,9 @@ type Marker struct {
 	// The runs behind it are of indexes that didn't know it and took note. An index
 	// which has none of them is a copy from before.
 	LastOffload []Run `json:"last_offload,omitempty"`
+	// UnfinishedRestore names what a restore of the whole folder reads from until
+	// it ends. Meanwhile a file that isn't in the folder counts as not restored yet.
+	UnfinishedRestore string `json:"unfinished_restore_from,omitempty"`
 }
 
 // Run is one run, as the index that made it has it.
@@ -186,6 +189,37 @@ func stage(path string, data []byte) error {
 		err = cerr
 	}
 	return err
+}
+
+// UnfinishedRestore names what the unfinished restore of the folder at root
+// reads from, and is empty where there is none.
+func UnfinishedRestore(root string) (string, error) {
+	m, err := Read(root)
+	if errors.Is(err, ErrMissing) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return m.UnfinishedRestore, nil
+}
+
+// SetUnfinishedRestore records in the marker at root what the unfinished restore
+// of the folder reads from. An empty from ends it.
+func SetUnfinishedRestore(root, from string) error {
+	m, err := Read(root)
+	if err != nil || m.UnfinishedRestore == from {
+		return err
+	}
+	m.UnfinishedRestore = from
+	return Write(root, *m)
+}
+
+// UnfinishedRestoreSentence says that the restore of the volume is unfinished,
+// what that holds back, and the command that finishes it.
+func UnfinishedRestoreSentence(volume, from string) string {
+	return fmt.Sprintf("the restore of %s is unfinished, so no file there counts as missing and no deletion is sent: "+
+		"finish it with `squirrel restore %[1]s --from %[2]s --in-place`", volume, from)
 }
 
 // Validate reads the marker at root and verifies its Volume field

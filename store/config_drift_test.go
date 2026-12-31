@@ -24,14 +24,12 @@ func TestConfigDriftLifecycle(t *testing.T) {
 	ctx := context.Background()
 	loaded, disk := digestFixture(1), digestFixture(2)
 
-	raised, err := s.RaiseConfigDrift(ctx, ConfigDriftState{
+	err := s.RaiseConfigDrift(ctx, ConfigDriftState{
 		Path: "/etc/squirrel.toml", Loaded: loaded, Disk: disk,
+		PendingKeys: []string{"agent.tls"},
 	})
 	if err != nil {
 		t.Fatalf("RaiseConfigDrift: %v", err)
-	}
-	if !raised {
-		t.Fatal("first raise reported not-raised, want a fresh latch")
 	}
 	got, err := s.GetConfigDrift(ctx)
 	if err != nil {
@@ -58,8 +56,8 @@ func TestConfigDriftLifecycle(t *testing.T) {
 	if run.Kind != RunKindAudit || run.Status != RunStatusPartial || !run.EndedAtNs.Valid {
 		t.Fatalf("raising run = %+v, want a finished audit run", run)
 	}
-	if run.Error.String != ConfigDriftMessage {
-		t.Fatalf("raising run error = %q, want %q", run.Error.String, ConfigDriftMessage)
+	if want := ConfigDriftMessageFor([]string{"agent.tls"}, ""); run.Error.String != want {
+		t.Fatalf("raising run error = %q, want %q", run.Error.String, want)
 	}
 	if !hasTransition(t, s, firstRun, TransitionConfigDriftRaise) {
 		t.Fatalf("no %s runs_audit entry against run %d", TransitionConfigDriftRaise, firstRun)
@@ -69,15 +67,12 @@ func TestConfigDriftLifecycle(t *testing.T) {
 	// says without disturbing when it started, so "noticed N ago" never
 	// resets — and writes no second run row.
 	runsBefore := countRuns(t, s)
-	reraised, err := s.RaiseConfigDrift(ctx, ConfigDriftState{
+	err = s.RaiseConfigDrift(ctx, ConfigDriftState{
 		Path: "/etc/squirrel.toml", Loaded: loaded, Disk: digestFixture(3),
 		PendingKeys: []string{"agent.auth.token"},
 	})
 	if err != nil {
 		t.Fatalf("re-raise: %v", err)
-	}
-	if reraised {
-		t.Fatal("second raise reported a fresh latch, want not-raised (idempotent)")
 	}
 	got, err = s.GetConfigDrift(ctx)
 	if err != nil {
@@ -142,7 +137,7 @@ func TestRaiseConfigDriftAfterClear(t *testing.T) {
 	s := openTestStore(t)
 	ctx := context.Background()
 
-	if _, err := s.RaiseConfigDrift(ctx, ConfigDriftState{
+	if err := s.RaiseConfigDrift(ctx, ConfigDriftState{
 		Path: "/c.toml", Loaded: digestFixture(1), Disk: digestFixture(2),
 	}); err != nil {
 		t.Fatalf("first raise: %v", err)
@@ -154,14 +149,11 @@ func TestRaiseConfigDriftAfterClear(t *testing.T) {
 	if _, err := s.ClearConfigDrift(ctx, ConfigDriftClearedByRevert); err != nil {
 		t.Fatalf("clear: %v", err)
 	}
-	raised, err := s.RaiseConfigDrift(ctx, ConfigDriftState{
+	err = s.RaiseConfigDrift(ctx, ConfigDriftState{
 		Path: "/c.toml", Loaded: digestFixture(1), Disk: digestFixture(4),
 	})
 	if err != nil {
 		t.Fatalf("second raise: %v", err)
-	}
-	if !raised {
-		t.Fatal("raise after clear reported not-raised, want a fresh latch")
 	}
 	second, err := s.GetConfigDrift(ctx)
 	if err != nil {
@@ -179,7 +171,7 @@ func TestRaiseConfigDriftAfterClear(t *testing.T) {
 // CHECK guards the latch: a truncated digest is a bug, not a shorter hash.
 func TestRaiseConfigDriftRejectsShortDigest(t *testing.T) {
 	s := openTestStore(t)
-	if _, err := s.RaiseConfigDrift(context.Background(), ConfigDriftState{
+	if err := s.RaiseConfigDrift(context.Background(), ConfigDriftState{
 		Path: "/c.toml", Loaded: digestFixture(1)[:16], Disk: digestFixture(2),
 	}); err == nil {
 		t.Fatal("RaiseConfigDrift accepted a 16-byte digest, want a CHECK failure")
@@ -228,26 +220,31 @@ func countRuns(t *testing.T, s *Store) int {
 	return len(runs)
 }
 
-// TestConfigDriftMessageFor covers the three sentences a latch can carry —
-// nothing applied, a partial reload with a restart still owed, and an edit
-// refused outright — since every surface renders through this one function.
+// TestConfigDriftMessageFor covers the three sentences a latch can carry — a
+// restart owed, a file that does not load, and both — since every surface
+// renders through this one function.
 func TestConfigDriftMessageFor(t *testing.T) {
-	if got := ConfigDriftMessageFor(nil, ""); got != ConfigDriftMessage {
-		t.Fatalf("plain message = %q, want %q", got, ConfigDriftMessage)
-	}
-	pending := ConfigDriftMessageFor([]string{"agent.auth.token", "agent.tls"}, "")
-	if !strings.Contains(pending, "agent.auth.token") || !strings.Contains(pending, "agent.tls") {
-		t.Fatalf("pending message = %q, want both keys named", pending)
-	}
-	if strings.Contains(pending, "could not be applied") {
-		t.Fatalf("pending message = %q, want it to report a partial apply, not a refusal", pending)
-	}
-	refused := ConfigDriftMessageFor([]string{"agent.tls"}, "parse error at line 3")
-	if !strings.Contains(refused, "parse error at line 3") {
-		t.Fatalf("refusal message = %q, want the reason", refused)
-	}
-	if strings.Contains(refused, "agent.tls") {
-		t.Fatalf("refusal message = %q, must not promise a partial apply that never happened", refused)
+	keys := []string{"agent.auth.token", "agent.tls"}
+	for _, tc := range []struct {
+		keys         []string
+		applyError   string
+		want, absent []string
+	}{
+		{keys, "", keys, []string{"could not be applied"}},
+		{nil, "parse error at line 3", []string{"could not be applied", "parse error at line 3"}, []string{"restart"}},
+		{keys, "parse error at line 3", []string{"parse error at line 3", "agent.auth.token, agent.tls still need a restart"}, nil},
+	} {
+		got := ConfigDriftMessageFor(tc.keys, tc.applyError)
+		for _, part := range tc.want {
+			if !strings.Contains(got, part) {
+				t.Errorf("message = %q, want it to contain %q", got, part)
+			}
+		}
+		for _, part := range tc.absent {
+			if strings.Contains(got, part) {
+				t.Errorf("message = %q, want it without %q", got, part)
+			}
+		}
 	}
 }
 

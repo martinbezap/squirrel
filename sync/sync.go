@@ -147,9 +147,14 @@ type Report struct {
 	// correctly but the audit-trail row got stuck in 'running'. Callers
 	// should surface this distinctly from Transfer errors.
 	FinishErr error
-	// InPlace is set on a restore of the whole folder that started writing into
-	// the volume's own folder.
-	InPlace bool
+	// UnfinishedRestore is set on a restore of the whole folder into its own
+	// place which has noted in the folder's marker that it is unfinished, and
+	// hasn't taken the note out. It names what the restore reads from.
+	UnfinishedRestore string
+	// lacked counts the failures of a restore which say that its source lacks a
+	// file, and lacking names the paths of those files.
+	lacked  int64
+	lacking []string
 	// Warnings is a list of non-fatal advisories the CLI should surface.
 	// Currently used for "source volume contains a reserved
 	// .squirrel-history directory" so the user knows that content was
@@ -181,6 +186,9 @@ type Report struct {
 	// NodeConflicts names the files edited both here and on another machine, or
 	// on the receiver itself, both versions of which are kept.
 	NodeConflicts []NodeConflict
+	// NodeRestored names the files changed on the receiver's own disk, at whose
+	// names it has this machine's original again. KeptAs has the change.
+	NodeRestored []NodeConflict
 	// NodeBehind names the files the receiver has a later version of, which it
 	// kept: this machine's is one the receiver replaced before.
 	NodeBehind []string
@@ -219,21 +227,14 @@ type Report struct {
 // one-liner. A push that fails before it has a runs row gets a refused one
 // (see RecordUnstarted), unless it is a dry run.
 //
-// It holds store.ShareSyncing from before the push records its run until after
-// the run is finished, so that status can tell an abandoned run from a working
-// one. A push that can't take it runs all the same.
-//
 // Concurrency: every handler allocates the 'running' kind='sync' row
 // via store.BeginSyncRunIfClear, which does the check + insert
 // atomically inside a BEGIN IMMEDIATE transaction. Two concurrent
 // RunPair calls against the same (volume, target) cannot both win — the
 // loser sees the winner's row and returns the "already running"
-// diagnostic from alreadyRunningErr. Stale 'running' rows from crashed
-// runs keep blocking here until cleared by `squirrel runs fail` (#37).
+// diagnostic from alreadyRunningErr. A 'running' row whose process is gone is
+// ended there and blocks nothing.
 func RunPair(ctx context.Context, s *store.Store, p Pair, opts Options) (Report, error) {
-	if working, err := s.ShareSyncing(); err == nil {
-		defer func() { _ = working.Close() }()
-	}
 	rep, err := pushPair(ctx, s, p, opts)
 	if err != nil && rep.RunID == 0 && !opts.DryRun {
 		return RecordUnstarted(ctx, s, p, rep, err)
@@ -261,9 +262,9 @@ func alreadyRunningErr(volName, target string, blocker *store.Run) error {
 	if blocker.Kind == store.RunKindIndex {
 		why = ErrIndexRunning
 	}
-	return fmt.Errorf("sync of %s → %s %w (run=%d, started %s); if its process is gone, run `squirrel runs fail %d`",
+	return fmt.Errorf("sync of %s → %s %w (run=%d, started %s); wait until it has ended, or end its process, then run the command again",
 		volName, target, why, blocker.ID,
-		time.Unix(0, blocker.StartedAtNs).UTC().Format(time.RFC3339), blocker.ID)
+		time.Unix(0, blocker.StartedAtNs).UTC().Format(time.RFC3339))
 }
 
 // captureDurabilityAdvance snapshots the volume's present-set origin
@@ -617,6 +618,9 @@ type restoreRun struct {
 	// newHere is store.NewHere for the volume.
 	newHere bool
 	named   pathselect.Selection
+	// root is the volume's folder, and unfinished names what the restore reads
+	// from. Both are set in a restore of the whole folder into its own place.
+	root, unfinished string
 }
 
 // restoreInto takes the steps every restore shares, whatever it reads from, and
@@ -663,38 +667,51 @@ func restoreInto(ctx context.Context, s *store.Store, vol *config.Volume, opts R
 	if run.id, err = beginRestoreRun(context.WithoutCancel(ctx), s, opts.DryRun, v.ID, rep.Destination, run.newHere && reached && len(paths) == 0); err != nil {
 		return err
 	}
-	rep.InPlace = targetInPlace && !opts.DryRun && len(paths) == 0
-	if claim && reached {
-		if err := claimFolder(ctx, s, vol); err != nil {
-			return fmt.Errorf("volume %q: %w", vol.Name, err)
-		}
-		defer unclaimIfNothingLanded(vol, rep)
+	if targetInPlace && !opts.DryRun && len(paths) == 0 {
+		run.root, run.unfinished = vol.Path, rep.Destination
+	}
+	if err := markUnfinished(ctx, s, vol, run, claim, reached, rep); err != nil {
+		return fmt.Errorf("volume %q: %w", vol.Name, err)
 	}
 	return pull(run)
 }
 
+// restoreRows is what a restore from a destination brings by the index.
+type restoreRows struct {
+	rows []store.PathDelta
+	// indexed is set where the index has a row to go by. Without one a mirror is
+	// walked.
+	indexed bool
+	// left names the freed files which were deleted elsewhere.
+	left []string
+}
+
 // rowsToRestore lists the index rows that a restore from a destination goes by:
-// those which named takes, and that of each named file recorded as missing. It
-// returns none, and no error, where the index has no row to go by, which leaves
-// a mirror to be walked.
-func rowsToRestore(ctx context.Context, s *store.Store, volumeID int64, named pathselect.Selection) ([]store.PathDelta, error) {
+// those which named takes, without those which leaveDeletedElsewhere takes out,
+// and that of each named file recorded as missing.
+func rowsToRestore(ctx context.Context, s *store.Store, volumeID int64, named pathselect.Selection) (restoreRows, error) {
 	rows, err := s.ListRestorableContent(ctx, volumeID)
 	if err != nil {
-		return nil, fmt.Errorf("list restorable content: %w", err)
+		return restoreRows{}, fmt.Errorf("list restorable content: %w", err)
 	}
-	indexed := len(rows) > 0
+	out := restoreRows{indexed: len(rows) > 0}
 	rows = slices.DeleteFunc(rows, func(r store.PathDelta) bool { return !named.Takes(r.Path) })
+	out.rows, out.left, err = leaveDeletedElsewhere(ctx, s, volumeID, named, rows, func(string, map[int64]store.Agreement) bool { return false })
+	if err != nil {
+		return restoreRows{}, err
+	}
 	gone, err := namedAndGone(ctx, s, volumeID, named)
 	if err != nil {
-		return nil, err
+		return restoreRows{}, err
 	}
 	for _, file := range gone {
-		rows = append(rows, store.PathDelta{Path: file.Path, ContentID: file.ContentID, Blake3: file.Blake3, SizeBytes: file.SizeBytes, MtimeNs: file.MtimeNs})
+		out.rows = append(out.rows, store.PathDelta{Path: file.Path, ContentID: file.ContentID, Blake3: file.Blake3, SizeBytes: file.SizeBytes, MtimeNs: file.MtimeNs})
 	}
-	if !indexed && len(rows) == 0 {
-		return nil, nil
+	out.indexed = out.indexed || len(out.rows) > 0
+	if !out.indexed {
+		return out, nil
 	}
-	return rows, namedNothing(named)
+	return out, namedNothing(named)
 }
 
 // namedAndGone takes the named files that are missing here, or were deleted on
@@ -796,14 +813,6 @@ func checkRestoreTarget(vol *config.Volume, opts RestoreOptions, named bool) (in
 		return true, false, fmt.Errorf("volume %q at %s is not empty — pass --in-place to overwrite (a per-run history of replaced files lands under %s/run-<id>/) or --to <scratch-path> to restore into a different directory", vol.Name, vol.Path, RestoreHistoryDirName)
 	}
 	return true, false, nil
-}
-
-// unclaimIfNothingLanded takes the marker back from a folder the restore
-// claimed and then put no file into, so that `squirrel index` still refuses it.
-func unclaimIfNothingLanded(vol *config.Volume, rep *Report) {
-	if rep.Transfer.Transferred == 0 {
-		_ = os.Remove(volmark.Path(vol.Path))
-	}
 }
 
 // isInPlaceRestore reports whether the restore target equals

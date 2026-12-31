@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/mbertschler/squirrel/sqlitefiles"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/syncproto"
 )
@@ -188,18 +189,23 @@ func (r *peerSyncRouter) moveAside(ctx context.Context, sess *peerSession, rel s
 // freed it on this one's word. kept is its path there, and empty where nothing is
 // listed.
 func (r *peerSyncRouter) moveToHistory(ctx context.Context, sess *peerSession, rel string, found foundFile) (kept string, err error) {
-	row, unlisted := r.srv.store.GetByPath(ctx, sess.volumeID, rel)
 	history, err := sess.freeHistoryPath(rel)
 	if err != nil {
 		return "", fmt.Errorf("find a place in the history for %s: %w", rel, err)
 	}
-	if err := r.unlistAndMove(ctx, sess, rel, history); err != nil {
+	return r.moveListed(ctx, sess, rel, history, found)
+}
+
+// moveListed is moveToHistory to any free path, dstAbs.
+func (r *peerSyncRouter) moveListed(ctx context.Context, sess *peerSession, rel, dstAbs string, found foundFile) (kept string, err error) {
+	row, unlisted := r.srv.store.GetByPath(ctx, sess.volumeID, rel)
+	if err := r.unlistAndMove(ctx, sess, rel, dstAbs); err != nil {
 		return "", err
 	}
-	if _, gone := os.Lstat(history); gone != nil || unlisted != nil || row.Status != store.StatusPresent {
+	if _, gone := os.Lstat(dstAbs); gone != nil || unlisted != nil || row.Status != store.StatusPresent {
 		return "", nil
 	}
-	if kept, err = filepath.Rel(sess.volume.Path, history); err != nil {
+	if kept, err = filepath.Rel(sess.volume.Path, dstAbs); err != nil {
 		return "", err
 	}
 	kept = filepath.ToSlash(kept)
@@ -208,4 +214,39 @@ func (r *peerSyncRouter) moveToHistory(ctx context.Context, sess *peerSession, r
 	}
 	row.Path, row.FirstSeenRunID, row.LastSeenRunID = kept, sess.receiverRunID, sess.receiverRunID
 	return kept, r.srv.store.RecordArrival(ctx, row, nil)
+}
+
+// makeWay moves the file at rel to the name which the plan gave it, beside the
+// version which returns, once in a session. Damaged bytes go to the history, and
+// so do bytes which lie at that name already. It first records the version which
+// leaves as deleted, so that the record of the returning one turns it into "put
+// back", which this machine's syncs tell its own hubs.
+func (r *peerSyncRouter) makeWay(ctx context.Context, sess *peerSession, rel string) error {
+	entry := sess.dispositions[rel]
+	abs, beside := filepath.Join(sess.volume.Path, rel), filepath.Join(sess.volume.Path, entry.keptAs)
+	found, err := readSource(abs, entry.priorRow.Blake3)
+	if err != nil || bytesEqual(found.digest, entry.blake3) {
+		return err
+	}
+	if err := sqlitefiles.InUse(abs, abs); err != nil {
+		return fmt.Errorf("%s: %w", rel, err)
+	}
+	there, err := readFound(beside)
+	toHistory := found.missing || entry.priorRow.DamagedInto(found.digest, found.size, found.mtimeNs) ||
+		err == nil && bytesEqual(there.digest, found.digest)
+	if !toHistory && !errors.Is(err, os.ErrNotExist) {
+		return cmp.Or[error](err, &fs.PathError{Op: "move to", Path: entry.keptAs, Err: errTakenHere})
+	}
+	left := store.AgreedFile{Path: rel, Blake3: entry.priorRow.Blake3}
+	if err := r.srv.store.MarkDeleted(ctx, sess.volumeID, sess.receiverRunID, left); err != nil {
+		return err
+	}
+	entry.mode = found.mode
+	if toHistory {
+		_, err = r.moveToHistory(ctx, sess, rel, found)
+	} else {
+		_, err = r.moveListed(ctx, sess, rel, beside, found)
+	}
+	entry.restores = err != nil
+	return err
 }

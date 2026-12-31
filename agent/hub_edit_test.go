@@ -14,6 +14,7 @@ import (
 	"github.com/zeebo/blake3"
 
 	"github.com/mbertschler/squirrel/store"
+	"github.com/mbertschler/squirrel/store/storetest"
 	squirrelsync "github.com/mbertschler/squirrel/sync"
 	"github.com/mbertschler/squirrel/syncproto"
 )
@@ -259,7 +260,7 @@ func TestEndedRunKeepsTheHubEditInPlace(t *testing.T) {
 	p.edit(t, secondVersion)
 	p.onHub(atVerify, func() {
 		p.hubWrites(t, droppedPath)()
-		if _, err := p.hub.AbortRunningRuns(context.Background(), "ended by hand"); err != nil {
+		if err := storetest.EndRunningRuns(context.Background(), p.hub); err != nil {
 			t.Fatal(err)
 		}
 	})

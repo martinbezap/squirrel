@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/mbertschler/squirrel/deletions"
 	"github.com/mbertschler/squirrel/store"
 )
 
@@ -206,10 +207,9 @@ func (r Report) NodeLevel() Level {
 // nothing is backing up yet.
 //
 // The agent adopts what it can of an edit on its own (#204), so a standing
-// latch always carries *why* it is still standing: PendingKeys when only
-// process-shaped keys are left, ApplyError when nothing could be applied at
-// all. Both empty means the agent could not reload — an embedder, or a
-// config file it was not started from — and the whole edit awaits a restart.
+// latch always carries *why* it is still standing: PendingKeys for the
+// process-shaped keys that wait for a restart, ApplyError for a file that does
+// not load, or both.
 type ConfigDrift struct {
 	// Path is the config file the running agent loaded.
 	Path string
@@ -228,26 +228,25 @@ type ConfigDrift struct {
 type VolumeStatus struct {
 	Name string
 	Path string
-	// Indexed is true when the volume has a row in the local index (it has
-	// been indexed at least once). A configured-but-never-indexed volume is
-	// Indexed=false with no targets carrying run history — the F4 "a freshly
-	// configured machine reports nothing" gap, surfaced as amber rather than
-	// a blank screen.
-	Indexed bool
+	// Index is the state of the volume's index. Any but IndexComplete is amber,
+	// so that a freshly configured machine reports more than a blank screen.
+	Index Index
 	// volumeID is the volume's row in the index, zero until it is indexed.
 	volumeID int64
 	// FolderMissing is true when nothing is at Path.
 	FolderMissing bool
 	// MarkerMissing is true when an indexed volume's folder has no marker.
 	MarkerMissing bool
+	// UnfinishedRestore is volmark.UnfinishedRestore of the folder.
+	UnfinishedRestore string
 	// MarkerVolume is the volume the folder's marker names, when that is
 	// another one.
 	MarkerVolume string
 	// IndexedPath is the path the index has for the volume, when the config
 	// names another one.
 	IndexedPath string
-	// LastIndexAgo is the age of the most recent successful index run, or
-	// nil when the volume has never been indexed.
+	// LastIndexAgo is the age of the most recent successful or partial index
+	// run, or nil when there is none.
 	LastIndexAgo *time.Duration
 	Targets      []TargetStatus
 	// Fleet is every other place the volume lives — peer nodes and
@@ -276,19 +275,22 @@ type VolumeStatus struct {
 	// OldVersions counts the replaced and deleted files that wait in the folder's
 	// history for a sync to remove them.
 	OldVersions OldVersions
+	// Changed are the files of an archive which were edited or went missing here
+	// since a machine agreed on them.
+	Changed deletions.Changes
 	// pending is set without a current count of the volume's files.
 	pending    bool
 	holdsFreed map[string]bool
 }
 
 // Level is the worst level across the volume's targets and fleet places,
-// escalated to amber when the volume has never been indexed, its folder is not
-// the one that was indexed, a verify failure stands or a freed file has no
-// proven copy and no tombstone, or deletions wait for a person. A volume without a
-// current count of its files is never green.
+// escalated to amber when the volume's index is not complete, its folder is not
+// the one that was indexed, its restore is unfinished, a verify failure stands,
+// a freed file has no proven copy and no tombstone, or deletions wait for a
+// person. A volume without a current count of its files is never green.
 func (v VolumeStatus) Level() Level {
 	l := LevelNeutral
-	if !v.Indexed || v.folderLost() || len(v.VerifyFailures) > 0 || v.Unheld > 0 || len(v.Waiting) > 0 {
+	if v.Index.State != IndexComplete || v.folderLost() || v.UnfinishedRestore != "" || len(v.VerifyFailures) > 0 || v.Unheld > 0 || len(v.Waiting) > 0 {
 		l = LevelWarn
 	}
 	for _, t := range v.Targets {
@@ -342,10 +344,8 @@ type TargetStatus struct {
 	// a failed transfer precisely, distinct from an aged-out success.
 	LastOutcome string
 	// Interrupted is set when a push to this target, later than the last one to
-	// end, was cut off. OpenRun is the id of its run while that still reads
-	// running, which keeps the next push from starting.
+	// end, was cut off.
 	Interrupted bool
-	OpenRun     int64
 	// SyncLevel is the severity of the coverage dimension alone (freshness,
 	// standing state, VerifyFailed and Unverified); durability is scored
 	// separately in Durability.

@@ -5,13 +5,16 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"slices"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/index"
 	"github.com/mbertschler/squirrel/store"
+	"github.com/mbertschler/squirrel/volmark"
 )
 
 // DefaultSchedulerTick is the cadence-evaluation period of the agent's
@@ -81,6 +84,10 @@ type scheduler struct {
 	// index started beside the loop.
 	fullIndexEvery time.Duration
 	fullIndex      *runningIndex
+	// folderGone holds, by volume name, whether the folder could not be read
+	// when last looked at after a failed index. The full index writes
+	// it from beside the loop.
+	folderGone sync.Map
 }
 
 func newScheduler(srv *Server, tickEvery time.Duration, now func() time.Time) *scheduler {
@@ -324,8 +331,9 @@ func (s *scheduler) resolveVolume(ctx context.Context, name, absPath string) (st
 // caller can suppress a redundant standalone-index check.
 //
 // Invariant: a scheduled sync always runs an index immediately before
-// pushing. If the pre-sync index fails or is skipped, no syncs run this tick
-// — the next tick re-evaluates.
+// pushing. If the pre-sync index fails or is skipped, no syncs run this tick.
+// A failed index counts as a try of each sync (see syncDue); after a skipped
+// one the next tick re-evaluates.
 //
 // A due destination whose (volume, destination) sync from an earlier tick is
 // still in flight is dropped before the pre-sync index runs. Dispatch is
@@ -367,7 +375,7 @@ func (s *scheduler) maybeRunSync(ctx context.Context, vol *config.Volume, volume
 func (s *scheduler) dueSyncDests(ctx context.Context, vol *config.Volume, volumeID int64) []string {
 	var due []string
 	for _, destName := range vol.SyncTo {
-		ok, err := s.syncDue(ctx, volumeID, destName, vol.SyncEvery)
+		ok, err := s.syncDue(ctx, vol, volumeID, destName)
 		if err != nil {
 			s.logger.Error("scheduler.error",
 				"kind", "sync", "volume", vol.Name, "destination", destName,
@@ -400,19 +408,52 @@ func (s *scheduler) dispatchableSyncDests(ctx context.Context, vol *config.Volum
 	return dispatchable
 }
 
-// syncDue reports whether the cadence is waited out since the last finished
-// sync of the (volume, destination) pair. A pair with no finished sync yet is
-// always due.
-func (s *scheduler) syncDue(ctx context.Context, volumeID int64, destination string, cadence time.Duration) (bool, error) {
+// syncDue reports whether the cadence is waited out since the last try to sync
+// the (volume, destination) pair: its last finished sync, or a later failed
+// index, which keeps a sync from starting. After a failed index the pair is due
+// at once when the folder is back. A pair not yet tried is due.
+func (s *scheduler) syncDue(ctx context.Context, vol *config.Volume, volumeID int64, destination string) (bool, error) {
 	to := store.PushKindFor(s.loaded.Nodes[destination] == nil)
-	r, err := s.store.LatestFinishedPush(ctx, volumeID, destination, to)
-	if err != nil {
-		if store.IsNotFound(err) {
-			return true, nil
-		}
+	pushed, err := s.store.LatestFinishedPush(ctx, volumeID, destination, to)
+	neverPushed := store.IsNotFound(err)
+	if neverPushed {
+		pushed = store.Run{}
+	} else if err != nil {
 		return false, fmt.Errorf("lookup last sync: %w", err)
 	}
-	return s.waitedOut(endOf(r), cadence), nil
+	indexed, err := s.store.LatestFinishedRun(ctx, store.RunKindIndex, volumeID)
+	if err != nil && !store.IsNotFound(err) {
+		return false, fmt.Errorf("lookup last index: %w", err)
+	}
+	if err == nil && indexed.Status == store.RunStatusFailed && indexed.ID > pushed.ID {
+		return s.folderBack(ctx, vol, volumeID) || s.waitedOut(endOf(indexed), vol.SyncEvery), nil
+	}
+	return neverPushed || s.waitedOut(endOf(pushed), vol.SyncEvery), nil
+}
+
+// folderBack reports whether the volume's folder can be read after it could not
+// be. A scheduler that has not looked yet, as after a restart, takes a readable
+// folder for one that is back.
+func (s *scheduler) folderBack(ctx context.Context, vol *config.Volume, volumeID int64) bool {
+	if s.folderUnreadable(ctx, vol, volumeID) {
+		s.folderGone.Store(vol.Name, true)
+		return false
+	}
+	gone, looked := s.folderGone.Load(vol.Name)
+	return !looked || gone.(bool)
+}
+
+// folderUnreadable looks for the volume's marker. The first index that gets
+// into the folder writes it, so until one succeeds the folder itself is enough.
+func (s *scheduler) folderUnreadable(ctx context.Context, vol *config.Volume, volumeID int64) bool {
+	if volmark.Validate(vol.Path, vol.Name) == nil {
+		return false
+	}
+	if _, err := s.store.LatestSuccessfulIndexRun(ctx, volumeID); !store.IsNotFound(err) {
+		return true
+	}
+	_, err := os.ReadDir(vol.Path)
+	return err != nil
 }
 
 // indexDue mirrors syncDue for kind='index' runs. Pre-sync and
@@ -459,11 +500,9 @@ func (s *scheduler) maybeRunIndex(ctx context.Context, vol *config.Volume, volum
 }
 
 // indexGatePassed evaluates the cadence pre-check for an index kick.
-// The in-flight check that used to live here was a TOCTOU pattern
-// (HasRunningRun + insert) — it has moved into index.Index's atomic
-// BeginIndexRunIfClear gate. A run that loses that gate surfaces here
-// as an index.ErrAlreadyRunning from executeIndex and is logged as
-// scheduler.skipped without going through indexGatePassed.
+// index.Index's atomic BeginIndexRunIfClear gate decides whether another run is
+// in the way. A run that loses it surfaces as an index.ErrAlreadyRunning from
+// executeIndex and is logged as scheduler.skipped.
 func (s *scheduler) indexGatePassed(ctx context.Context, vol *config.Volume, volumeID int64, cadence time.Duration) bool {
 	if cadence > 0 {
 		due, err := s.indexDue(ctx, volumeID, cadence)
@@ -498,8 +537,8 @@ func (s *scheduler) executeIndex(ctx context.Context, vol *config.Volume, volume
 		Shallow: shallow,
 		Ignored: vol.Ignored,
 	})
-	// A polite refusal from the new atomic gate (concurrent CLI invocation,
-	// stale 'running' row) is not an error worth recording
+	// A polite refusal from the atomic gate (a concurrent CLI invocation) is
+	// not an error worth recording
 	// as a failed run — the conflicting run is still progressing and the
 	// next tick re-evaluates fresh.
 	if inFlight, ok := errors.AsType[*index.ErrAlreadyRunning](err); ok {
@@ -521,6 +560,9 @@ func (s *scheduler) executeIndex(ctx context.Context, vol *config.Volume, volume
 		rep.RunID = s.recordFailedIndex(ctx, vol, volumeID, shallow, err)
 	}
 	status, ok := indexRunStatus(rep, err)
+	if err != nil {
+		s.folderGone.Store(vol.Name, s.folderUnreadable(ctx, vol, volumeID))
+	}
 	s.logger.Info("scheduler.finished",
 		"kind", "index", "volume", vol.Name,
 		"run_id", rep.RunID, "status", status,
@@ -528,6 +570,9 @@ func (s *scheduler) executeIndex(ctx context.Context, vol *config.Volume, volume
 		"missing", rep.Missing, "errors", rep.Errors,
 		"duration_ms", duration.Milliseconds(),
 	)
+	if warning := rep.UnreadWarning(); warning != "" {
+		s.logger.Warn("index.unread", "volume", vol.Name, "run_id", rep.RunID, "warning", warning)
+	}
 	if warning := rep.LossWarning(vol.Name); warning != "" {
 		s.logger.Warn("index.files_lost", "volume", vol.Name, "run_id", rep.RunID, "lost", len(rep.Lost), "warning", warning)
 	}
@@ -571,20 +616,20 @@ func indexRunStatus(rep index.Report, err error) (string, bool) {
 	if err != nil {
 		return store.RunStatusFailed, false
 	}
-	if rep.Errors > 0 {
+	if len(rep.Unread) > 0 {
 		return store.RunStatusPartial, true
 	}
 	return store.RunStatusSuccess, true
 }
 
 // syncInFlight reports whether a sync of this exact (volume, destination) pair
-// is already active — a stale row, a concurrent CLI `squirrel sync`, or (the
+// is already active — a concurrent CLI `squirrel sync`, or (the
 // common case) a dispatch from an earlier tick still working. It consults two
 // sources so neither a not-yet-visible run row nor a just-drained queue slot
 // can fool it: the dispatcher's in-memory queue (set the instant a pair is
 // enqueued, before its run row exists) and the runs table (authoritative once
-// the row is written, and the signal that also catches a stale row or a
-// concurrent CLI sync). The downstream dispatch and sync.RunPair's atomic
+// the row is written, and the signal that also catches a concurrent CLI
+// sync). The downstream dispatch and sync.RunPair's atomic
 // BeginSyncRunIfClear gate remain the final guard against a duplicate run, so
 // this check only needs to be good enough to suppress a redundant pre-sync
 // index. A store error is treated as in-flight so a transient DB hiccup skips
@@ -593,7 +638,7 @@ func (s *scheduler) syncInFlight(ctx context.Context, vol *config.Volume, volume
 	if s.dispatch.inFlight(destName, vol.Name) {
 		return true
 	}
-	running, err := s.store.HasRunningRun(ctx, store.RunKindSync, volumeID, destName)
+	running, err := s.store.HasLiveRun(ctx, store.RunKindSync, volumeID, destName)
 	if err != nil {
 		s.logger.Error("scheduler.error",
 			"kind", "sync", "volume", vol.Name, "destination", destName,

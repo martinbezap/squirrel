@@ -77,7 +77,7 @@ func (r *peerSyncRouter) heldAnswers(ctx context.Context, body syncproto.HeldReq
 	if err != nil {
 		return nil, fmt.Errorf("index of volume %q: %w", body.Volume, err)
 	}
-	freeing, err := r.srv.store.HasRunningRun(ctx, store.RunKindOffload, v.ID, "")
+	freeing, err := r.srv.store.HasLiveRun(ctx, store.RunKindOffload, v.ID, "")
 	if err != nil {
 		return nil, err
 	}
@@ -117,6 +117,16 @@ type diskCheck func(root *os.Root, row store.FileRow) syncproto.HeldAnswer
 func (r *peerSyncRouter) heldByIndex(ctx context.Context, volumeID int64, body syncproto.HeldRequest, digests [][]byte, root *os.Root, check diskCheck) ([]syncproto.HeldAnswer, error) {
 	answers := make([]syncproto.HeldAnswer, len(body.Files))
 	for i, f := range body.Files {
+		if body.NotWrittenOver {
+			over, err := r.srv.store.WrittenOver(ctx, volumeID, f.Path, digests[i])
+			if err != nil {
+				return nil, err
+			}
+			if over {
+				answers[i] = notHeld(syncproto.HeldWhyWrittenOver)
+				continue
+			}
+		}
 		row, err := r.srv.store.GetByPath(ctx, volumeID, f.Path)
 		switch {
 		case store.IsNotFound(err):
@@ -180,21 +190,34 @@ func notHeld(why string) syncproto.HeldAnswer {
 
 // heldOnDisk compares the file on disk with its index row.
 func heldOnDisk(root *os.Root, row store.FileRow) syncproto.HeldAnswer {
+	differs, err := compareOnDisk(root, row)
+	switch {
+	case err != nil:
+		return notHeld(err.Error())
+	case differs != "":
+		return notHeld(differs)
+	}
+	return syncproto.HeldAnswer{Held: true}
+}
+
+// compareOnDisk says how the file on disk differs from its index row, and is
+// empty where it is still good. It fails where the disk doesn't tell.
+func compareOnDisk(root *os.Root, row store.FileRow) (differs string, err error) {
 	fi, err := root.Lstat(row.Path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return notHeld("the file is gone from its disk")
+		return "the file is gone from its disk", nil
 	case err != nil:
-		return notHeld("it can't look at the file: " + err.Error())
+		return "", fmt.Errorf("it can't look at the file: %w", err)
 	}
 	same, err := sameContent(fi, filepath.Join(root.Name(), row.Path), row.SizeBytes, row.MtimeNs, row.Blake3)
 	switch {
 	case err != nil:
-		return notHeld("it can't read the file: " + err.Error())
+		return "", fmt.Errorf("it can't read the file: %w", err)
 	case !same:
-		return notHeld("the file on its disk changed since it was indexed")
+		return "the file on its disk changed since it was indexed", nil
 	}
-	return syncproto.HeldAnswer{Held: true}
+	return "", nil
 }
 
 // heldAfterRead is heldOnDisk for a peer that gives up its own copy: it also reads

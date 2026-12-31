@@ -5,8 +5,10 @@ import (
 	"cmp"
 	"context"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"slices"
 	"time"
@@ -53,7 +55,7 @@ func restoreArchive(ctx context.Context, s *store.Store, vol *config.Volume, des
 	rep.RunID = run.id
 	fetchTo, tr, names, release, err := archiveFetcher(ctx, dest, vol.Name, opts.DryRun)
 	if err != nil {
-		finishRestore(ctx, s, opts.DryRun, run.id, rep, err)
+		finishRestore(ctx, s, run, rep, err)
 		return err
 	}
 	defer release()
@@ -62,8 +64,9 @@ func restoreArchive(ctx context.Context, s *store.Store, vol *config.Volume, des
 		placer: newRestorePlacer(vol, run, opts), dryRun: opts.DryRun,
 	}
 	runErr := ar.run(ctx, rep)
+	confirmSource(ctx, tr, dest, names, vol.Name, rep)
 	ar.placer.warnReplaced(rep)
-	finishRestore(ctx, s, opts.DryRun, run.id, rep, runErr)
+	finishRestore(ctx, s, run, rep, runErr)
 	return runErr
 }
 
@@ -85,7 +88,7 @@ func archiveFetcher(ctx context.Context, dest *config.Destination, volume string
 		}
 		if err := copyOutPrefix(ctx, tr, name, f, limit); err != nil {
 			_ = f.Close()
-			return err
+			return sourceReadError(err)
 		}
 		return f.Close()
 	}
@@ -107,15 +110,17 @@ func newRestorePlacer(vol *config.Volume, run restoreRun, opts RestoreOptions) r
 // finishRestore writes a restore run's terminal state. A fatal error
 // (nothing counted as an individual failure) is turned into a synthesised
 // failed-file so the runs row carries the reason. An interrupted restore is
-// recorded as failed, with the interrupt as the reason.
-func finishRestore(ctx context.Context, s *store.Store, dryRun bool, runID int64, rep *Report, runErr error) {
+// recorded as failed, with the interrupt as the reason. A restore which the
+// folder waits for settles that first, while its run is open.
+func finishRestore(ctx context.Context, s *store.Store, run restoreRun, rep *Report, runErr error) {
 	interrupted := ctx.Err()
 	if runErr != nil && (rep.Transfer.Errors == 0 || interrupted != nil) {
 		rep.Transfer.FatalError = true
 		reason := FailedFile{Message: cmp.Or(interrupted, runErr).Error()}
 		rep.Transfer.FailedFiles = slices.Insert(rep.Transfer.FailedFiles, 0, reason)
 	}
-	finishRun(context.WithoutCancel(ctx), s, dryRun, runID, rep)
+	run.settle(ctx, s, rep, runErr)
+	finishRun(context.WithoutCancel(ctx), s, run.id == 0, run.id, rep)
 }
 
 // restoreContent is one content to restore and the volume-relative paths it
@@ -160,7 +165,7 @@ type packMemberRestore struct {
 // summary when individual contents failed; the caller derives the run's
 // terminal status from rep.Transfer.
 func (ar *archiveRestore) run(ctx context.Context, rep *Report) error {
-	contents, err := ar.resolveContents(ctx)
+	contents, err := ar.resolveContents(ctx, rep)
 	if err != nil {
 		return err
 	}
@@ -190,21 +195,22 @@ func (ar *archiveRestore) run(ctx context.Context, rep *Report) error {
 		return err
 	}
 	if rep.Transfer.Errors > 0 {
-		return fmt.Errorf("restore of %q from %q: %d content item(s) failed", ar.vol.Name, ar.dest.Name, rep.Transfer.Errors)
+		return fmt.Errorf("restore of %q from %q: %d content item(s) %w", ar.vol.Name, ar.dest.Name, rep.Transfer.Errors, errSomeFailed)
 	}
 	return nil
 }
 
 // resolveContents lists the paths to restore from the local index and
 // folds them into one restoreContent per hash (dedup).
-func (ar *archiveRestore) resolveContents(ctx context.Context) ([]restoreContent, error) {
-	rows, err := rowsToRestore(ctx, ar.store, ar.volID, ar.named)
+func (ar *archiveRestore) resolveContents(ctx context.Context, rep *Report) ([]restoreContent, error) {
+	found, err := rowsToRestore(ctx, ar.store, ar.volID, ar.named)
 	if err != nil {
 		return nil, err
 	}
+	warnDeletedElsewhere(rep, ar.vol.Name, found.left)
 	byContent := map[int64]int{} // content id -> index into out
 	var out []restoreContent
-	for _, r := range rows {
+	for _, r := range found.rows {
 		if idx, ok := byContent[r.ContentID]; ok {
 			out[idx].paths = append(out[idx].paths, restorePath{rel: r.Path, mtimeNs: r.MtimeNs})
 			continue
@@ -338,16 +344,16 @@ func (ar *archiveRestore) restoreObject(ctx context.Context, rep *Report, c rest
 	tmp, err := ar.fetch(ctx, objectName(ar.names, c.blake3), c.size)
 	defer func() { _ = os.Remove(tmp) }()
 	if err != nil {
-		recordRestoreFailure(rep, c.firstPath(), err)
+		recordContentFailure(rep, c, err)
 		return
 	}
 	digest, err := hashLocalFile(tmp)
 	if err != nil {
-		recordRestoreFailure(rep, c.firstPath(), fmt.Errorf("re-hash object: %w", err))
+		recordContentFailure(rep, c, fmt.Errorf("re-hash object: %w", err))
 		return
 	}
 	if !bytes.Equal(digest, c.blake3) {
-		recordRestoreFailure(rep, c.firstPath(), fmt.Errorf("object hashes to %s, want %s", hex.EncodeToString(digest), hex.EncodeToString(c.blake3)))
+		recordContentFailure(rep, c, lackingError{fmt.Errorf("object hashes to %s, want %s", hex.EncodeToString(digest), hex.EncodeToString(c.blake3))})
 		return
 	}
 	ar.place(ctx, rep, tmp, c)
@@ -382,7 +388,7 @@ func (ar *archiveRestore) extractMembers(ctx context.Context, rep *Report, packT
 	defer func() { _ = f.Close() }()
 	zr, err := zstd.NewReader(f)
 	if err != nil {
-		ar.failMembers(rep, members, cmp.Or(cut, fmt.Errorf("open pack stream: %w", err)))
+		ar.failMembers(rep, members, cmp.Or(cut, packError(fmt.Errorf("open pack stream: %w", err))))
 		return
 	}
 	defer zr.Close()
@@ -396,7 +402,7 @@ func (ar *archiveRestore) extractMembers(ctx context.Context, rep *Report, packT
 			return
 		}
 		if _, err := io.CopyN(io.Discard, zr, m.offset-pos); err != nil {
-			ar.failMembers(rep, members[i:], cmp.Or(cut, fmt.Errorf("seek to pack member: %w", err)))
+			ar.failMembers(rep, members[i:], cmp.Or(cut, packError(fmt.Errorf("seek to pack member: %w", err))))
 			return
 		}
 		memberTmp, digest, err := ar.readMember(zr, m.length)
@@ -405,12 +411,12 @@ func (ar *archiveRestore) extractMembers(ctx context.Context, rep *Report, packT
 			if memberTmp != "" {
 				_ = os.Remove(memberTmp)
 			}
-			ar.failMembers(rep, members[i:], cmp.Or(cut, err))
+			ar.failMembers(rep, members[i:], cmp.Or(cut, packError(err)))
 			return
 		}
 		if !bytes.Equal(digest, m.content.blake3) {
 			_ = os.Remove(memberTmp)
-			recordRestoreFailure(rep, m.content.firstPath(), fmt.Errorf("pack member hashes to %s, want %s", hex.EncodeToString(digest), hex.EncodeToString(m.content.blake3)))
+			recordContentFailure(rep, m.content, lackingError{fmt.Errorf("pack member hashes to %s, want %s", hex.EncodeToString(digest), hex.EncodeToString(m.content.blake3))})
 			continue
 		}
 		ar.place(ctx, rep, memberTmp, m.content)
@@ -439,6 +445,16 @@ func (ar *archiveRestore) readMember(r io.Reader, length int64) (string, []byte,
 		return tmp.Name(), nil, fmt.Errorf("pack member short read: got %d, want %d", n, length)
 	}
 	return tmp.Name(), h.Sum(nil), nil
+}
+
+// packError is err, met in a pack which arrived whole: the pack is damaged,
+// unless this disk failed.
+func packError(err error) error {
+	var local *fs.PathError
+	if errors.As(err, &local) {
+		return err
+	}
+	return lackingError{err}
 }
 
 // fetch pulls one destination-root subpath (objects/<hash> or
@@ -497,18 +513,31 @@ func (ar *archiveRestore) countContent(rep *Report, c restoreContent) {
 }
 
 // recordRestoreFailure counts one failed item of a restore or a peer sync and
-// captures its message (capped).
-func recordRestoreFailure(rep *Report, object string, err error) {
+// captures its message (capped). Where the source lacks it, the item is noted,
+// with the other paths that hold the same content.
+func recordRestoreFailure(rep *Report, object string, err error, also ...string) {
 	rep.Transfer.Errors++
+	if sourceLacks(err) {
+		rep.lacked++
+		rep.lacking = append(append(rep.lacking, object), also...)
+	}
 	if int64(len(rep.Transfer.FailedFiles)) < maxFailedFiles {
 		rep.Transfer.FailedFiles = append(rep.Transfer.FailedFiles, FailedFile{Object: object, Message: err.Error()})
 	}
+}
+
+func recordContentFailure(rep *Report, c restoreContent, err error) {
+	var also []string
+	for _, p := range c.paths[1:] {
+		also = append(also, p.rel)
+	}
+	recordRestoreFailure(rep, c.firstPath(), err, also...)
 }
 
 // failMembers records the same failure against every member's first path —
 // used when a whole pack could not be fetched or its stream broke.
 func (ar *archiveRestore) failMembers(rep *Report, members []packMemberRestore, err error) {
 	for _, m := range members {
-		recordRestoreFailure(rep, m.content.firstPath(), err)
+		recordContentFailure(rep, m.content, err)
 	}
 }
