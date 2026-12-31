@@ -847,9 +847,11 @@ hub's history. A copy there that is damaged or gone fails the file.
   deleted too: a restore without a path, or of a folder above it, leaves it out,
   from a machine, a mirror and a packed destination alike. The report counts such
   files and says how to get one. A path that names the file takes it, and so does a
-  restore from a machine that lists a file at that path. The folder does not wait
-  for it (4.2). The restore knows of the deletion when a sync of this machine heard
-  of it.
+  restore from a machine on which it was put back: that machine lists a file at
+  the path, and the path is agreed as deleted with it. Another hub, which never
+  heard of the deletion, may still list the file, and from it the file stays out.
+  The folder does not wait for it (4.2). The restore knows of the deletion when a
+  sync of this machine heard of it.
 - From a machine, a folder that is gone there as a whole comes back by its name with
   such files in it, as with deleted files (`addDeleted`). From a mirror or a packed
   destination they stay out.

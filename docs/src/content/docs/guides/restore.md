@@ -166,8 +166,11 @@ warning counts the files left out and says how to get one:
 
 Name a deleted file and it comes back, and counts as put back on purpose. For a renamed
 one, name its new name, with `--from` a machine that has it: the old name would put both
-names on every machine. A restore from a machine that has a file at that path again takes
-it without being named. The folder doesn't wait for the files left out.
+names on every machine. A restore takes it without being named from the machine on which
+it was put back: one that has a file at that path again, and with which this machine knew
+the path as deleted. With two hubs, the one that never heard of the deletion may still
+have the file, and a restore from it leaves it out. The folder doesn't wait for the files
+left out.
 
 A restore knows of the deletion only after this machine has synced with a machine that
 passed it on. Before that, the file comes back, and the next sync removes it again.

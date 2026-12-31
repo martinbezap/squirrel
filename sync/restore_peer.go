@@ -193,7 +193,8 @@ func (pr *peerRestore) selectFiles(ctx context.Context, rep *Report, listed []li
 	var leftOut, otherContent, missing []string
 	for _, f := range listed {
 		i, indexed := at[f.rel]
-		if !indexed && pr.leavesIgnored(f.rel) || !pr.run.named.Covers(f.rel) || indexed && bytes.Equal(f.digest, wanted[i].digest) {
+		if !indexed && pr.leavesIgnored(f.rel) || !pr.run.named.Covers(f.rel) || indexed && bytes.Equal(f.digest, wanted[i].digest) ||
+			slices.Contains(pr.left, f.rel) {
 			continue
 		}
 		lost, err := pr.lostByIndex(ctx, f)
@@ -247,7 +248,8 @@ func (pr *peerRestore) warnNotTaken(rep *Report, missing, leftOut, otherContent 
 
 // selectIndexed picks what the index has as present or offloaded, and says where in
 // wanted each path is. live is the index row of each path. Of the offloaded files
-// which were deleted elsewhere, it takes those at whose path listed has a file.
+// which were deleted elsewhere, it takes those which are back on the asked machine:
+// listed has a file at the path, and the path is agreed as deleted with it.
 func (pr *peerRestore) selectIndexed(ctx context.Context, listed []listedFile) (wanted []peerFile, at map[string]int, live map[string]store.FileRow, err error) {
 	rows, err := pr.store.ListRestorableContent(ctx, pr.run.volID)
 	if err != nil {
@@ -256,12 +258,12 @@ func (pr *peerRestore) selectIndexed(ctx context.Context, listed []listedFile) (
 	rows = slices.DeleteFunc(rows, func(r store.PathDelta) bool {
 		return !pr.run.named.Takes(r.Path) || r.Status == store.StatusPresent && pr.leavesIgnored(r.Path)
 	})
-	there := make(map[string]bool, len(listed))
-	for _, f := range listed {
-		there[f.rel] = true
+	putBack, err := pr.putBackThere(ctx, listed)
+	if err != nil {
+		return nil, nil, nil, err
 	}
 	rows, pr.left, err = leaveDeletedElsewhere(ctx, pr.store, pr.run.volID, pr.run.named, rows, func(r store.PathDelta) bool {
-		return there[r.Path]
+		return putBack[r.Path]
 	})
 	if err != nil {
 		return nil, nil, nil, err
@@ -273,6 +275,24 @@ func (pr *peerRestore) selectIndexed(ctx context.Context, listed []listedFile) (
 	}
 	live, err = pr.store.LoadVolumeIndex(ctx, pr.run.volID)
 	return wanted, at, live, err
+}
+
+// putBackThere is the paths of listed which are agreed as deleted with the asked
+// machine.
+func (pr *peerRestore) putBackThere(ctx context.Context, listed []listedFile) (map[string]bool, error) {
+	node, err := pr.store.GetNodeByName(ctx, pr.client.node.Name)
+	if err != nil && !store.IsNotFound(err) {
+		return nil, fmt.Errorf("look up peer node: %w", err)
+	}
+	deleted, err := pr.store.ListAgreedDeleted(ctx, store.Peer{NodeID: node.ID, VolumeID: pr.run.volID})
+	if err != nil {
+		return nil, err
+	}
+	putBack := make(map[string]bool, len(deleted))
+	for _, f := range listed {
+		putBack[f.rel] = deleted[f.rel]
+	}
+	return putBack, nil
 }
 
 // warnLeft warns of the files in left which no deleted file of the machine's list

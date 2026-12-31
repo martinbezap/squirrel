@@ -167,6 +167,39 @@ func TestARestoreFromAMachineTakesAFreedFileThatIsBackThere(t *testing.T) {
 	}
 }
 
+// TestARestoreFromASecondHubLeavesOutAFreedFileDeletedElsewhere: that hub never
+// heard of the deletion, and still lists the film.
+func TestARestoreFromASecondHubLeavesOutAFreedFileDeletedElsewhere(t *testing.T) {
+	f, laptop, desktop := withFilmAndSong(t)
+	further := newFleetOf(t, "further")
+	onFurther := &machine{fleet: further, store: laptop.store, vol: laptop.vol}
+	onFurther.syncs(t)
+	laptop.frees(t, copiedFilm)
+	desktop.remove(t, copiedFilm)
+	desktop.syncs(t)
+	laptop.syncs(t)
+	onFurther.syncs(t)
+
+	rep, err := onFurther.restores(t, RestoreOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	laptop.requireNothing(t, copiedFilm)
+	requireWarningOf(t, rep, "`squirrel restore pics <file> --from further`")
+	if len(rep.Warnings) != 1 {
+		t.Errorf("warnings = %q, want only the one of the file left out", rep.Warnings)
+	}
+	for range 2 {
+		laptop.syncs(t)
+		onFurther.syncs(t)
+		desktop.syncs(t)
+	}
+	for _, m := range []*machine{laptop, f.hub, desktop} {
+		m.requireNothing(t, copiedFilm)
+	}
+}
+
 // TestARenamedFreedFileComesBackByItsNewName, from the hub, and every machine has
 // it at that name alone.
 func TestARenamedFreedFileComesBackByItsNewName(t *testing.T) {

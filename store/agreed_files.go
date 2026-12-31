@@ -65,6 +65,25 @@ func (s *Store) ListAgreedOnOffloaded(ctx context.Context, volumeID int64) (map[
 	return agreed, nil
 }
 
+// ListAgreedDeleted returns the paths of the volume which are agreed as deleted with
+// the peer.
+func (s *Store) ListAgreedDeleted(ctx context.Context, peer Peer) (map[string]bool, error) {
+	paths, err := queryRows(ctx, s.db,
+		`SELECT path FROM agreed_files WHERE peer_node_id = ? AND volume_id = ? AND deleted = 1`,
+		func(row rowScanner) (string, error) {
+			var path string
+			return path, row.Scan(&path)
+		}, peer.NodeID, peer.VolumeID)
+	if err != nil {
+		return nil, fmt.Errorf("list what is agreed as deleted: %w", err)
+	}
+	deleted := make(map[string]bool, len(paths))
+	for _, path := range paths {
+		deleted[path] = true
+	}
+	return deleted, nil
+}
+
 // Agree records the files as agreed with the peer.
 func (s *Store) Agree(ctx context.Context, peer Peer, files []AgreedFile) error {
 	return s.agree(ctx, peer, files, false)
