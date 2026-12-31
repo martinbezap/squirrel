@@ -153,8 +153,8 @@ replacement whose upload failed. A new value of `files.status` would need a
 rebuild of `files` and a review of every query that reads a status.
 
 **The state of a path** between a machine and one peer follows from the live row
-and the agreement. `deletions.StateOf` names it, and the fetch (3.2) and a restore
-(8) ask it.
+and the agreement. `deletions.StateOf` names it. The fetch asks it for a path which
+the hub lists as deleted (3.2), and a restore for a freed file (8).
 
 | State | Live row | Agreement |
 | --- | --- | --- |

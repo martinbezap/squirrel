@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/mbertschler/squirrel/deletions"
 	"github.com/mbertschler/squirrel/store"
 )
 
@@ -95,16 +94,15 @@ func (f *nodeFetch) decideDeleted(file peerFile, earlier []store.FileRow, agreed
 // was deleted has nothing in common with the machine's. One whose deletion the machine
 // was told of stays told, until it answers.
 func decideListed(here store.FileRow, earlier []store.FileRow, agreement store.Agreement, file peerFile) fetchAction {
-	state := deletions.StateOf(here.Status, agreement)
 	missing := here.Status == store.StatusMissing
 	agreed := agreement.Blake3
-	if state == deletions.PutBack {
+	if agreement.Deleted && !missing {
 		agreed = nil
 	}
 	unchanged := bytes.Equal(agreed, here.Blake3)
 	switch {
 	case bytes.Equal(here.Blake3, file.digest):
-		if missing && state != deletions.Untold {
+		if missing && (agreed == nil || agreement.Deleted) {
 			return fetchNothing
 		}
 		return fetchAgreed
